@@ -41,11 +41,17 @@ Add-WindowsCapability -Online -Name "Language.OCR~~~zh-Hans-CN~0.0.1.0"
 Add-WindowsCapability -Online -Name "Language.OCR~~~ko~0.0.1.0"
 ```
 
-API key Claude: đặt biến môi trường, không ghi vào code.
+API key Claude: tự nhập một lần trong PowerShell của mình, key không hiện khi gõ
+và được lưu ở `%USERPROFILE%\.dichtat\anthropic_api_key`, ngoài repo.
 
 ```powershell
-$env:ANTHROPIC_API_KEY = "sk-ant-..."
+python tools/set_api_key.py           # nhập hoặc thay key
+python tools/set_api_key.py --check   # kiểm tra đã có key, chỉ hiện vài ký tự đầu/cuối
 ```
+
+App tìm key theo thứ tự: biến `DICHTAT_ANTHROPIC_API_KEY`, tệp trên, rồi mặc định của
+SDK (`ANTHROPIC_API_KEY`). Không nên đặt `ANTHROPIC_API_KEY` toàn máy vì Claude Code
+trên cùng máy cũng đọc biến đó và có thể tính phí vào key.
 
 ## Chạy các bài đo S0
 

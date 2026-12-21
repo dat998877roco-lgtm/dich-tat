@@ -5,8 +5,9 @@
 - Bật fallback phía server khi model từ chối (refusal).
 - Timeout ngắn vì đây là dịch thời gian thực; SDK tự retry lỗi tạm thời.
 
-API key lấy từ tham số (người dùng nhập trong Cài đặt) hoặc biến môi trường
-ANTHROPIC_API_KEY. Không ghi key ra log.
+API key lấy từ tham số, nếu không có thì theo dichtat.config.resolve_api_key()
+(DICHTAT_ANTHROPIC_API_KEY, tệp ~/.dichtat/anthropic_api_key, rồi mặc định của SDK).
+Không ghi key ra log.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from collections.abc import Sequence
 
 import anthropic
 
+from dichtat.config import resolve_api_key
 from dichtat.context.prompt import OUTPUT_SCHEMA, build_system_prompt, build_user_message
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError
@@ -44,9 +46,13 @@ class ClaudeTranslator:
         self._effort = effort
         self._max_tokens = max_tokens
         self.last_usage: dict[str, int] = {}
-        self._client = client or anthropic.Anthropic(
-            api_key=api_key, timeout=timeout_s, max_retries=max_retries
-        )
+        if client is None:
+            client = anthropic.Anthropic(
+                api_key=api_key if api_key is not None else resolve_api_key(),
+                timeout=timeout_s,
+                max_retries=max_retries,
+            )
+        self._client = client
 
     @property
     def model_id(self) -> str:

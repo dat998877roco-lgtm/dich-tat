@@ -1,7 +1,7 @@
 """SP-05: đo dịch theo lô bằng Claude trên 20 câu mẫu.
 
 Cách chạy (PowerShell):
-    $env:ANTHROPIC_API_KEY = "..."   # hoặc đặt trong biến môi trường hệ thống
+    python tools/set_api_key.py      # nhập key một lần, lưu ở ~/.dichtat
     python tools/spike_translate.py --model claude-opus-5-5 --batch 10
 
 Kết quả: in từng bản dịch, độ trễ mỗi lần gọi, số token; ghi CSV vào reports/.
