@@ -1,0 +1,153 @@
+"""Kiểu dữ liệu lõi dùng chung giữa capture, OCR, dịch và render.
+
+Quy ước: mọi toạ độ là pixel vật lý của màn hình (không phải đơn vị logic của Qt).
+Chỉ lớp render mới đổi sang đơn vị logic.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+
+@dataclass(frozen=True, slots=True)
+class Rect:
+    """Hình chữ nhật theo pixel vật lý. (x, y) là góc trên trái."""
+
+    x: int
+    y: int
+    w: int
+    h: int
+
+    def __post_init__(self) -> None:
+        if self.w < 0 or self.h < 0:
+            raise ValueError(f"Rect có kích thước âm: {self}")
+
+    @property
+    def right(self) -> int:
+        return self.x + self.w
+
+    @property
+    def bottom(self) -> int:
+        return self.y + self.h
+
+    @property
+    def area(self) -> int:
+        return self.w * self.h
+
+    @property
+    def center_y(self) -> float:
+        return self.y + self.h / 2
+
+    def intersection(self, other: Rect) -> Rect | None:
+        left = max(self.x, other.x)
+        top = max(self.y, other.y)
+        right = min(self.right, other.right)
+        bottom = min(self.bottom, other.bottom)
+        if right <= left or bottom <= top:
+            return None
+        return Rect(left, top, right - left, bottom - top)
+
+    def union(self, other: Rect) -> Rect:
+        left = min(self.x, other.x)
+        top = min(self.y, other.y)
+        right = max(self.right, other.right)
+        bottom = max(self.bottom, other.bottom)
+        return Rect(left, top, right - left, bottom - top)
+
+    def iou(self, other: Rect) -> float:
+        """Tỉ lệ giao trên hợp, 0.0 khi không chồng nhau."""
+        inter = self.intersection(other)
+        if inter is None:
+            return 0.0
+        union_area = self.area + other.area - inter.area
+        return inter.area / union_area if union_area > 0 else 0.0
+
+    def offset(self, dx: int, dy: int) -> Rect:
+        return Rect(self.x + dx, self.y + dy, self.w, self.h)
+
+
+class ContentKind(StrEnum):
+    """Loại nội dung, dùng cho ngữ cảnh dịch và hàng ưu tiên."""
+
+    DIALOGUE = "dialogue"
+    QUEST = "quest"
+    NOTIFICATION = "notification"
+    ITEM = "item"
+    MENU = "menu"
+    HUD = "hud"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class OcrLine:
+    """Một dòng chữ do OCR engine trả về."""
+
+    text: str
+    rect: Rect
+    confidence: float = 1.0
+    lang: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TextBlock:
+    """Nhiều dòng OCR đã gom thành một khối có thứ tự đọc."""
+
+    lines: tuple[OcrLine, ...]
+    rect: Rect
+    text: str
+    lang: str | None = None
+
+
+@dataclass(slots=True)
+class TextRegion:
+    """Vùng chữ được theo dõi qua các khung hình.
+
+    `version` tăng mỗi khi nội dung vùng đổi. Kết quả dịch chỉ được vẽ
+    khi version của nó vẫn là version mới nhất (stale guard).
+    """
+
+    region_id: int
+    rect: Rect
+    source_text: str
+    version: int = 1
+    lang: str | None = None
+    kind: ContentKind = ContentKind.UNKNOWN
+    translated_text: str | None = None
+    translated_version: int = 0
+    missed_frames: int = 0
+
+    @property
+    def needs_translation(self) -> bool:
+        return self.translated_version != self.version
+
+
+@dataclass(frozen=True, slots=True)
+class Segment:
+    """Một đoạn gửi đi dịch, gắn với vùng chữ và version tại thời điểm gửi."""
+
+    region_id: int
+    version: int
+    text: str
+    kind: ContentKind = ContentKind.UNKNOWN
+
+
+@dataclass(frozen=True, slots=True)
+class Translation:
+    region_id: int
+    version: int
+    text: str
+    from_cache: bool = False
+
+
+@dataclass(slots=True)
+class TranslationContext:
+    """Ngữ cảnh gửi kèm mỗi lần dịch."""
+
+    target_lang: str = "vi"
+    source_lang: str | None = None  # None = tự nhận diện
+    profile_name: str = "default"  # hồ sơ game/dự án
+    content_hint: str = ""  # ví dụ: "game nhập vai, bối cảnh kiếm hiệp"
+    glossary: dict[str, str] = field(default_factory=dict)
+    recent_lines: list[str] = field(default_factory=list)  # ngữ cảnh ngắn hạn
+    glossary_version: int = 0

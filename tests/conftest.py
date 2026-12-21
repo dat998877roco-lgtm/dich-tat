@@ -1,0 +1,54 @@
+import numpy as np
+import pytest
+
+from dichtat.core.models import OcrLine, Rect
+from dichtat.storage.db import Database
+
+
+@pytest.fixture
+def db():
+    return Database(":memory:")
+
+
+class FakeOcr:
+    """OCR giả cho test pipeline.
+
+    `lines`: danh sách (text, Rect theo toạ độ khung hình). Pipeline gửi vào một
+    ảnh cắt là view của khung hình `frame`; FakeOcr tính vị trí ảnh cắt bằng địa
+    chỉ bộ nhớ rồi trả các dòng nằm trọn trong ảnh cắt, toạ độ theo ảnh cắt.
+    """
+
+    name = "fake"
+
+    def __init__(self, lines=()):
+        self.lines = list(lines)
+        self.frame = None
+        self.calls = 0
+
+    def _origin(self, image):
+        base = self.frame.__array_interface__["data"][0]
+        ptr = image.__array_interface__["data"][0]
+        off = ptr - base
+        row_stride, col_stride = self.frame.strides[0], self.frame.strides[1]
+        return (off % row_stride) // col_stride, off // row_stride
+
+    def recognize(self, image, lang=None):
+        self.calls += 1
+        ox, oy = self._origin(image)
+        h, w = image.shape[:2]
+        crop = Rect(ox, oy, w, h)
+        out = []
+        for text, rect in self.lines:
+            inter = crop.intersection(rect)
+            if inter is not None and inter.area == rect.area:
+                out.append(OcrLine(text, rect.offset(-ox, -oy)))
+        return out
+
+
+def blank(h=200, w=320, value=0):
+    return np.full((h, w, 4), value, dtype=np.uint8)
+
+
+def paint(frame, rect, value=255):
+    frame[rect.y : rect.bottom, rect.x : rect.right, :3] = value
+    return frame

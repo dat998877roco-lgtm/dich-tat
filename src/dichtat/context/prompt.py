@@ -1,0 +1,81 @@
+"""Dựng prompt dịch theo khối (SP-05, TR-02).
+
+Phần cố định (hướng dẫn + từ điển của hồ sơ) đặt ở system để được prompt cache.
+Phần thay đổi (các đoạn cần dịch, ngữ cảnh gần nhất) đặt ở tin nhắn user.
+Từ điển được sắp theo khóa để chuỗi system ổn định byte-by-byte giữa các lần gọi.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+
+from dichtat.core.models import Segment, TranslationContext
+
+LANG_NAMES = {
+    "vi": "tiếng Việt",
+    "en": "tiếng Anh",
+    "zh": "tiếng Trung",
+    "ja": "tiếng Nhật",
+    "ko": "tiếng Hàn",
+}
+
+_BASE_INSTRUCTIONS = """Bạn là bộ dịch của ứng dụng dịch màn hình. Dịch từng đoạn văn bản được \
+nhận diện bằng OCR từ màn hình sang {target}.
+
+Quy tắc:
+- Dịch tự nhiên, đúng ngữ cảnh {hint_or_default}; không dịch từng từ.
+- Luôn dùng đúng bản dịch trong TỪ ĐIỂN khi thuật ngữ xuất hiện.
+- Giữ nguyên số, biến, mã, phím tắt, ký hiệu như {{0}}, %s, <b>.
+- Tên riêng không có trong từ điển: giữ nguyên dạng gốc (phiên âm Latinh nếu là chữ Trung/Nhật/Hàn).
+- Văn bản OCR có thể sai vài ký tự; dịch theo nghĩa hợp lý nhất.
+- Bản dịch nên ngắn tương đương bản gốc vì sẽ được vẽ đè vào đúng vị trí đó.
+- Đoạn đã là {target} hoặc không có chữ thì trả lại nguyên văn.
+- Trả về đúng một mục cho mỗi id được gửi, không thêm, không bớt."""
+
+
+def build_system_prompt(ctx: TranslationContext) -> str:
+    target = LANG_NAMES.get(ctx.target_lang, ctx.target_lang)
+    hint = ctx.content_hint.strip() or "nội dung trên màn hình"
+    parts = [_BASE_INSTRUCTIONS.format(target=target, hint_or_default=hint)]
+    if ctx.glossary:
+        lines = [f"- {src} => {dst}" for src, dst in sorted(ctx.glossary.items())]
+        parts.append("TỪ ĐIỂN (bắt buộc dùng):\n" + "\n".join(lines))
+    return "\n\n".join(parts)
+
+
+def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> str:
+    items = [
+        {"id": s.region_id, "kind": s.kind.value, "text": s.text}
+        for s in segments
+    ]
+    body: dict[str, object] = {"segments": items}
+    if ctx.source_lang:
+        body["source_lang"] = ctx.source_lang
+    if ctx.recent_lines:
+        body["recent_context"] = ctx.recent_lines[-10:]
+    return (
+        "Dịch các đoạn trong trường segments. recent_context (nếu có) chỉ để hiểu ngữ cảnh, "
+        "không dịch.\n\n" + json.dumps(body, ensure_ascii=False)
+    )
+
+
+OUTPUT_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "translations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "text": {"type": "string"},
+                },
+                "required": ["id", "text"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["translations"],
+    "additionalProperties": False,
+}

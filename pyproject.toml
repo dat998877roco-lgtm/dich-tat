@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dichtat"
+version = "0.1.0"
+description = "Dịch Tất - dịch màn hình và game sang tiếng Việt bằng OCR + AI"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=2.23",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# Các gói chỉ dùng được trên Windows: capture, Windows OCR, giao diện.
+windows = [
+    "PySide6>=6.12",
+    "windows-capture>=2.0.1",
+    "mss>=10.2",
+    "winrt-Windows.Media.Ocr",
+    "winrt-Windows.Graphics.Imaging",
+    "winrt-Windows.Storage.Streams",
+    "winrt-Windows.Globalization",
+    "pillow>=10",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

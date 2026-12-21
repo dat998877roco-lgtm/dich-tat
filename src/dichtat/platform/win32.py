@@ -1,0 +1,99 @@
+"""Hàm Win32 qua ctypes: DPI, liệt kê cửa sổ, vị trí cửa sổ, loại overlay khỏi ảnh chụp.
+
+CHƯA CHẠY THỬ TRÊN WINDOWS. Kiểm tra ở sprint 0 (SP-02, SP-04) bằng tools/spike_*.py.
+Import an toàn trên nền tảng khác: các hàm sẽ báo lỗi rõ ràng khi gọi ngoài Windows.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+from ctypes import wintypes
+from dataclasses import dataclass
+
+from dichtat.core.models import Rect
+
+IS_WINDOWS = sys.platform == "win32"
+
+# https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity
+WDA_NONE = 0x00000000
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
+# DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+_DPI_PER_MONITOR_V2 = -4
+# DWMWA_EXTENDED_FRAME_BOUNDS: khung cửa sổ thật, không tính viền bóng
+_DWMWA_EXTENDED_FRAME_BOUNDS = 9
+
+
+def _require_windows() -> None:
+    if not IS_WINDOWS:
+        raise OSError("Chức năng này chỉ chạy trên Windows")
+
+
+@dataclass(frozen=True, slots=True)
+class WindowInfo:
+    hwnd: int
+    title: str
+    rect: Rect
+
+
+def enable_per_monitor_dpi() -> bool:
+    """Gọi càng sớm càng tốt, trước khi tạo cửa sổ Qt. Trả về True nếu thành công."""
+    _require_windows()
+    user32 = ctypes.windll.user32
+    try:
+        return bool(user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(_DPI_PER_MONITOR_V2)))
+    except AttributeError:
+        return False
+
+
+def window_rect(hwnd: int) -> Rect:
+    """Vị trí cửa sổ trên màn hình theo pixel vật lý."""
+    _require_windows()
+    rect = wintypes.RECT()
+    hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+        wintypes.HWND(hwnd),
+        wintypes.DWORD(_DWMWA_EXTENDED_FRAME_BOUNDS),
+        ctypes.byref(rect),
+        ctypes.sizeof(rect),
+    )
+    if hr != 0 and not ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
+        raise OSError(f"Không lấy được vị trí cửa sổ hwnd={hwnd}")
+    return Rect(rect.left, rect.top, max(0, rect.right - rect.left), max(0, rect.bottom - rect.top))
+
+
+def list_windows() -> list[WindowInfo]:
+    """Cửa sổ đang hiện, có tiêu đề, không thu nhỏ. Dùng cho ô chọn cửa sổ game."""
+    _require_windows()
+    user32 = ctypes.windll.user32
+    found: list[WindowInfo] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _cb(hwnd, _lparam):  # noqa: ANN001
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length == 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        try:
+            rect = window_rect(int(hwnd))
+        except OSError:
+            return True
+        if rect.w > 0 and rect.h > 0:
+            found.append(WindowInfo(int(hwnd), buf.value, rect))
+        return True
+
+    user32.EnumWindows(_cb, 0)
+    return found
+
+
+def exclude_from_capture(hwnd: int) -> bool:
+    """Không cho cửa sổ (overlay) xuất hiện trong ảnh chụp màn hình.
+
+    Cần Windows 10 bản 2004 trở lên; bản cũ hơn Windows xử lý như WDA_MONITOR.
+    Trả về False nếu API báo lỗi.
+    """
+    _require_windows()
+    user32 = ctypes.windll.user32
+    return bool(user32.SetWindowDisplayAffinity(wintypes.HWND(hwnd), WDA_EXCLUDEFROMCAPTURE))

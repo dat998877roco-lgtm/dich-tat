@@ -1,0 +1,33 @@
+{
+  "profile": "demo-rpg",
+  "content_hint": "game nhập vai giả tưởng, nhân vật chính là một lính đánh thuê trẻ",
+  "glossary": {
+    "Quest": "Nhiệm vụ",
+    "Cooldown": "Hồi chiêu",
+    "Guild": "Bang hội",
+    "Party": "Đội",
+    "Critical": "Chí mạng"
+  },
+  "segments": [
+    {"kind": "dialogue", "text": "You finally made it. The village elder has been waiting for you since dawn."},
+    {"kind": "dialogue", "text": "Don't look at me like that. I didn't ask to be dragged into this mess either."},
+    {"kind": "dialogue", "text": "If you want to cross the bridge, you'll need permission from the Guild."},
+    {"kind": "dialogue", "text": "Thank you, traveler. Take this ring as a token of my gratitude."},
+    {"kind": "dialogue", "text": "We leave at first light. Get some rest while you still can."},
+    {"kind": "quest", "text": "Quest: The Missing Blacksmith"},
+    {"kind": "quest", "text": "Find the blacksmith's son in the northern mines. 0/1"},
+    {"kind": "quest", "text": "Reward: 250 Gold, Iron Longsword"},
+    {"kind": "notification", "text": "New Party member joined: Lyra"},
+    {"kind": "notification", "text": "Your inventory is full."},
+    {"kind": "notification", "text": "Achievement unlocked: First Blood"},
+    {"kind": "item", "text": "Healing Potion - Restores 150 HP over 5 seconds."},
+    {"kind": "item", "text": "Frost Dagger: +12 Attack, 8% chance to freeze the target."},
+    {"kind": "hud", "text": "Cooldown: 3s"},
+    {"kind": "hud", "text": "Critical Hit!"},
+    {"kind": "menu", "text": "Continue"},
+    {"kind": "menu", "text": "Save Game"},
+    {"kind": "menu", "text": "Settings"},
+    {"kind": "menu", "text": "Return to Title Screen"},
+    {"kind": "dialogue", "text": "Party's over, kid. Hand over the map and nobody gets hurt."}
+  ]
+}

@@ -1,0 +1,119 @@
+"""Cửa sổ overlay trong suốt vẽ bản dịch đè lên màn hình (OV-01, OV-02).
+
+- Không viền, luôn trên cùng, không nhận chuột/bàn phím (chuột xuyên qua tới game).
+- Trên Windows, gọi exclude_from_capture để overlay không lọt vào ảnh chụp,
+  tránh vòng lặp OCR đọc lại chính bản dịch.
+- Cập nhật nội dung bằng `set_items()` từ luồng UI; từ luồng khác dùng signal
+  `items_changed` (Qt tự chuyển sang luồng UI).
+
+Đã chạy thử chế độ offscreen trên Linux (test_overlay.py). CHƯA chạy trên Windows:
+click-through, exclude_from_capture và toạ độ đa DPI cần xác minh ở SP-04.
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from enum import StrEnum
+
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
+from PySide6.QtWidgets import QWidget
+
+
+class DisplayMode(StrEnum):
+    REPLACE = "replace"  # che chữ gốc, vẽ tiếng Việt đúng chỗ
+    BILINGUAL = "bilingual"  # giữ chữ gốc, vẽ bản dịch ngay bên dưới
+
+
+@dataclass(frozen=True, slots=True)
+class OverlayItem:
+    """Toạ độ logic Qt, tính theo góc trên trái của cửa sổ overlay."""
+
+    x: float
+    y: float
+    w: float
+    h: float
+    text: str
+    bg: tuple[int, int, int] = (20, 20, 20)
+    fg: tuple[int, int, int] = (255, 255, 255)
+
+
+_FLAGS = (
+    Qt.WindowType.FramelessWindowHint
+    | Qt.WindowType.WindowStaysOnTopHint
+    | Qt.WindowType.Tool
+    | Qt.WindowType.WindowTransparentForInput
+    | Qt.WindowType.WindowDoesNotAcceptFocus
+)
+
+MIN_FONT_PX = 9.0
+PADDING = 2.0
+
+
+def fit_font(base: QFont, text: str, width: float, height: float) -> tuple[QFont, float]:
+    """Cỡ chữ lớn nhất để text (tự xuống dòng) vừa khung. Trả về (font, chiều cao cần).
+
+    Nếu ở cỡ nhỏ nhất vẫn không vừa, trả về chiều cao thật cần dùng (lớn hơn khung).
+    """
+    flags = int(Qt.TextFlag.TextWordWrap)
+    inner_w = max(1.0, width - 2 * PADDING)
+    size = max(MIN_FONT_PX, min(height * 0.8, 48.0))
+    font = QFont(base)
+    while True:
+        font.setPixelSize(int(size))
+        needed = QFontMetricsF(font).boundingRect(QRectF(0, 0, inner_w, 1e6), flags, text).height()
+        if needed + 2 * PADDING <= height or size <= MIN_FONT_PX:
+            return font, needed + 2 * PADDING
+        size = max(MIN_FONT_PX, size * 0.9)
+
+
+class OverlayWindow(QWidget):
+    items_changed = Signal(list)
+
+    def __init__(self, mode: DisplayMode = DisplayMode.REPLACE, opacity: float = 0.92) -> None:
+        super().__init__(None, _FLAGS)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._items: list[OverlayItem] = []
+        self.mode = mode
+        self.opacity = max(0.1, min(1.0, opacity))
+        self.base_font = QFont("Segoe UI" if sys.platform == "win32" else "DejaVu Sans")
+        self.items_changed.connect(self.set_items)
+        self.capture_excluded: bool | None = None
+
+    def showEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().showEvent(event)
+        if sys.platform == "win32" and self.capture_excluded is None:
+            from dichtat.platform.win32 import exclude_from_capture
+
+            self.capture_excluded = exclude_from_capture(int(self.winId()))
+
+    def set_items(self, items: list[OverlayItem]) -> None:
+        self._items = list(items)
+        self.update()
+
+    def clear(self) -> None:
+        self.set_items([])
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001, ARG002, N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignLeft)
+        for item in self._items:
+            if not item.text:
+                continue
+            if self.mode is DisplayMode.REPLACE:
+                font, needed = fit_font(self.base_font, item.text, item.w, item.h)
+                box = QRectF(item.x, item.y, item.w, max(item.h, needed))
+            else:
+                font, needed = fit_font(self.base_font, item.text, item.w, max(item.h, 16.0))
+                box = QRectF(item.x, item.y + item.h + 2, item.w, needed)
+            bg = QColor(*item.bg)
+            bg.setAlphaF(self.opacity)
+            painter.fillRect(box, bg)
+            painter.setFont(font)
+            painter.setPen(QColor(*item.fg))
+            painter.drawText(box.adjusted(PADDING, PADDING, -PADDING, -PADDING), flags, item.text)
+        painter.end()
