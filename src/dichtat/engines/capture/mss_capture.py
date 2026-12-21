@@ -1,6 +1,7 @@
 """Chụp một vùng màn hình bằng mss (dự phòng, và cho chế độ quét vùng).
 
-CHƯA CHẠY THỬ TRÊN WINDOWS. mss 10.2.0: mss.mss().grab(dict) trả ScreenShot,
+Đã chạy SP-02 trên Windows 11 (21/12/2026): grab p50 20,6 ms cửa sổ 1920x1020.
+mss 10.2.0: mss.MSS().grab(dict) trả ScreenShot (mss.mss() đã deprecated),
 np.asarray(ScreenShot) cho mảng BGRA (H, W, 4).
 """
 
@@ -20,7 +21,7 @@ class MssRegionCapture:
         if region.w <= 0 or region.h <= 0:
             raise ValueError("Vùng chụp phải có kích thước dương")
         self._region = region
-        self._sct = mss.mss()
+        self._sct = mss.MSS()
 
     def grab(self) -> tuple[np.ndarray, Rect]:
         shot = self._sct.grab(

@@ -1,6 +1,7 @@
 """Hàm Win32 qua ctypes: DPI, liệt kê cửa sổ, vị trí cửa sổ, loại overlay khỏi ảnh chụp.
 
-CHƯA CHẠY THỬ TRÊN WINDOWS. Kiểm tra ở sprint 0 (SP-02, SP-04) bằng tools/spike_*.py.
+Đã chạy trên Windows 11 (21/12/2026): liệt kê cửa sổ, vị trí cửa sổ,
+exclude_from_capture (SP-04 đạt).
 Import an toàn trên nền tảng khác: các hàm sẽ báo lỗi rõ ràng khi gọi ngoài Windows.
 """
 

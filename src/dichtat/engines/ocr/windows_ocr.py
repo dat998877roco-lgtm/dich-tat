@@ -1,6 +1,7 @@
 """OCR bằng Windows.Media.Ocr qua PyWinRT (engine mặc định đề xuất).
 
-CHƯA CHẠY THỬ TRÊN WINDOWS. Tên API lấy từ type stub của các gói
+Đã chạy SP-03 trên Windows 11 (21/12/2026), gói en-US: 63 ms/ảnh 1920x1020 (p50).
+Chưa đo độ chính xác (cần ảnh game có đáp án). Tên API lấy từ type stub của các gói
 winrt-Windows.Media.Ocr / Graphics.Imaging / Globalization 10.0.28000.3231.
 Xác minh độ trễ và độ chính xác ở SP-03 bằng tools/spike_ocr.py.
 

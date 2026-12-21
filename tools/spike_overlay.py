@@ -44,7 +44,7 @@ def main() -> int:
         dpr = screen.devicePixelRatio()
         # Giả định gốc màn hình giữ nguyên toạ độ vật lý (xem render/coords.py).
         left, top = geo.x() + int(100 * dpr), geo.y() + int(100 * dpr)
-        with mss.mss() as sct:
+        with mss.MSS() as sct:
             shot = np.asarray(sct.grab({"left": left, "top": top,
                                         "width": int(500 * dpr), "height": int(60 * dpr)}))
         bgr = shot[:, :, :3].astype(int)

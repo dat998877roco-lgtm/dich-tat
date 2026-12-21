@@ -12,21 +12,21 @@ Mục tiêu S0 là qua cổng G0: dịch được 1 hộp thoại dưới 2 giâ
 | Phát hiện vùng thay đổi | `core/frame_diff.py` | Có, unit test |
 | Cache dịch, bản sửa, lịch sử (SQLite) | `storage/db.py`, `core/service.py` | Có, unit test |
 | Pipeline quét liên tục | `core/pipeline.py` | Có, với OCR giả và dịch giả |
-| Prompt + dịch bằng Claude | `engines/translate/claude.py` | Có với client giả. **Chưa gọi API thật** |
-| Overlay PySide6 | `render/overlay.py` | Có, chế độ offscreen trên Linux. **Chưa chạy trên Windows** |
-| Windows OCR | `engines/ocr/windows_ocr.py` | Hàm phụ có test. **Phần gọi Windows chưa chạy** |
-| Chụp cửa sổ WGC, mss | `engines/capture/` | **Chưa chạy trên Windows** |
-| Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | **Chưa chạy trên Windows** |
+| Prompt + dịch bằng Claude | `engines/translate/claude.py` | Có với client giả. **Chưa gọi API thật (máy chưa có API key)** |
+| Overlay PySide6 | `render/overlay.py` | Windows 11: không bị chụp lại (đạt). Chưa thử click xuyên qua, 2 màn khác scale |
+| Windows OCR | `engines/ocr/windows_ocr.py` | Windows 11, tiếng Anh: 63 ms/ảnh. Chưa đo độ chính xác |
+| Chụp cửa sổ WGC, mss | `engines/capture/` | Windows 11: WGC 16,5 ms, mss 20,6 ms, đa màn hình đúng |
+| Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | Windows 11: chạy đúng |
 | Game Translator bản thử | `app/game_demo.py` | **Chưa chạy trên Windows** |
 
-Kết quả gần nhất: 55 test đạt, ruff sạch (Python 3.13, Linux).
+Kết quả gần nhất: 55 test đạt trên Linux (Python 3.13) và trên laptop Windows 11 (Python 3.12.10).
 
 ## Cài đặt trên Windows
 
 Yêu cầu: Windows 10 bản 2004 trở lên hoặc Windows 11, Python 3.12 64-bit.
 
 ```powershell
-cd M:\Claude\dich-tat
+cd M:\dowlCOC\dich-tat   # nơi đã clone repo
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[windows,dev]"

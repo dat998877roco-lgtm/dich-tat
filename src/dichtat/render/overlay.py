@@ -6,8 +6,8 @@
 - Cập nhật nội dung bằng `set_items()` từ luồng UI; từ luồng khác dùng signal
   `items_changed` (Qt tự chuyển sang luồng UI).
 
-Đã chạy thử chế độ offscreen trên Linux (test_overlay.py). CHƯA chạy trên Windows:
-click-through, exclude_from_capture và toạ độ đa DPI cần xác minh ở SP-04.
+SP-04 trên Windows 11 (21/12/2026): exclude_from_capture đạt (0% pixel overlay trong ảnh chụp).
+Chưa xác minh: click xuyên qua bằng tay, toạ độ trên 2 màn hình khác scale.
 """
 
 from __future__ import annotations
