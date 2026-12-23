@@ -9,6 +9,7 @@ description = "Dịch Tất - dịch màn hình và game sang tiếng Việt b�
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=2.23",
+    "google-genai>=3.12",
     "numpy>=1.26",
 ]
 

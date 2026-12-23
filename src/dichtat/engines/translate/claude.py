@@ -12,7 +12,6 @@ Không ghi key ra log.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Sequence
 
@@ -22,6 +21,7 @@ from dichtat.config import resolve_api_key
 from dichtat.context.prompt import OUTPUT_SCHEMA, build_system_prompt, build_user_message
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError
+from dichtat.engines.translate.parsing import parse_translations  # noqa: F401 - giữ import cũ
 
 log = logging.getLogger(__name__)
 
@@ -118,22 +118,3 @@ class ClaudeTranslator:
             usage.output_tokens,
         )
         return parse_translations(text, {s.region_id for s in segments})
-
-
-def parse_translations(raw: str, expected_ids: set[int]) -> dict[int, str]:
-    """Đọc JSON trả về, bỏ id lạ và bản dịch rỗng."""
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as e:
-        raise TranslationError("Phản hồi JSON không hợp lệ.") from e
-    items = data.get("translations") if isinstance(data, dict) else None
-    if not isinstance(items, list):
-        raise TranslationError("Phản hồi thiếu trường translations.")
-    out: dict[int, str] = {}
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        rid, txt = item.get("id"), item.get("text")
-        if isinstance(rid, int) and rid in expected_ids and isinstance(txt, str) and txt.strip():
-            out[rid] = txt
-    return out

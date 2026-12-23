@@ -188,8 +188,8 @@ def run_self_test(app: QApplication, settings: Settings) -> int:
 
 # ----------------------------------------------------------------- thử trọn luồng
 
-E2E_HOTKEY_SELECT = "Ctrl+Alt+Shift+F9"  # khác phím thật để không đụng app đang mở
-E2E_HOTKEY_REPEAT = "Ctrl+Alt+Shift+F10"
+E2E_HOTKEY_SELECT = "Ctrl+Alt+Shift+F11"  # khác phím thật; F9 bị app khác chặn trên laptop
+E2E_HOTKEY_REPEAT = "Ctrl+Alt+Shift+F12"
 E2E_TEXTS = [
     "The quick brown fox jumps over the lazy dog.\nQuest accepted: find the old guild master.",
     "Your party has gained 120 experience points.\nThe merchant will return at sunrise.",

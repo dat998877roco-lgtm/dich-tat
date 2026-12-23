@@ -15,6 +15,7 @@ from dichtat.app.settings import Settings  # noqa: E402
 from dichtat.core.models import OcrLine, Rect  # noqa: E402
 from dichtat.render.screens import ScreenMap  # noqa: E402
 from dichtat.render.selector import RegionSelector, bgra_to_qimage  # noqa: E402
+from dichtat.storage.db import Database  # noqa: E402
 
 
 class StaticOcr:
@@ -90,7 +91,8 @@ def test_worker_direct_calls(qapp):
 
     from dichtat.engines.translate.mock import MockTranslator
 
-    w = OcrWorker(factory, MockTranslator)
+    mock = MockTranslator()
+    w = OcrWorker(factory, lambda name: mock, lambda: Database(":memory:"))
     done, failed, tr = [], [], []
     w.ocr_done.connect(lambda i, r: done.append((i, r)))
     w.ocr_failed.connect(lambda i, m: failed.append((i, m)))
@@ -102,8 +104,14 @@ def test_worker_direct_calls(qapp):
     assert [i for i, _ in done] == [1, 2, 3]
     assert [lang for lang, _ in created] == ["en", "ja"]  # chỉ tạo lại khi đổi ngôn ngữ
     assert created[0][1].closed
-    w.translate(4, "A\n\nB", "en")
-    assert tr == [(4, "[vi] A\n\n[vi] B")]
+    w.translate(4, "A\n\nB", "en", "mock")
+    assert tr[0][1].text == "[vi] A\n\n[vi] B"
+    assert (tr[0][1].paragraphs, tr[0][1].from_cache) == (2, 0)
+    w.translate(5, "A\n\nC", "en", "mock")  # A đã có trong bộ nhớ
+    assert (tr[1][1].from_cache, len(mock.calls)) == (1, 2)
+    assert [s.text for s in mock.calls[1]] == ["C"]
+    w.translate(6, "  \n ", "en", "mock")
+    assert tr[2][1].paragraphs == 0
 
     bad = OcrWorker(lambda lang: StaticOcr(fail=True))
     bad.ocr_failed.connect(lambda i, m: failed.append((i, m)))
@@ -112,7 +120,7 @@ def test_worker_direct_calls(qapp):
     no_tr = OcrWorker(factory)
     errs = []
     no_tr.translate_failed.connect(lambda i, m: errs.append(m))
-    no_tr.translate(1, "x", "en")
+    no_tr.translate(1, "x", "en", "mock")
     assert errs == ["Chưa có bộ dịch"]
 
 
@@ -173,11 +181,12 @@ def test_controller_end_to_end(qapp):
     ocr = StaticOcr()
     c = SnipController(
         qapp,
-        Settings(),
+        Settings(translator="mock", auto_translate=False),
         FakeGrabber(m.physical),
         ocr_factory=lambda lang: ocr,
         screen_maps=lambda: [m],
         save=saved.append,
+        db_factory=lambda: Database(":memory:"),
     )
     statuses = []
     c.status.connect(statuses.append)
@@ -202,7 +211,14 @@ def test_controller_end_to_end(qapp):
         assert wait(qapp, lambda: len(ocr.images) == 2)
         assert c._grabber.grabs == [c.settings.last_region]
 
-        c.set_lang("ja")
+        # Bật tự dịch: đọc lại vùng thì có bản dịch ngay, câu cũ lấy từ bộ nhớ
+        c.result.auto_box.setChecked(True)
+        assert saved[-1].auto_translate is True
+        c.result.translation.clear()
+        c.repeat_region()
+        assert wait(qapp, lambda: "từ bộ nhớ" in c.result.tr_info.text())
+        assert c.result.translation.toPlainText().startswith("[vi] Hello")
+        c.set_lang("ja")  # đổi ngôn ngữ nguồn: khoá bộ nhớ khác
         assert saved[-1].ocr_lang == "ja"
     finally:
         c.stop()
@@ -220,9 +236,58 @@ def test_controller_reports_ocr_error(qapp):
         ocr_factory=lambda lang: StaticOcr(fail=True),
         screen_maps=lambda: [m],
         save=lambda _s: None,
+        db_factory=lambda: Database(":memory:"),
     )
     try:
         c.repeat_region()
         assert wait(qapp, lambda: c.result.info.text().startswith("Lỗi:"))
     finally:
         c.stop()
+
+
+def test_controller_translate_error_shown(qapp):
+    from dichtat.app.snip_app import SnipController
+    from dichtat.engines.translate.base import TranslationError
+
+    def no_key(name):
+        raise TranslationError("Chưa có API key Gemini.")
+
+    m = screen_map(qapp)
+    c = SnipController(
+        qapp,
+        Settings(last_region=Rect(m.physical.x, m.physical.y, 50, 40)),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: StaticOcr(),
+        screen_maps=lambda: [m],
+        save=lambda _s: None,
+        translator_factory=no_key,
+        db_factory=lambda: Database(":memory:"),
+    )
+    try:
+        c.repeat_region()  # auto_translate mặc định bật, bộ dịch mặc định gemini
+        assert wait(qapp, lambda: "Chưa có API key" in c.result.translation.toPlainText())
+        assert c.result.translate_btn.isEnabled()
+    finally:
+        c.stop()
+
+
+def test_key_dialog(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from dichtat import config
+    from dichtat.app.key_dialog import KeyDialog, key_status
+
+    monkeypatch.setattr(config.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("DICHTAT_GEMINI_API_KEY", raising=False)
+    assert key_status("gemini") == "Key gemini: chưa có"
+    d = KeyDialog("gemini")
+    save = d.buttons.button(QDialogButtonBox.StandardButton.Save)
+    assert not save.isEnabled()
+    d.edit.setText("AIzaSyExampleKey123456" * 3)
+    assert not save.isEnabled() and "dán" in d.error_label.text().lower()
+    d.edit.setText("AIzaSyExampleKey1234567890")
+    assert save.isEnabled() and d.error_label.text() == ""
+    save.click()
+    assert d.result() == 1 and d.edit.text() == ""
+    assert config.resolve_api_key("gemini") == "AIzaSyExampleKey1234567890"
+    assert key_status("gemini") == "Key gemini: AIza...7890"

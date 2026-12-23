@@ -70,3 +70,25 @@ def test_resolve_rejects_concatenated_file(home):
     with pytest.raises(RuntimeError) as e:
         config.resolve_api_key()
     assert "sk-ant-aaa" not in str(e.value)
+
+
+def test_gemini_provider_separate(home, monkeypatch):
+    monkeypatch.delenv("DICHTAT_GEMINI_API_KEY", raising=False)
+    config.save_api_key("sk-ant-one", "anthropic")
+    assert config.resolve_api_key("gemini") is None
+    path = config.save_api_key("AIzaSyExampleKey1234567890", "gemini")
+    assert path.name == "gemini_api_key"
+    assert config.resolve_api_key("gemini") == "AIzaSyExampleKey1234567890"
+    assert config.resolve_api_key("anthropic") == "sk-ant-one"
+    with pytest.raises(ValueError):
+        config.api_key_file("openai")
+
+
+@pytest.mark.parametrize("bad", ["AIzaXYZ123" * 3, "abcabcabcabc", "AIza1AIza2"])
+def test_repeated_paste_detected(home, bad):
+    assert config.key_problem(bad, "gemini") is not None
+
+
+def test_masked():
+    assert config.masked("AIzaSyExampleKey1234567890") == "AIza...7890"
+    assert config.masked("short") == "(key ngắn)"

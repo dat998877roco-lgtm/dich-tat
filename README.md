@@ -2,7 +2,7 @@
 
 App Windows đọc chữ trên màn hình (OCR) và dịch sang tiếng Việt.
 
-## Bản chạy thử hiện tại (S1): chọn vùng, đọc chữ
+## Bản chạy thử hiện tại: chọn vùng, đọc chữ, dịch
 
 Bấm đúp `Mo Dich Tat.bat`, hoặc chạy `python -m dichtat.app.snip_app`.
 
@@ -11,13 +11,21 @@ Bấm đúp `Mo Dich Tat.bat`, hoặc chạy `python -m dichtat.app.snip_app`.
 | Ctrl+Alt+D | Chọn vùng mới: màn hình đứng hình, kéo chuột quanh chữ. Esc hoặc chuột phải để huỷ |
 | Ctrl+Alt+R | Đọc lại vùng gần nhất (khi câu thoại trong game đổi) |
 
-Cửa sổ kết quả hiện chữ đọc được (sửa được), nút sao chép, đọc lại và "Dịch thử (giả lập)".
-Nút dịch hiện chỉ thêm `[vi]` để thử luồng; dịch AI thật làm ở bước sau.
+Cửa sổ kết quả hiện chữ đọc được (sửa được) và bản dịch. Bộ dịch:
+
+- **Gemini (miễn phí)**: cần key miễn phí từ Google AI Studio, bấm "Nhập key Gemini..." trong
+  cửa sổ chính. Bậc miễn phí có giới hạn số lần gọi, và Google được dùng nội dung gửi lên để
+  cải thiện sản phẩm. Kiểm tra key và chọn model: `python tools/check_gemini.py`.
+- **Giả lập**: chỉ thêm `[vi]`, để thử luồng không cần mạng.
+
+Câu đã dịch được lưu trong `%USERPROFILE%\.dichtat\dichtat.sqlite3`; gặp lại câu cũ thì lấy từ
+bộ nhớ, không gọi API.
 
 - Game phải chạy ở chế độ cửa sổ hoặc cửa sổ không viền; toàn màn hình độc quyền sẽ che màn chọn.
-- Đổi phím tắt, ngôn ngữ: sửa `%USERPROFILE%\.dichtat\settings.json` rồi mở lại app.
+- Đổi phím tắt, ngôn ngữ, model: sửa `%USERPROFILE%\.dichtat\settings.json` rồi mở lại app.
 - Nhật ký lỗi: `%USERPROFILE%\.dichtat\dichtat.log`.
-- Tự kiểm tra trên máy (không cần thao tác tay): `python -m dichtat.app.snip_app --self-test`.
+- Tự kiểm tra: `python -m dichtat.app.snip_app --self-test` (không cần thao tác tay) và
+  `--e2e` (giả lập phím tắt và kéo chuột trên chữ mẫu, không chạm chuột trong lúc chạy).
 
 ## Trạng thái kiểm thử
 
@@ -34,9 +42,10 @@ Nút dịch hiện chỉ thêm `[vi]` để thử luồng; dịch AI thật làm
 | Chụp cửa sổ WGC, mss | `engines/capture/` | Windows 11: WGC 16,5 ms, mss 20,6 ms, đa màn hình đúng |
 | Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | Windows 11: chạy đúng |
 | Game Translator bản thử | `app/game_demo.py` | **Chưa chạy trên Windows** |
-| Chọn vùng, phím tắt, cửa sổ kết quả (S1) | `app/snip_app.py`, `render/selector.py`, `platform/hotkey.py` | Có, unit test offscreen (Linux). **Chưa chạy trên Windows** |
+| Chọn vùng, phím tắt, cửa sổ kết quả (S1) | `app/snip_app.py`, `render/selector.py`, `platform/hotkey.py` | Windows 11: --self-test và --e2e đạt, đọc đúng 100% chữ mẫu trên 2 màn hình (1 màn 125%) |
+| Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Có với client giả. **Chưa gọi API thật (chưa có key Gemini)** |
 
-Kết quả gần nhất: 100 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 64 test ở commit 38ccfab.
+Kết quả gần nhất: 117 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 99 test + 1 bỏ qua ở commit 1d0f523.
 
 ## Cài đặt trên Windows
 
@@ -98,7 +107,7 @@ Dừng bằng Ctrl+C.
 src/dichtat/
   core/        models, grouping, tracker, frame_diff, pipeline, service, metrics
   context/     chuẩn hóa văn bản, khóa cache, prompt
-  engines/     capture (wgc, mss), ocr (windows), translate (claude, mock)
+  engines/     capture (wgc, mss), ocr (windows), translate (gemini, claude, mock)
   render/      overlay, màn chọn vùng, toạ độ DPI, màu nền
   storage/     SQLite
   platform/    Win32 qua ctypes, phím tắt toàn cục

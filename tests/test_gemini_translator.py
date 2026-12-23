@@ -1,0 +1,150 @@
+import json
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("google.genai")
+
+from google.genai import errors  # noqa: E402
+
+from dichtat.core.models import Segment, TranslationContext  # noqa: E402
+from dichtat.engines.translate.base import TranslationError  # noqa: E402
+from dichtat.engines.translate.gemini import (  # noqa: E402
+    GEMINI_SCHEMA,
+    GeminiTranslator,
+    map_api_error,
+)
+
+
+class FakeModels:
+    def __init__(self, response=None, exc=None):
+        self.response = response
+        self.exc = exc
+        self.calls = []
+
+    def generate_content(self, model, contents, config):
+        self.calls.append((model, contents, config))
+        if self.exc:
+            raise self.exc
+        return self.response
+
+
+def client_with(**kw):
+    return SimpleNamespace(models=FakeModels(**kw))
+
+
+def ok_response(payload):
+    usage = SimpleNamespace(
+        prompt_token_count=50, candidates_token_count=10, thoughts_token_count=0
+    )
+    return SimpleNamespace(text=json.dumps(payload), usage_metadata=usage)
+
+
+SEGS = [Segment(0, 1, "Hello"), Segment(1, 1, "Quest accepted")]
+CTX = TranslationContext(source_lang="en", glossary={"Quest": "Nhiệm vụ"})
+
+
+def test_translate_ok_and_request_shape():
+    resp = ok_response(
+        {
+            "translations": [
+                {"id": 0, "text": "Xin chào"},
+                {"id": 1, "text": "Đã nhận nhiệm vụ"},
+                {"id": 7, "text": "lạ"},
+            ]
+        }
+    )
+    c = client_with(response=resp)
+    tr = GeminiTranslator(model="gemini-test", client=c, thinking_level="minimal")
+    assert tr.translate(SEGS, CTX) == {0: "Xin chào", 1: "Đã nhận nhiệm vụ"}
+    model, contents, config = c.models.calls[0]
+    assert model == "gemini-test"
+    assert '"Quest accepted"' in contents
+    assert "Quest => Nhiệm vụ" in config.system_instruction
+    assert config.response_mime_type == "application/json"
+    assert config.response_json_schema == GEMINI_SCHEMA
+    assert "additionalProperties" not in json.dumps(GEMINI_SCHEMA)
+    assert str(config.thinking_config.thinking_level).endswith("MINIMAL")
+    assert tr.last_usage == {"input": 50, "output": 10, "thinking": 0}
+    assert tr.model_id == "gemini:gemini-test"
+
+
+def test_empty_segments_no_call():
+    c = client_with(response=None)
+    assert GeminiTranslator(client=c).translate([], CTX) == {}
+    assert c.models.calls == []
+
+
+def test_blocked_response():
+    class Blocked:
+        @property
+        def text(self):
+            raise ValueError("blocked")
+
+        prompt_feedback = SimpleNamespace(block_reason="SAFETY")
+        candidates = []
+
+    with pytest.raises(TranslationError, match="SAFETY"):
+        GeminiTranslator(client=client_with(response=Blocked())).translate(SEGS, CTX)
+
+
+@pytest.mark.parametrize(
+    "code, body, match, retryable",
+    [
+        (
+            429,
+            {"code": 429, "message": "Quota exceeded", "status": "RESOURCE_EXHAUSTED"},
+            "Hết lượt",
+            True,
+        ),
+        (
+            400,
+            {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"},
+            "không hợp lệ",
+            False,
+        ),
+        (
+            404,
+            {"code": 404, "message": "models/x is not found", "status": "NOT_FOUND"},
+            "check_gemini",
+            False,
+        ),
+        (403, {"code": 403, "message": "denied", "status": "PERMISSION_DENIED"}, "quyền", False),
+    ],
+)
+def test_client_errors(code, body, match, retryable):
+    exc = errors.ClientError(code, {"error": body})
+    with pytest.raises(TranslationError, match=match) as e:
+        GeminiTranslator(client=client_with(exc=exc)).translate(SEGS, CTX)
+    assert e.value.retryable is retryable
+
+
+def test_server_and_network_errors():
+    exc = errors.ServerError(503, {"error": {"code": 503, "message": "x", "status": "UNAVAILABLE"}})
+    with pytest.raises(TranslationError) as e:
+        GeminiTranslator(client=client_with(exc=exc)).translate(SEGS, CTX)
+    assert e.value.retryable
+
+    class ConnectTimeout(Exception):
+        pass
+
+    with pytest.raises(TranslationError, match="thời gian chờ"):
+        GeminiTranslator(client=client_with(exc=ConnectTimeout())).translate(SEGS, CTX)
+    with pytest.raises(KeyError):
+        GeminiTranslator(client=client_with(exc=KeyError("bug"))).translate(SEGS, CTX)
+
+
+def test_map_generic():
+    err = map_api_error(418, "TEAPOT", "short and stout", "m")
+    assert "418" in str(err) and "short and stout" in str(err)
+
+
+def test_missing_key(tmp_path, monkeypatch):
+    from dichtat import config
+
+    monkeypatch.setattr(config.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("DICHTAT_GEMINI_API_KEY", raising=False)
+    with pytest.raises(TranslationError, match="Chưa có API key Gemini"):
+        GeminiTranslator()
+    with pytest.raises(ValueError):
+        GeminiTranslator(client=client_with(), thinking_level="huge")

@@ -29,12 +29,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from dichtat.app.ocr_worker import OcrResult, OcrWorker, WorkerThread
+from dichtat.app.key_dialog import KeyDialog, key_status
+from dichtat.app.ocr_worker import OcrResult, OcrWorker, TranslateResult, WorkerThread
 from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
 from dichtat.config import data_dir
 from dichtat.core.models import Rect
 from dichtat.engines.ocr.base import OcrEngine
+from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey
 from dichtat.render.screens import (
     QtScreen,
@@ -46,6 +48,7 @@ from dichtat.render.screens import (
     screen_containing,
 )
 from dichtat.render.selector import RegionSelector
+from dichtat.storage.db import Database
 
 log = logging.getLogger("dichtat.snip")
 
@@ -128,6 +131,23 @@ def available_ocr_langs() -> list[str]:
     return list(dict.fromkeys(langs)) or ["en"]
 
 
+def build_translator(name: str, settings: Settings) -> Translator:
+    if name == "mock":
+        from dichtat.engines.translate.mock import MockTranslator
+
+        return MockTranslator()
+    if name == "gemini":
+        from dichtat.engines.translate.gemini import GeminiTranslator
+
+        return GeminiTranslator(model=settings.gemini_model)
+    raise TranslationError(f"Bộ dịch không hỗ trợ: {name}")
+
+
+def default_db() -> Database:
+    data_dir().mkdir(parents=True, exist_ok=True)
+    return Database(data_dir() / "dichtat.sqlite3")
+
+
 # ----------------------------------------------------------------- điều khiển
 
 
@@ -136,7 +156,8 @@ class SnipController(QObject):
 
     status = Signal(str)
     _ocr_requested = Signal(int, object, str)
-    _translate_requested = Signal(int, str, str)
+    _translate_requested = Signal(int, str, str, str)
+    _reset_requested = Signal()
 
     def __init__(
         self,
@@ -146,10 +167,10 @@ class SnipController(QObject):
         ocr_factory: Callable[[str], OcrEngine] = default_ocr_factory,
         screen_maps: Callable[[], list[ScreenMap]] | None = None,
         save: Callable[[Settings], None] = save_settings,
+        translator_factory: Callable[[str], Translator] | None = None,
+        db_factory: Callable[[], Database] = default_db,
     ) -> None:
         super().__init__()
-        from dichtat.engines.translate.mock import MockTranslator
-
         self._app = app
         self.settings = settings
         self._grabber = grabber
@@ -165,20 +186,27 @@ class SnipController(QObject):
         self.selector.selected.connect(self._on_selected)
         self.selector.cancelled.connect(lambda: self.status.emit("Đã huỷ chọn vùng"))
 
-        # Chưa có bộ dịch AI ở bước này: dùng bộ dịch giả để thử luồng.
-        self._workers = WorkerThread(OcrWorker(ocr_factory, MockTranslator))
+        tr_factory = translator_factory or (lambda name: build_translator(name, self.settings))
+        self._workers = WorkerThread(OcrWorker(ocr_factory, tr_factory, db_factory))
         w = self._workers.worker
         self._ocr_requested.connect(w.recognize)
         self._translate_requested.connect(w.translate)
+        self._reset_requested.connect(w.reset_translators)
         w.ocr_done.connect(self._on_ocr_done)
         w.ocr_failed.connect(self._on_ocr_failed)
         w.translate_done.connect(self._on_translate_done)
         w.translate_failed.connect(self._on_translate_failed)
 
-        self.result = ResultWindow(pinned=settings.pin_result, translate_label="Dịch thử (giả lập)")
+        self.result = ResultWindow(
+            pinned=settings.pin_result,
+            translator=settings.translator,
+            auto_translate=settings.auto_translate,
+        )
         self.result.reread_requested.connect(self.repeat_region)
         self.result.translate_requested.connect(self._translate)
         self.result.pin_changed.connect(self._on_pin_changed)
+        self.result.translator_changed.connect(self._on_translator_changed)
+        self.result.auto_changed.connect(self._on_auto_changed)
 
     # ----- hành động -----
     def select_region(self) -> None:
@@ -212,6 +240,10 @@ class SnipController(QObject):
             self.settings.ocr_lang = lang
             self._persist()
 
+    def reset_translators(self) -> None:
+        """Sau khi nhập key mới hoặc đổi model."""
+        self._reset_requested.emit()
+
     def stop(self) -> None:
         self.selector.cancel()
         self._workers.stop()
@@ -243,6 +275,8 @@ class SnipController(QObject):
             return  # kết quả cũ, đã có yêu cầu mới hơn
         self.result.show_result(self._shown_region, result)
         self.status.emit(f"Đọc xong {result.line_count} dòng trong {result.ms:.0f} ms")
+        if self.settings.auto_translate and result.text.strip():
+            self._translate(result.text)
 
     def _on_ocr_failed(self, req_id: int, message: str) -> None:
         if req_id != self._req_id:
@@ -256,15 +290,26 @@ class SnipController(QObject):
             return
         self._tr_id += 1
         self.result.show_translating()
-        self._translate_requested.emit(self._tr_id, text, self.settings.ocr_lang)
+        self._translate_requested.emit(
+            self._tr_id, text, self.settings.ocr_lang, self.settings.translator
+        )
 
-    def _on_translate_done(self, tr_id: int, text: str) -> None:
+    def _on_translate_done(self, tr_id: int, result: TranslateResult) -> None:
         if tr_id == self._tr_id:
-            self.result.show_translation(text)
+            self.result.show_translation(result)
 
     def _on_translate_failed(self, tr_id: int, message: str) -> None:
         if tr_id == self._tr_id:
             self.result.show_translation_error(message)
+
+    def _on_translator_changed(self, name: str) -> None:
+        if name and name != self.settings.translator:
+            self.settings.translator = name
+            self._persist()
+
+    def _on_auto_changed(self, on: bool) -> None:
+        self.settings.auto_translate = on
+        self._persist()
 
     def _on_pin_changed(self, pinned: bool) -> None:
         self.settings.pin_result = pinned
@@ -320,6 +365,13 @@ class MainWindow(QWidget):
             lambda i: controller.set_lang(self.lang_box.itemData(i))
         )
 
+        self.key_label = QLabel(key_status("gemini"))
+        key_btn = QPushButton("Nhập key Gemini...")
+        key_btn.clicked.connect(self._enter_key)
+        key_row = QHBoxLayout()
+        key_row.addWidget(self.key_label, 1)
+        key_row.addWidget(key_btn)
+
         lang_row = QHBoxLayout()
         lang_row.addWidget(QLabel("Ngôn ngữ chữ cần đọc:"))
         lang_row.addWidget(self.lang_box, 1)
@@ -332,6 +384,7 @@ class MainWindow(QWidget):
         layout.addWidget(sel_btn)
         layout.addWidget(rep_btn)
         layout.addLayout(lang_row)
+        layout.addLayout(key_row)
         for err in hotkey_errors:
             warn = QLabel(err)
             warn.setWordWrap(True)
@@ -346,6 +399,12 @@ class MainWindow(QWidget):
         layout.addWidget(hint)
         layout.addWidget(self.status)
         self.resize(380, 0)
+
+    def _enter_key(self) -> None:
+        dlg = KeyDialog("gemini", self)
+        if dlg.exec():
+            self.key_label.setText(key_status("gemini"))
+            self._controller.reset_translators()
 
     def showEvent(self, event) -> None:  # noqa: ANN001, N802
         super().showEvent(event)
