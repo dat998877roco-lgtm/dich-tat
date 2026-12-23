@@ -968,6 +968,7 @@ def run_clip_test(app: QApplication, settings: Settings) -> int:
 
 RENDER_VI = ("ẶNG ỖNG ỮA ẪY ẬY", "Quyết định của Nguyễn Văn Ẩn: “Ồ, thế à?”", "ặ ẵ ễ ộ ữ ỹ đ ơ ư")
 RENDER_CJK = ("お前は誰だ？ここで何をしている！", "你在这里做什么？", "여기서 뭐 하는 거야?")
+SMALL_CAPS_VI = "ỖNG ẪY ỮA ỄNH ẴN"
 
 
 def run_render_test(app: QApplication, settings: Settings) -> int:
@@ -1121,6 +1122,34 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
     out = data_dir() / "render-test.png"
     data_dir().mkdir(parents=True, exist_ok=True)
     r.check("Lưu ảnh mẫu", sheet.save(str(out)), str(out))
+
+    # Chữ hoa hai dấu ở cỡ nhỏ (lớp phủ co chữ tới MIN_FONT_PX): soi bằng mắt cỡ nhỏ nhất còn
+    # đọc rõ của từng phông, để chọn cỡ chữ tối thiểu.
+    sizes = list(range(9, 17))
+    cell_w, cell_h = 210, 34
+    small = QImage(
+        130 + cell_w * len(sizes), 30 + cell_h * len(sample_fonts), QImage.Format.Format_RGB32
+    )
+    small.fill(QColor(24, 24, 24))
+    p = QPainter(small)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    p.setFont(QFont(DEFAULT_FONT, 8))
+    p.setPen(QColor(255, 255, 0))
+    for j, px in enumerate(sizes):
+        p.drawText(130 + cell_w * j, 16, f"{px} px")
+    for i, fam in enumerate(sample_fonts):
+        y = 26 + cell_h * i
+        p.setFont(QFont(DEFAULT_FONT, 8))
+        p.setPen(QColor(255, 255, 0))
+        p.drawText(6, y + 20, fam)
+        for j, px in enumerate(sizes):
+            p.setFont(make_font(fam, px))
+            one_line = int(Qt.AlignmentFlag.AlignVCenter)
+            box = QRectF(130 + cell_w * j, y, cell_w - 6, cell_h - 4)
+            draw_text(p, box, one_line, SMALL_CAPS_VI, white)
+    p.end()
+    out_small = data_dir() / "render-small.png"
+    r.check("Lưu ảnh chữ hoa hai dấu cỡ nhỏ", small.save(str(out_small)), str(out_small))
     print(
         "== Kết quả:",
         "TẤT CẢ ĐẠT ==" if not r.failed else f"{len(r.failed)} mục lỗi ==",
