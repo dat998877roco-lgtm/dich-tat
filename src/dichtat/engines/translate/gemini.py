@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Sequence
 from typing import Any
 
@@ -26,8 +27,13 @@ log = logging.getLogger(__name__)
 # Theo trang "Latest Gemini models" (aistudio.google.com/docs/latest-model, đọc 23/12/2026):
 # gemini-3.5-flash-lite là lựa chọn nhanh nhất, chi phí thấp. Đã chạy được với key miễn phí (23/12).
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
-# Model dự phòng khi model chính báo bận (503). Đã chạy được với key miễn phí (23/12).
+# Model dự phòng khi model chính báo bận (503) hoặc hết lượt ngày. Chạy được với key
+# miễn phí (23/12).
 DEFAULT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
+# Hạn mức ngày của bậc miễn phí tính riêng từng model (quotaId "...PerDayPerProjectPerModel").
+# Model chính hết lượt ngày thì dùng model dự phòng trong khoảng này rồi mới thử lại model chính
+# (một lượt thử mỗi giờ: rẻ, và không kẹt cả ngày nếu Google báo hết lượt chưa chính xác).
+PRIMARY_DAILY_SKIP_S = 3600.0
 THINKING_LEVELS = ("minimal", "low", "medium", "high")
 
 
@@ -105,6 +111,7 @@ class GeminiTranslator:
         client: Any = None,
         fallback_model: str | None = None,
         fallback_timeout_s: float = 10.0,
+        clock=time.monotonic,  # noqa: ANN001
     ) -> None:
         if thinking_level is not None and thinking_level not in THINKING_LEVELS:
             raise ValueError(f"thinking_level không hợp lệ: {thinking_level}")
@@ -113,6 +120,8 @@ class GeminiTranslator:
         # Gemini từ chối deadline dưới 10 s (400 "Minimum allowed deadline is 10s", gặp 23/12).
         self._fallback_timeout_ms = int(max(10.0, fallback_timeout_s) * 1000)
         self._thinking_level = thinking_level
+        self._clock = clock
+        self._primary_skip_until = 0.0  # model chính hết lượt ngày: tới lúc này dùng model dự phòng
         self.last_usage: dict[str, int] = {}
         if client is None:
             from google import genai
@@ -149,16 +158,31 @@ class GeminiTranslator:
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
         """Dịch bằng model chính; model chính báo bận (5xx) thì thử ngay model dự phòng.
 
+        Model chính hết lượt miễn phí trong ngày thì chuyển sang model dự phòng (hạn mức riêng)
+        trong PRIMARY_DAILY_SKIP_S giây, thay vì rơi xuống bộ dịch trên máy kém hơn.
+
         Bản dịch của model dự phòng vẫn ghi cache dưới tên model chính: cùng prompt,
         chất lượng gần nhau, và người dùng không phải dịch lại khi model chính hết bận.
         """
         if not segments:
             return {}
+        if self._fallback and self._clock() < self._primary_skip_until:
+            # Lỗi của model dự phòng (kể cả hết lượt ngày) báo nguyên trạng cho FallbackTranslator.
+            return self._translate_with(self._fallback, segments, ctx)
         try:
             return self._translate_with(self._model, segments, ctx)
         except TranslationError as e:
             from google.genai import errors
 
+            if e.daily_quota and self._fallback and isinstance(e.__cause__, errors.APIError):
+                self._primary_skip_until = self._clock() + PRIMARY_DAILY_SKIP_S
+                log.warning(
+                    "%s hết lượt miễn phí trong ngày, dùng %s trong %.0f phút",
+                    self._model,
+                    self._fallback,
+                    PRIMARY_DAILY_SKIP_S / 60,
+                )
+                return self._translate_with(self._fallback, segments, ctx)
             # Chỉ khi máy chủ trả 5xx; mất mạng/quá giờ thì model khác cũng không cứu được.
             if not (e.server_busy and self._fallback and isinstance(e.__cause__, errors.APIError)):
                 raise

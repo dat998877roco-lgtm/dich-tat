@@ -105,8 +105,10 @@ Kết quả gần nhất: 286 test đạt trên Linux (Python 3.13). Laptop Wind
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây
 (`window_min_call_ms` trong settings.json), gom mọi đoạn mới vào một lượt, câu đã dịch lấy
-từ bộ nhớ không tốn lượt. Máy chủ báo 429 thì đợi đúng số giây được đề nghị; hết lượt trong
-ngày thì ngừng gọi, câu đã dịch vẫn hiện.
+từ bộ nhớ không tốn lượt. Máy chủ báo 429 thì đợi đúng số giây được đề nghị. Hạn mức ngày
+tính riêng từng model: model chính hết lượt thì app dùng model dự phòng (`gemini_fallback_model`,
+mặc định gemini-3.1-flash-lite) và cứ mỗi giờ thử lại model chính; cả hai hết lượt thì dùng
+model trên máy (nếu bật) hoặc ngừng gọi, câu đã dịch vẫn hiện.
 
 ## Bộ cài cho người dùng
 

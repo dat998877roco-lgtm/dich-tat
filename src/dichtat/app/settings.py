@@ -43,7 +43,8 @@ class Settings:
     pin_result: bool = True
     translator: str = "gemini"  # "gemini" | "mock"
     gemini_model: str = "gemini-3.5-flash-lite"
-    gemini_fallback_model: str = "gemini-3.1-flash-lite"  # dùng khi model chính báo bận
+    # dùng khi model chính báo bận, hoặc hết lượt miễn phí trong ngày (hạn mức tính riêng model)
+    gemini_fallback_model: str = "gemini-3.1-flash-lite"
     local_fallback: bool = True  # Gemini hết lượt/mất mạng: dịch bằng model trên máy (Ollama)
     ollama_model: str = "gemma4:e2b"
     ollama_url: str = "http://127.0.0.1:11434"

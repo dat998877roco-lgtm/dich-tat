@@ -423,7 +423,8 @@ def call(tr, segments, ctx, retries: int = 3) -> dict[int, str]:  # noqa: ANN001
         try:
             return tr.translate(segments, ctx)
         except TranslationError as e:
-            if attempt == retries or not getattr(e, "retryable", False):
+            # Hết lượt ngày: thử lại chỉ phí thời gian (và lượt), dừng ngay.
+            if attempt == retries or not e.retryable or e.daily_quota:
                 raise
             print(f"    (lỗi tạm: {e}; thử lại sau 8 s)", flush=True)
             time.sleep(8)

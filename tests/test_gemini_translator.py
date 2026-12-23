@@ -232,3 +232,60 @@ def test_fallback_model_failure_still_reports_busy():
         tr.translate(SEGS, CTX)
     assert e.value.retryable and e.value.server_busy and "503" in str(e.value)
     assert m.configs[1].http_options.timeout == 10000  # không đặt dưới 10 s
+
+
+def _daily(model="a"):
+    return errors.ClientError(
+        429,
+        {
+            "error": {
+                "code": 429,
+                "message": f"Quota exceeded, model: {model}. Please retry in 41s.",
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                        "violations": [
+                            {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}
+                        ],
+                    }
+                ],
+            }
+        },
+    )
+
+
+def test_daily_quota_switches_to_fallback_model_for_an_hour():
+    ok = ok_response({"translations": [{"id": 0, "text": "Xin chào"}, {"id": 1, "text": "Nhận"}]})
+    now = [100.0]
+    m = SequenceModels([_daily(), ok, ok, ok, ok])
+    tr = GeminiTranslator(
+        client=SimpleNamespace(models=m), model="a", fallback_model="b", clock=lambda: now[0]
+    )
+    assert tr.translate(SEGS, CTX) == {0: "Xin chào", 1: "Nhận"}
+    assert m.models == ["a", "b"]
+    assert m.configs[1].http_options is None  # thành model chính tạm thời: thời gian chờ chung
+    now[0] += 3599
+    tr.translate(SEGS, CTX)  # còn trong giờ đó: gọi thẳng model dự phòng, không phí lượt
+    assert m.models == ["a", "b", "b"]
+    now[0] += 2
+    tr.translate(SEGS, CTX)  # hết giờ: thử lại model chính
+    assert m.models == ["a", "b", "b", "a"]
+    assert tr.model_id == "gemini:a"
+
+
+def test_daily_quota_on_both_models_reports_daily():
+    m = SequenceModels([_daily("a"), _daily("b"), _daily("b")])
+    tr = GeminiTranslator(client=SimpleNamespace(models=m), model="a", fallback_model="b")
+    with pytest.raises(TranslationError) as e:
+        tr.translate(SEGS, CTX)
+    assert e.value.daily_quota and "b" in str(e.value) and m.models == ["a", "b"]
+    with pytest.raises(TranslationError) as e:
+        tr.translate(SEGS, CTX)  # model chính vẫn đang nghỉ
+    assert e.value.daily_quota and m.models == ["a", "b", "b"]
+
+    # Không có model dự phòng: báo hết lượt ngày như cũ
+    m2 = SequenceModels([_daily()])
+    with pytest.raises(TranslationError) as e:
+        GeminiTranslator(client=SimpleNamespace(models=m2), model="a").translate(SEGS, CTX)
+    assert e.value.daily_quota and m2.models == ["a"]
