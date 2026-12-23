@@ -21,7 +21,7 @@ LANG_NAMES = {
 }
 
 # Tăng mỗi khi sửa lời dặn dịch: khóa cache đổi, bản dịch cũ (có thể sai) không dùng lại.
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 
 _BASE_INSTRUCTIONS = """Bạn là bộ dịch của ứng dụng dịch màn hình. Dịch từng đoạn văn bản được \
 nhận diện bằng OCR từ màn hình sang {target}.
@@ -40,15 +40,22 @@ Tanaka, 김민준 là Kim Min-jun); tên phương Tây giữ nguyên.
 giả tưởng: ta/ngươi, huynh/đệ, tỷ/muội, sư phụ/đồ nhi, tiền bối/vãn bối; hiện đại: tôi/cậu, \
 anh/em, tao/mày khi suồng sã; trang trọng: tôi/ngài). Không dùng "bạn" trong lời thoại giữa nhân \
 vật; câu hệ thống nói với người chơi thì dùng "bạn".
-- Giữ giọng điệu của câu gốc: thô lỗ vẫn thô lỗ, lễ phép vẫn lễ phép.
+- Giữ giọng điệu của câu gốc. Câu chửi, khinh miệt phải thô như gốc (tao/mày, thằng kia, \
+đồ..., cút, hả), không làm nhẹ thành câu trung tính: "Get lost, you worm!" là "Cút đi, đồ sâu \
+bọ!". Câu lễ phép vẫn lễ phép.
 - Kính ngữ Nhật (-san, -sama, -senpai, -sensei, -kun, -chan): thể hiện bằng xưng hô tiếng Việt \
 (ngài, tiền bối, thầy/cô, anh/chị...), không để nguyên đuôi.
 - Thành ngữ, tục ngữ: dùng câu tiếng Việt tương đương (画蛇添足 là "vẽ rắn thêm chân", \
 "raining cats and dogs" là "mưa như trút nước"), không dịch từng chữ.
+- Tên vật phẩm, kỹ năng, địa danh: dịch gọn theo kiểu tên Việt, viết hoa chữ đầu mỗi từ, \
+không dịch từng chữ "của các", "của những" (Ring of Fire là "Nhẫn Lửa", Hall of Heroes là \
+"Điện Anh Hùng").
 - Chữ giao diện ngắn (menu, nút, chỉ số): dùng từ quen thuộc trong game Việt, thật ngắn \
 (Inventory là "Túi đồ", Quest Log là "Nhật ký nhiệm vụ"); giữ viết tắt chỉ số như HP, MP, EXP, \
 ATK.
 - Tên người nói đứng đầu câu ("Aria: ...", "【Aria】", 「...」): giữ cấu trúc, chỉ dịch lời thoại.
+- Viết đúng chính tả, nhất là dấu hỏi/ngã; thành ngữ quen thuộc phải đúng nguyên văn. Câu gọn, \
+không chồng từ thừa.
 - Văn bản OCR có thể sai vài ký tự; dịch theo nghĩa hợp lý nhất.
 - Bản dịch nên ngắn tương đương bản gốc vì sẽ được vẽ đè vào đúng vị trí đó.
 - Đoạn đã là {target} hoặc không có chữ thì trả lại nguyên văn.
