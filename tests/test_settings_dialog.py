@@ -44,7 +44,8 @@ def make_dialog(qapp):
     for dlg in made:
         dlg.close()
         dlg.deleteLater()
-    qapp.sendPostedEvents(None, 0)  # QEvent.DeferredDelete: xoá ngay, không đợi lúc thoát
+    # xoá ngay, không đợi lúc thoát
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
     qapp.processEvents()
 
 
@@ -210,7 +211,7 @@ def test_main_window_apply_settings_reregisters_hotkeys(qapp):
     finally:
         win.deleteLater()
         c.stop()
-        qapp.sendPostedEvents(None, 0)
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
 def test_tray_menu_and_close_to_tray(qapp):
@@ -250,4 +251,4 @@ def test_tray_menu_and_close_to_tray(qapp):
         tray.hide()
         tray.icon.deleteLater()
         c.stop()
-        qapp.sendPostedEvents(None, 0)
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)

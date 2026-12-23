@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -52,6 +53,7 @@ from dichtat.app.profile_dialog import ProfileDialog
 from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
 from dichtat.app.settings_dialog import SettingsDialog
+from dichtat.app.single_instance import SingleInstance
 from dichtat.app.tray import TrayIcon, app_icon
 from dichtat.app.window_mode import FrameGrabber, MssGrabber, WindowApi, WindowScanner
 from dichtat.config import data_dir
@@ -79,6 +81,7 @@ from dichtat.render.screens import (
 )
 from dichtat.render.selector import RegionSelector
 from dichtat.storage.db import Database
+from dichtat.version import __version__
 
 log = logging.getLogger("dichtat.snip")
 
@@ -827,7 +830,7 @@ class MainWindow(QWidget):
         hotkeys: GlobalHotkeys | None = None,
     ):
         super().__init__()
-        self.setWindowTitle("Dịch Tất (bản chạy thử)")
+        self.setWindowTitle(f"Dịch Tất {__version__}")
         self.setWindowIcon(app_icon())
         s = controller.settings
         self._controller = controller
@@ -1067,17 +1070,28 @@ class MainWindow(QWidget):
 # ----------------------------------------------------------------- khởi động
 
 
+def _ensure_std_streams() -> None:
+    """Bản đóng gói không có cửa sổ dòng lệnh: sys.stdout/stderr là None, print() sẽ lỗi."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+
+
 def _setup_logging() -> None:
     log_dir = data_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
+    handlers: list[logging.Handler] = [
+        logging.FileHandler(log_dir / "dichtat.log", encoding="utf-8")
+    ]
+    if sys.stderr is not None and getattr(sys.stderr, "name", "") != os.devnull:
+        handlers.append(logging.StreamHandler())
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        handlers=[
-            logging.StreamHandler(),
-            logging.FileHandler(log_dir / "dichtat.log", encoding="utf-8"),
-        ],
+        handlers=handlers,
     )
+    frozen = " (bản đóng gói)" if getattr(sys, "frozen", False) else ""
+    log.info("Dịch Tất %s%s", __version__, frozen)
 
 
 def register_hotkeys(hotkeys: GlobalHotkeys, s: Settings) -> list[str]:
@@ -1103,6 +1117,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="thử trọn luồng: giả lập phím tắt và kéo chuột trên chữ mẫu (không chạm chuột)",
     )
+    ap.add_argument("--version", action="version", version=f"Dịch Tất {__version__}")
+    ap.add_argument(
+        "--tray",
+        action="store_true",
+        help="mở thẳng xuống khay hệ thống (dùng khi tự mở cùng Windows)",
+    )
+    _ensure_std_streams()
     args = ap.parse_args(argv)
     _setup_logging()
 
@@ -1118,6 +1139,11 @@ def main(argv: list[str] | None = None) -> int:
         from dichtat.app.self_test import run_self_test
 
         return run_self_test(app, settings)
+
+    win_ref: list[MainWindow] = []
+    single = SingleInstance(lambda: win_ref and win_ref[0].show_main())
+    if not single.acquire():
+        return 0  # bản đang chạy đã được báo hiện cửa sổ
 
     grabber = ScreenGrabber()
     controller = SnipController(app, settings, grabber)
@@ -1136,7 +1162,9 @@ def main(argv: list[str] | None = None) -> int:
 
     app.setWindowIcon(app_icon())
     win = MainWindow(controller, errors, available_ocr_langs(), hotkeys)
-    if QSystemTrayIcon.isSystemTrayAvailable():
+    win_ref.append(win)
+    has_tray = QSystemTrayIcon.isSystemTrayAvailable()
+    if has_tray:
         tray = TrayIcon(
             controller,
             show_main=win.show_main,
@@ -1148,9 +1176,11 @@ def main(argv: list[str] | None = None) -> int:
         app.setQuitOnLastWindowClosed(False)
     else:
         log.info("Không có khay hệ thống: đóng cửa sổ chính là thoát app")
-    win.show()
+    if not (args.tray and has_tray):
+        win.show()
 
     def _cleanup() -> None:
+        single.release()
         hotkeys.unregister_all()
         controller.stop()
         grabber.close()

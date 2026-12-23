@@ -152,6 +152,8 @@ def test_store_skips_broken_files_and_never_deletes_them(tmp_path):
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent  # noqa: E402
+
 from dichtat.app.settings import Settings  # noqa: E402
 from dichtat.storage.db import Database  # noqa: E402
 
@@ -163,7 +165,7 @@ def dialogs(qapp):
     for d in made:
         d.close()
         d.deleteLater()
-    qapp.sendPostedEvents(None, 0)
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 
 def make_dialog(dialogs, store, **kw):
@@ -374,4 +376,4 @@ def test_main_window_profile_box(qapp, tmp_path):
     finally:
         win.deleteLater()
         c.stop()
-        qapp.sendPostedEvents(None, 0)
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)

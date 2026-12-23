@@ -14,10 +14,10 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 from dichtat.platform.hotkey import hotkey_label
 
 
-def app_icon() -> QIcon:
+def app_icon(sizes: tuple[int, ...] = (16, 24, 32, 48, 64)) -> QIcon:
     """Biểu tượng vẽ bằng code (không cần file ảnh): ô xanh chữ "D"."""
     icon = QIcon()
-    for size in (16, 24, 32, 48, 64):
+    for size in sizes:
         pm = QPixmap(size, size)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)

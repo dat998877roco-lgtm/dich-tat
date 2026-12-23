@@ -1,0 +1,87 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""Đóng gói Dịch Tất bằng PyInstaller (chạy trên Windows, xem tools/build_windows.ps1).
+
+Ra thư mục dist/DichTat/ gồm:
+- DichTat.exe: app, không có cửa sổ dòng lệnh.
+- DichTat-kiemtra.exe: cùng app nhưng có cửa sổ dòng lệnh, để chạy --self-test, --e2e, --version.
+Hai file dùng chung thư viện trong _internal/ nên không tốn thêm dung lượng.
+"""
+
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
+
+ROOT = Path(SPECPATH).parent  # noqa: F821 - SPECPATH do PyInstaller đặt
+SRC = ROOT / "src"
+
+datas = []
+binaries = []
+hiddenimports = collect_submodules("dichtat")
+
+# RapidOCR: model .onnx có sẵn và file cấu hình yaml nằm trong gói.
+datas += collect_data_files("rapidocr")
+hiddenimports += collect_submodules("rapidocr", filter=lambda m: "inference_engine" not in m)
+hiddenimports += collect_submodules("rapidocr.inference_engine.onnxruntime")
+hiddenimports += ["rapidocr.inference_engine.base"]
+
+# Windows OCR (winrt) và chụp cửa sổ (windows_capture) có thư viện gốc .pyd/.dll.
+for pkg in ("winrt", "windows_capture"):
+    try:
+        d, b, h = collect_all(pkg)
+    except Exception as e:  # noqa: BLE001 - gói chưa cài: báo rồi bỏ qua
+        print(f"[dichtat.spec] bỏ qua {pkg}: {e}")
+        continue
+    datas += d
+    binaries += b
+    hiddenimports += h
+
+# Thư viện Qt không dùng tới: bỏ để bộ cài nhỏ hơn.
+EXCLUDES = [
+    "tkinter",
+    "matplotlib",
+    "IPython",
+    "pytest",
+    "torch",
+    "paddle",
+    "openvino",
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebEngineQuick",
+    "PySide6.Qt3DCore",
+    "PySide6.Qt3DRender",
+    "PySide6.QtQuick",
+    "PySide6.QtQuick3D",
+    "PySide6.QtQml",
+    "PySide6.QtMultimedia",
+    "PySide6.QtCharts",
+    "PySide6.QtDataVisualization",
+    "PySide6.QtPdf",
+    "PySide6.QtDesigner",
+]
+
+a = Analysis(  # noqa: F821
+    [str(ROOT / "packaging" / "launch.py")],
+    pathex=[str(SRC)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    excludes=EXCLUDES,
+    noarchive=False,
+)
+pyz = PYZ(a.pure)  # noqa: F821
+
+ICON = str(ROOT / "packaging" / "dichtat.ico")
+common = dict(exclude_binaries=True, debug=False, strip=False, upx=False, icon=ICON)
+
+app_exe = EXE(pyz, a.scripts, [], name="DichTat", console=False, **common)  # noqa: F821
+check_exe = EXE(pyz, a.scripts, [], name="DichTat-kiemtra", console=True, **common)  # noqa: F821
+
+coll = COLLECT(  # noqa: F821
+    app_exe,
+    check_exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name="DichTat",
+)
