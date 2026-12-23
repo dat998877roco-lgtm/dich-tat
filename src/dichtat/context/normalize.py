@@ -20,8 +20,17 @@ def normalize_text(text: str) -> str:
 
 # Số chú thích kiểu Wikipedia "[1]", "[12]" và dạng OCR đọc nhầm "[l", "[I]".
 # Không đụng tới "[E]", "[Space]"... vì game dùng để chỉ phím bấm.
+# Số chú thích kiểu Wikipedia: [1], [12], OCR đọc sai thành [l / [I], ngoặc toàn
+# chiều của trang Trung/Nhật ［1］, [注 1]. Chỉ bỏ khi theo sau là khoảng trắng, dấu câu,
+# chú thích khác hoặc hết dòng, để không đụng phím trong game như [E], [Space].
+_FN_BODY = r"(?:\d{1,3}|[lI|]\d?|\d[lI|]|citation needed|注\s?\d{1,3})"
+_FN_AFTER = r"\s.,;:!?)\[［。，、；：！？）」』"
 _FOOTNOTE = re.compile(
-    r"\[(?:\d{1,3}|[lI|]\d?|\d[lI|]|citation needed)\]?(?=[\s.,;:!?)\]]|$)", re.IGNORECASE
+    # Đủ hai ngoặc: theo sau còn được là chữ Nhật/Trung (trang CJK viết liền, "概要[1]と")
+    rf"[\[［]{_FN_BODY}[\]］](?=[{_FN_AFTER}\]\u3040-\u30ff\u4e00-\u9fff]|$)"
+    # OCR mất ngoặc đóng ("[l"): chỉ khi theo sau là khoảng trắng, dấu câu hoặc hết dòng
+    rf"|[\[［]{_FN_BODY}(?=[{_FN_AFTER}]|$)",
+    re.IGNORECASE,
 )
 
 

@@ -80,8 +80,8 @@ def lines_to_result(
 
 # Từ điển mặc định cho thuật ngữ game model hay dịch sai (tìm được khi thử thật).
 # Đổi nội dung thì tăng version để không dùng lại bản dịch cũ trong bộ nhớ.
-DEFAULT_GLOSSARY = {"tabletop role-playing": "nhập vai trên bàn"}
-DEFAULT_GLOSSARY_VERSION = 1
+DEFAULT_GLOSSARY = {"tabletop role-playing": "nhập vai trên bàn", "装备": "trang bị"}
+DEFAULT_GLOSSARY_VERSION = 2
 
 SMALL_LINE_PX = 18  # dòng thấp hơn mức này: đọc lại ở ảnh phóng to 2 lần
 

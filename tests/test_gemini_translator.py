@@ -156,9 +156,11 @@ class SequenceModels:
     def __init__(self, outcomes):
         self.outcomes = list(outcomes)
         self.models = []
+        self.configs = []
 
     def generate_content(self, model, contents, config):
         self.models.append(model)
+        self.configs.append(config)
         out = self.outcomes.pop(0)
         if isinstance(out, Exception):
             raise out
@@ -178,6 +180,8 @@ def test_fallback_model_on_server_busy():
     assert tr.translate(SEGS, CTX) == {0: "Xin chào", 1: "Nhận"}
     assert m.models == ["a", "b"]
     assert tr.model_id == "gemini:a"  # cache vẫn theo model chính
+    assert m.configs[0].http_options is None  # lượt chính dùng thời gian chờ chung (20 s)
+    assert m.configs[1].http_options.timeout == 8000  # dự phòng: chờ ngắn hơn
 
     # Cả hai đều bận: báo lỗi bận, thử lại được
     m2 = SequenceModels([_busy(), _busy()])

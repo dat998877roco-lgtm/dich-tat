@@ -83,3 +83,9 @@ def test_strip_footnotes():
     assert strip_footnotes("no change") == "no change"
     assert strip_footnotes("experience.[ ] Usually") == "experience. Usually"
     assert strip_footnotes("a [] b") == "a b"
+    # Trang Trung/Nhật: chú thích liền nhau ở cuối câu, viết liền chữ, ngoặc toàn chiều
+    assert strip_footnotes("的关键。[1][2][3]") == "的关键。"
+    assert strip_footnotes("概要[1]と[2]、[注 1]だ。") == "概要と、だ。"
+    assert strip_footnotes("游戏（英语：RPG）［1］，是") == "游戏（英语：RPG），是"
+    assert strip_footnotes("real-time[12][l.") == "real-time."
+    assert strip_footnotes("[1]x") == "[1]x"  # ngay sau là chữ Latinh: không phải chú thích

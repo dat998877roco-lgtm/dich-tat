@@ -104,11 +104,13 @@ class GeminiTranslator:
         thinking_level: str | None = None,
         client: Any = None,
         fallback_model: str | None = None,
+        fallback_timeout_s: float = 8.0,
     ) -> None:
         if thinking_level is not None and thinking_level not in THINKING_LEVELS:
             raise ValueError(f"thinking_level không hợp lệ: {thinking_level}")
         self._model = model
         self._fallback = fallback_model if fallback_model and fallback_model != model else None
+        self._fallback_timeout_ms = int(fallback_timeout_s * 1000)
         self._thinking_level = thinking_level
         self.last_usage: dict[str, int] = {}
         if client is None:
@@ -129,7 +131,7 @@ class GeminiTranslator:
     def model_id(self) -> str:
         return f"gemini:{self._model}"
 
-    def _config(self, ctx: TranslationContext):  # noqa: ANN202
+    def _config(self, ctx: TranslationContext, timeout_ms: int | None = None):  # noqa: ANN202
         from google.genai import types
 
         thinking = None
@@ -140,6 +142,7 @@ class GeminiTranslator:
             response_mime_type="application/json",
             response_json_schema=GEMINI_SCHEMA,
             thinking_config=thinking,
+            http_options=types.HttpOptions(timeout=timeout_ms) if timeout_ms else None,
         )
 
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
@@ -160,12 +163,19 @@ class GeminiTranslator:
                 raise
             log.warning("%s báo bận, thử model dự phòng %s", self._model, self._fallback)
             try:
-                return self._translate_with(self._fallback, segments, ctx)
+                # Thời gian chờ ngắn hơn: đã mất một lượt, không để người dùng đợi thêm 20 s.
+                return self._translate_with(
+                    self._fallback, segments, ctx, timeout_ms=self._fallback_timeout_ms
+                )
             except TranslationError as e2:
                 raise e2 from e
 
     def _translate_with(
-        self, model: str, segments: Sequence[Segment], ctx: TranslationContext
+        self,
+        model: str,
+        segments: Sequence[Segment],
+        ctx: TranslationContext,
+        timeout_ms: int | None = None,
     ) -> dict[int, str]:
         from google.genai import errors
 
@@ -173,7 +183,7 @@ class GeminiTranslator:
             response = self._client.models.generate_content(
                 model=model,
                 contents=build_user_message(segments, ctx),
-                config=self._config(ctx),
+                config=self._config(ctx, timeout_ms),
             )
         except errors.APIError as e:
             raise map_api_error(
