@@ -113,6 +113,8 @@ class VoiceTranslator(QObject):
         self._next_id = 1
         # Vài câu vừa nghe (chữ gốc), gửi kèm khi dịch để giữ xưng hô và mạch hội thoại.
         self._recent: deque[tuple[int, str]] = deque(maxlen=6)
+        # Bản dịch của các câu đó: gửi kèm để model giữ đúng xưng hô, tên riêng đã dùng.
+        self._recent_vi: dict[int, str] = {}
         self.ctx = TranslationContext()
         self.language: str | None = None
         self.stats = {
@@ -381,6 +383,15 @@ class VoiceTranslator(QObject):
                 self.notice.emit(f"Lỗi dịch: {e}", False)
                 timeout = 5.0
 
+    def _remember(self, translations) -> None:  # noqa: ANN001
+        with self._pending_lock:
+            keep = {i for i, _ in self._recent}
+            for t in translations:
+                if t.region_id in keep:
+                    self._recent_vi[t.region_id] = t.text
+            for i in [i for i in self._recent_vi if i not in keep]:
+                del self._recent_vi[i]
+
     def _take_pending(self) -> list[VoiceLine]:
         now = self._clock()
         with self._pending_lock:
@@ -402,9 +413,13 @@ class VoiceTranslator(QObject):
         first = min(ln.line_id for ln in lines)
         with self._pending_lock:
             recent = list(self._recent)
-        before = [t for i, t in recent if i < first][-4:]
+            recent_vi = dict(self._recent_vi)
+        before = [
+            f"{t} => {recent_vi[i]}" if i in recent_vi else t for i, t in recent if i < first
+        ][-4:]
         ctx = replace(self.ctx, recent_lines=before) if before else self.ctx
         cached, misses = service.lookup(segments, ctx)
+        self._remember(cached)
         for t in cached:
             self.line_translated.emit(t.region_id, t.text)
         done = {t.region_id for t in cached}
@@ -432,6 +447,7 @@ class VoiceTranslator(QObject):
                 self.notice.emit(str(e), math.isinf(delay) or self.gate.failures >= 3)
             return 1.0
         self.gate.on_success()
+        self._remember(results)
         for t in results:
             self.line_translated.emit(t.region_id, t.text)
         self.stats["translated"] += len(results)

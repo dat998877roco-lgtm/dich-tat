@@ -23,7 +23,7 @@ def test_system_prompt_is_stable_and_contains_sorted_glossary():
     reordered = {"Cooldown": "Hồi chiêu", "Quest": "Nhiệm vụ"}
     b = build_system_prompt(TranslationContext(glossary=reordered))
     assert a == b
-    assert a.index("Cooldown") < a.index("Quest")
+    assert a.index("- Cooldown =>") < a.index("- Quest =>")
 
 
 def test_user_message_contains_ids_and_recent_context():

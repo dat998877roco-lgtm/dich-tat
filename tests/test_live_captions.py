@@ -193,7 +193,11 @@ def test_recent_dialogue_sent_as_context():
     voice._add_line("I will protect you.", "en")
     voice.translate_step(service, stop)
     ctx = spy.ctxs[-1]
-    assert ctx.recent_lines == ["Brother, wait.", "Where are you going?"]
+    # câu trước kèm bản dịch đã hiện, để model giữ đúng xưng hô đã chọn
+    assert ctx.recent_lines == [
+        "Brother, wait. => [vi] Brother, wait.",
+        "Where are you going? => [vi] Where are you going?",
+    ]
     assert ctx.content_hint == "kiếm hiệp" and voice.ctx.recent_lines == []
     msg = build_user_message(spy.calls[-1], ctx)
     assert "kind=dialogue" in msg and "recent_context" in msg
