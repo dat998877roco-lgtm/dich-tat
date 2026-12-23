@@ -184,3 +184,13 @@ def test_subtitle_blocks_keep_plain_text(qapp, need_fonts):
     finally:
         sub.close()
         sub.deleteLater()
+
+
+def test_usable_font_falls_back_for_font_without_vietnamese(qapp, need_fonts, monkeypatch):
+    from dichtat.render import text_style
+
+    good = text_style.vietnamese_fonts()[0]
+    assert text_style.usable_font(good) == good
+    monkeypatch.setattr(text_style, "covers_vietnamese", lambda family: family == good)
+    assert text_style.usable_font("Agency FB") == text_style.DEFAULT_FONT
+    assert text_style.usable_font("") == text_style.DEFAULT_FONT

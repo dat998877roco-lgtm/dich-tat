@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import functools
+import logging
 import sys
 import unicodedata
 
@@ -18,6 +19,8 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QRawFont
 STYLE_BOX = "box"  # nền tối mờ phía sau chữ
 STYLE_OUTLINE = "outline"  # chữ viền, không nền
 TEXT_STYLES = (STYLE_BOX, STYLE_OUTLINE)
+
+log = logging.getLogger(__name__)
 
 DEFAULT_FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 # Phông hay có sẵn trên Windows và đủ dấu tiếng Việt, đưa lên đầu danh sách chọn.
@@ -48,6 +51,18 @@ def covers_vietnamese(family: str) -> bool:
         return False
     # Truyền mã số: bản PySide nhận str sẽ đổi sang QChar sai với chữ ngoài Latin-1.
     return all(raw.supportsCharacter(ord(ch)) for ch in VI_LETTERS)
+
+
+def usable_font(family: str) -> str:
+    """Phông dùng để vẽ: phông đã chọn nếu đủ chữ tiếng Việt, không thì phông mặc định.
+
+    settings.json có thể còn phông chọn từ trước khi danh sách được lọc (hoặc phông đã gỡ).
+    """
+    if family and covers_vietnamese(family):
+        return family
+    if family and family != DEFAULT_FONT:
+        log.warning("Phông %r thiếu chữ tiếng Việt, dùng %s", family, DEFAULT_FONT)
+    return DEFAULT_FONT
 
 
 @functools.cache

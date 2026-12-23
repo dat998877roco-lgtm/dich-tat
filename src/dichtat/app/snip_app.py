@@ -88,6 +88,7 @@ from dichtat.render.screens import (
 )
 from dichtat.render.selector import RegionSelector
 from dichtat.render.subtitle import SubtitleWindow
+from dichtat.render.text_style import usable_font
 from dichtat.storage.db import Database
 from dichtat.version import __version__
 
@@ -490,7 +491,7 @@ class SnipController(QObject):
         self.overlay.max_font_px = float(max(10, min(72, s.overlay_font_max_px)))
         self.overlay.text_style = s.text_style
         self.overlay.bg_mode = s.overlay_bg
-        self.overlay.set_font(s.overlay_font, s.overlay_bold)
+        self.overlay.set_font(usable_font(s.overlay_font), s.overlay_bold)
         if hasattr(self, "subtitles"):
             self._apply_subtitle_style(s)
 
@@ -498,7 +499,7 @@ class SnipController(QObject):
         self.subtitles.apply_style(
             s.voice_font_px,
             s.voice_show_original,
-            family=s.overlay_font,
+            family=usable_font(s.overlay_font),
             bold=True,
             text_style=s.text_style,
             bg_opacity_pct=s.subtitle_opacity_pct,
@@ -1555,7 +1556,6 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_e2e(app, settings)
     if args.voice_test:
-
         from dichtat.app.self_test import run_voice_test
 
         if args.voice_source:
