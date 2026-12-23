@@ -1,0 +1,204 @@
+"""Tìm đoạn có tiếng nói trong luồng âm thanh 16 kHz và cắt thành từng câu (utterance).
+
+- `SileroVad`: model Silero VAD (file .onnx đi kèm gói faster-whisper), phân biệt tiếng nói
+  với nhạc nền, tiếng động trong game tốt hơn nhiều so với đo độ to.
+- `EnergyVad`: dự phòng khi không có Silero, chỉ dựa vào độ to so với mức ồn nền.
+- `UtteranceSegmenter`: nhận âm thanh từng mẩu, trả về câu hoàn chỉnh khi người nói ngừng
+  đủ lâu, hoặc khi câu quá dài (cắt ép để phụ đề không trễ quá).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import deque
+from collections.abc import Callable
+from pathlib import Path
+from typing import Protocol
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+SAMPLE_RATE = 16000
+WINDOW = 512  # Silero chấm điểm từng khung 512 mẫu (32 ms ở 16 kHz)
+
+
+class FrameVad(Protocol):
+    def __call__(self, frame: np.ndarray) -> float:
+        """Xác suất có tiếng nói trong một khung WINDOW mẫu float32 [-1, 1]."""
+        ...
+
+    def reset(self) -> None: ...
+
+
+def silero_model_path() -> Path | None:
+    """Đường dẫn file silero_vad*.onnx trong gói faster-whisper (None nếu chưa cài)."""
+    try:
+        from faster_whisper.utils import get_assets_path
+    except Exception:  # noqa: BLE001 - chưa cài faster-whisper
+        return None
+    files = sorted(Path(get_assets_path()).glob("silero_vad*.onnx"))
+    return files[-1] if files else None
+
+
+class SileroVad:
+    """Chạy Silero VAD từng khung, giữ trạng thái giữa các khung (dùng cho luồng trực tiếp)."""
+
+    CONTEXT = 64
+
+    def __init__(self, model_path: str | Path) -> None:
+        import onnxruntime
+
+        opts = onnxruntime.SessionOptions()
+        opts.inter_op_num_threads = 1
+        opts.intra_op_num_threads = 1
+        opts.log_severity_level = 4
+        self._session = onnxruntime.InferenceSession(
+            str(model_path), providers=["CPUExecutionProvider"], sess_options=opts
+        )
+        self.reset()
+
+    def reset(self) -> None:
+        self._h = np.zeros((1, 1, 128), dtype=np.float32)
+        self._c = np.zeros((1, 1, 128), dtype=np.float32)
+        self._context = np.zeros(self.CONTEXT, dtype=np.float32)
+
+    def __call__(self, frame: np.ndarray) -> float:
+        if frame.shape != (WINDOW,):
+            raise ValueError(f"khung phải có {WINDOW} mẫu")
+        x = np.concatenate([self._context, frame.astype(np.float32)])[None, :]
+        out, self._h, self._c = self._session.run(None, {"input": x, "h": self._h, "c": self._c})
+        self._context = frame[-self.CONTEXT :].astype(np.float32)
+        return float(np.asarray(out).reshape(-1)[0])
+
+
+class EnergyVad:
+    """Dự phòng: khung to hơn mức ồn nền `ratio` lần (và trên ngưỡng tuyệt đối) là có tiếng."""
+
+    def __init__(self, ratio: float = 3.0, floor: float = 0.004) -> None:
+        self._ratio = ratio
+        self._floor = floor
+        self.reset()
+
+    def reset(self) -> None:
+        self._noise = self._floor
+
+    def __call__(self, frame: np.ndarray) -> float:
+        rms = float(np.sqrt(np.mean(np.square(frame, dtype=np.float64))))
+        speech = rms > max(self._floor, self._noise * self._ratio)
+        if not speech:  # mức ồn nền đi theo những khung im lặng
+            self._noise = 0.95 * self._noise + 0.05 * max(rms, self._floor)
+        return 1.0 if speech else 0.0
+
+
+def default_vad() -> FrameVad:
+    path = silero_model_path()
+    if path is not None:
+        try:
+            return SileroVad(path)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Không chạy được Silero VAD (%s), dùng VAD theo độ to", e)
+    else:
+        log.info("Chưa có Silero VAD (faster-whisper chưa cài), dùng VAD theo độ to")
+    return EnergyVad()
+
+
+class UtteranceSegmenter:
+    """Gom khung có tiếng nói thành câu.
+
+    - Bắt đầu câu khi xác suất >= `threshold`.
+    - Kết thúc khi im lặng (xác suất < `threshold - 0.15`) liên tục `silence_ms`.
+    - Câu dài quá `max_s` thì cắt ép (người nói liền mạch, nhạc có lời...).
+    - Bỏ câu ngắn hơn `min_speech_ms` (tiếng click, tiếng súng ngắn bị nhận nhầm).
+    - Giữ `pad_ms` âm thanh trước khi bắt đầu để không mất âm đầu.
+    """
+
+    def __init__(
+        self,
+        vad: FrameVad | None = None,
+        threshold: float = 0.5,
+        silence_ms: int = 500,
+        max_s: float = 8.0,
+        min_speech_ms: int = 250,
+        pad_ms: int = 200,
+        on_level: Callable[[float], None] | None = None,
+    ) -> None:
+        self._vad = vad or default_vad()
+        self._on = threshold
+        self._off = max(0.05, threshold - 0.15)
+        frame_ms = WINDOW * 1000 / SAMPLE_RATE
+        self._silence_frames = max(1, round(silence_ms / frame_ms))
+        self._max_frames = max(1, round(max_s * 1000 / frame_ms))
+        self._min_frames = max(1, round(min_speech_ms / frame_ms))
+        self._pad = deque(maxlen=max(0, round(pad_ms / frame_ms)))
+        self._on_level = on_level
+        self.reset()
+
+    def reset(self) -> None:
+        self._vad.reset()
+        self._buf = np.zeros(0, dtype=np.float32)
+        self._frames: list[np.ndarray] = []
+        self._speech_frames = 0
+        self._silence = 0
+        self._active = False
+        self._pad.clear()
+
+    @property
+    def active(self) -> bool:
+        """Đang ở giữa một câu."""
+        return self._active
+
+    def feed(self, audio: np.ndarray) -> list[np.ndarray]:
+        """Đưa thêm âm thanh 16 kHz mono float32; trả về các câu vừa hoàn chỉnh."""
+        if audio.size == 0:
+            return []
+        self._buf = np.concatenate([self._buf, audio.astype(np.float32).reshape(-1)])
+        out: list[np.ndarray] = []
+        n = self._buf.size // WINDOW
+        for i in range(n):
+            frame = self._buf[i * WINDOW : (i + 1) * WINDOW]
+            done = self._step(frame)
+            if done is not None:
+                out.append(done)
+        self._buf = self._buf[n * WINDOW :]
+        return out
+
+    def flush(self) -> np.ndarray | None:
+        """Lấy nốt câu đang dở (khi tắt nghe)."""
+        done = self._finish() if self._active else None
+        self.reset()
+        return done
+
+    def _step(self, frame: np.ndarray) -> np.ndarray | None:
+        prob = self._vad(frame)
+        if self._on_level is not None:
+            self._on_level(prob)
+        if not self._active:
+            if prob >= self._on:
+                self._active = True
+                self._frames = [*self._pad, frame]
+                self._speech_frames = 1
+                self._silence = 0
+                self._pad.clear()
+            else:
+                self._pad.append(frame)
+            return None
+        self._frames.append(frame)
+        if prob >= self._off:
+            self._speech_frames += 1
+            self._silence = 0
+        else:
+            self._silence += 1
+        if self._silence >= self._silence_frames or len(self._frames) >= self._max_frames:
+            return self._finish()
+        return None
+
+    def _finish(self) -> np.ndarray | None:
+        frames, speech = self._frames, self._speech_frames
+        self._frames = []
+        self._speech_frames = 0
+        self._silence = 0
+        self._active = False
+        if speech < self._min_frames or not frames:
+            return None
+        return np.concatenate(frames)

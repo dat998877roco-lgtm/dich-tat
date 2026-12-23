@@ -1,0 +1,335 @@
+"""Dịch giọng nói: nghe tiếng máy đang phát (game, video), chuyển thành chữ, dịch, hiện phụ đề.
+
+Ba luồng nền, nối với nhau bằng hàng đợi:
+- Luồng nghe: đọc âm thanh từ loa (loopback) -> VAD cắt thành từng câu.
+- Luồng nhận giọng: Whisper chuyển câu thành chữ -> lọc câu "ảo" -> hiện chữ gốc ngay.
+- Luồng dịch: tra cache trước, phần còn lại gom nhiều câu vào MỘT lượt gọi model, giãn nhịp
+  bằng RateGate như chế độ dịch cả cửa sổ (không vượt giới hạn miễn phí của Gemini).
+
+Phụ đề chỉ có ích khi kịp lúc: câu nào chờ quá `stale_s` mà chưa dịch được thì bỏ, còn
+hàng đợi nhận giọng bị dồn (máy chậm) thì bỏ câu cũ, giữ câu mới.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import queue
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+from PySide6.QtCore import QObject, Signal
+
+from dichtat.app.window_mode import RateGate
+from dichtat.core.models import Segment, TranslationContext
+from dichtat.core.service import TranslationService
+from dichtat.engines.audio.capture import AudioSource
+from dichtat.engines.audio.vad import SAMPLE_RATE, UtteranceSegmenter
+from dichtat.engines.stt.base import SttEngine, SttError, is_hallucination
+from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.storage.db import Database
+
+log = logging.getLogger("dichtat.voice")
+
+
+@dataclass
+class VoiceLine:
+    line_id: int
+    text: str
+    language: str | None
+    heard_at: float
+    translated: str | None = None
+
+
+class VoiceTranslator(QObject):
+    """Điều khiển ba luồng. Giao diện chỉ nhận signal, không chạm vào luồng nền."""
+
+    line_heard = Signal(int, str)  # id, chữ gốc
+    line_translated = Signal(int, str)  # id, bản dịch
+    notice = Signal(str, bool)  # nội dung, nghiêm trọng (True thì đã tự tắt hoặc cần xử lý)
+    state_changed = Signal(str)  # "loading" | "listening" | "stopped"
+    finished = Signal(str)  # luồng tự dừng vì lỗi, kèm lý do
+
+    def __init__(
+        self,
+        source_factory: Callable[[], AudioSource],
+        engine_factory: Callable[[], SttEngine],
+        translator_factory: Callable[[str], Translator],
+        db_factory: Callable[[], Database],
+        segmenter_factory: Callable[[], UtteranceSegmenter] | None = None,
+        min_call_s: float = 4.0,
+        batch_max: int = 6,
+        stale_s: float = 20.0,
+        max_pending_audio: int = 3,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__()
+        self._source_factory = source_factory
+        self._engine_factory = engine_factory
+        self._translator_factory = translator_factory
+        self._db_factory = db_factory
+        self._segmenter_factory = segmenter_factory or UtteranceSegmenter
+        self._batch_max = batch_max
+        self._stale_s = stale_s
+        self._clock = clock
+        self.gate = RateGate(min_interval_s=min_call_s)
+        self._audio_q: queue.Queue[np.ndarray] = queue.Queue(maxsize=max_pending_audio)
+        self._pending: list[VoiceLine] = []
+        self._pending_lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._next_id = 1
+        self.ctx = TranslationContext()
+        self.language: str | None = None
+        self.stats = {
+            "utterances": 0,
+            "dropped_audio": 0,
+            "lines": 0,
+            "filtered": 0,
+            "model_calls": 0,
+            "translated": 0,
+            "stale": 0,
+        }
+
+    # ----- điều khiển -----
+    @property
+    def running(self) -> bool:
+        return any(t.is_alive() for t in self._threads)
+
+    def start(self, translator: str, ctx: TranslationContext, language: str | None) -> None:
+        """language: mã Whisper ("en", "ja"...) hoặc None để tự nhận."""
+        self.stop()
+        self.ctx = ctx
+        self.language = language
+        self.gate.reset()
+        self._stop = stop = threading.Event()
+        self._wake = threading.Event()
+        self._audio_q = queue.Queue(maxsize=self._audio_q.maxsize)
+        with self._pending_lock:
+            self._pending = []
+        self.state_changed.emit("loading")
+        engine_ready = threading.Event()
+        self._threads = [
+            threading.Thread(
+                target=self._listen_loop,
+                args=(stop, engine_ready),
+                name="voice-listen",
+                daemon=True,
+            ),
+            threading.Thread(
+                target=self._stt_loop, args=(stop, engine_ready), name="voice-stt", daemon=True
+            ),
+            threading.Thread(
+                target=self._translate_loop,
+                args=(translator, stop),
+                name="voice-translate",
+                daemon=True,
+            ),
+        ]
+        for t in self._threads:
+            t.start()
+
+    def set_context(self, ctx: TranslationContext) -> None:
+        """Đổi hồ sơ game khi đang nghe (luồng dịch đọc ctx mỗi vòng)."""
+        self.ctx = ctx
+
+    def stop(self, join_s: float = 2.0) -> None:
+        was_running = self.running
+        self._stop.set()
+        self._wake.set()
+        deadline = time.monotonic() + join_s
+        for t in self._threads:
+            if t is not threading.current_thread():
+                t.join(max(0.0, deadline - time.monotonic()))
+        self._threads = []
+        if was_running:
+            self.state_changed.emit("stopped")
+
+    def _finish(self, stop: threading.Event, reason: str) -> None:
+        """Một luồng gặp lỗi không gỡ được: dừng cả ba và báo lên giao diện."""
+        if stop.is_set():
+            return
+        stop.set()
+        self._wake.set()
+        self.finished.emit(reason)
+        self.state_changed.emit("stopped")
+
+    # ----- luồng nghe -----
+    def _listen_loop(self, stop: threading.Event, engine_ready: threading.Event) -> None:
+        source: AudioSource | None = None
+        try:
+            segmenter = self._segmenter_factory()
+            source = self._source_factory()
+            source.start()
+            # Chờ nạp xong model (lần đầu có thể phải tải về) rồi mới bắt đầu cắt câu,
+            # để không dồn hàng chục câu cũ khi model sẵn sàng.
+            while not engine_ready.wait(0.2):
+                if stop.is_set():
+                    return
+                source.read(0.0)
+            source.read(0.0)
+            while not stop.is_set():
+                audio = source.read(0.25)
+                for utt in segmenter.feed(audio):
+                    self._push_audio(utt)
+            tail = segmenter.flush()
+            if tail is not None and tail.size >= SAMPLE_RATE // 2:
+                self._push_audio(tail)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Luồng nghe lỗi")
+            self._finish(stop, f"Không nghe được tiếng máy: {e}")
+        finally:
+            if source is not None:
+                try:
+                    source.stop()
+                except Exception:  # noqa: BLE001
+                    log.exception("Lỗi khi tắt nguồn âm thanh")
+
+    def _push_audio(self, utt: np.ndarray) -> None:
+        self.stats["utterances"] += 1
+        while True:
+            try:
+                self._audio_q.put_nowait(utt)
+                return
+            except queue.Full:
+                try:  # máy nhận giọng chậm hơn người nói: bỏ câu cũ nhất, giữ câu mới
+                    self._audio_q.get_nowait()
+                    self.stats["dropped_audio"] += 1
+                except queue.Empty:
+                    pass
+
+    # ----- luồng nhận giọng -----
+    def _stt_loop(self, stop: threading.Event, engine_ready: threading.Event) -> None:
+        try:
+            engine = self._engine_factory()
+            load = getattr(engine, "load", None)
+            if load is not None:
+                load()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Không nạp được bộ nhận giọng")
+            self._finish(stop, str(e) if isinstance(e, SttError) else f"Lỗi bộ nhận giọng: {e}")
+            return
+        engine_ready.set()
+        if stop.is_set():
+            return
+        self.state_changed.emit("listening")
+        errors = 0
+        while not stop.is_set():
+            try:
+                utt = self._audio_q.get(timeout=0.3)
+            except queue.Empty:
+                continue
+            t0 = time.perf_counter()
+            try:
+                tr = engine.transcribe(utt, self.language)
+                errors = 0
+            except SttError as e:
+                errors += 1
+                log.warning("Nhận giọng lỗi: %s", e)
+                if errors >= 3:
+                    self._finish(stop, f"Bộ nhận giọng lỗi liên tục: {e}")
+                    return
+                continue
+            ms = (time.perf_counter() - t0) * 1000
+            if is_hallucination(tr):
+                self.stats["filtered"] += 1
+                log.debug("Bỏ câu nghi bịa: %r (%.0f ms)", tr.text, ms)
+                continue
+            log.info("Nghe %.1f s -> %r (%s, %.0f ms)", tr.duration_s, tr.text, tr.language, ms)
+            line = VoiceLine(self._next_id, tr.text.strip(), tr.language, self._clock())
+            self._next_id += 1
+            self.stats["lines"] += 1
+            self.line_heard.emit(line.line_id, line.text)
+            if tr.language == "vi":  # đã là tiếng Việt thì không cần dịch
+                self.line_translated.emit(line.line_id, line.text)
+                continue
+            with self._pending_lock:
+                self._pending.append(line)
+            self._wake.set()
+
+    # ----- luồng dịch -----
+    def _translate_loop(self, translator: str, stop: threading.Event) -> None:
+        try:
+            service = TranslationService(
+                self._translator_factory(translator), self._db_factory(), batch_size=self._batch_max
+            )
+        except Exception as e:  # noqa: BLE001
+            log.exception("Không tạo được bộ dịch")
+            self._finish(stop, f"Không tạo được bộ dịch: {e}")
+            return
+        timeout = 0.5
+        while not stop.is_set():
+            self._wake.wait(timeout)
+            self._wake.clear()
+            if stop.is_set():
+                break
+            try:
+                timeout = self.translate_step(service, stop)
+            except Exception as e:  # noqa: BLE001
+                log.exception("Dịch giọng nói lỗi")
+                self.notice.emit(f"Lỗi dịch: {e}", False)
+                timeout = 5.0
+
+    def _take_pending(self) -> list[VoiceLine]:
+        now = self._clock()
+        with self._pending_lock:
+            fresh = [ln for ln in self._pending if now - ln.heard_at <= self._stale_s]
+            self.stats["stale"] += len(self._pending) - len(fresh)
+            self._pending = fresh
+            return list(fresh)
+
+    def _done(self, line_ids: set[int]) -> None:
+        with self._pending_lock:
+            self._pending = [ln for ln in self._pending if ln.line_id not in line_ids]
+
+    def translate_step(self, service: TranslationService, stop: threading.Event) -> float:
+        """Một vòng dịch. Trả về số giây nên chờ trước vòng sau (nếu không bị đánh thức)."""
+        lines = self._take_pending()
+        if not lines:
+            return 0.5
+        ctx = self.ctx
+        segments = [Segment(ln.line_id, 1, ln.text) for ln in lines]
+        cached, misses = service.lookup(segments, ctx)
+        for t in cached:
+            self.line_translated.emit(t.region_id, t.text)
+        done = {t.region_id for t in cached}
+        # lookup bỏ qua đoạn rỗng sau chuẩn hóa: coi như xong để không lặp mãi
+        done |= {s.region_id for s in segments} - done - {s.region_id for s in misses}
+        self._done(done)
+        if not misses:
+            return 0.5
+        wait = self.gate.wait_time(self._clock())
+        if math.isinf(wait):
+            self._done({s.region_id for s in misses})  # bộ dịch bị chặn: chỉ hiện chữ gốc
+            return 1.0
+        if wait > 0:
+            return min(1.0, wait)
+        batch = misses[: self._batch_max]
+        self.gate.on_call(self._clock())
+        self.stats["model_calls"] += 1
+        t0 = time.perf_counter()
+        try:
+            results = service.translate(batch, ctx)
+        except TranslationError as e:
+            delay = self.gate.on_error(self._clock(), e)
+            log.warning("Dịch giọng nói lỗi: %s (đợi %s s)", e, delay)
+            if not stop.is_set():
+                self.notice.emit(str(e), math.isinf(delay) or self.gate.failures >= 3)
+            return 1.0
+        self.gate.on_success()
+        for t in results:
+            self.line_translated.emit(t.region_id, t.text)
+        self.stats["translated"] += len(results)
+        # Câu model bỏ sót cũng thôi chờ: phụ đề trễ thì vô ích.
+        self._done({s.region_id for s in batch})
+        log.info(
+            "Giọng nói: gửi %d câu, nhận %d, %.0f ms",
+            len(batch),
+            len(results),
+            (time.perf_counter() - t0) * 1000,
+        )
+        return 0.05 if len(misses) > len(batch) else 0.5

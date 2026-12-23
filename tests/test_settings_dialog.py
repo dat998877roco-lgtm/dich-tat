@@ -199,7 +199,7 @@ def test_main_window_apply_settings_reregisters_hotkeys(qapp):
         assert "Ctrl+Alt+G" in win.game_box.text()
         errs = win.apply_settings(replace(c.settings, hotkey_window="Ctrl+Shift+G"))
         assert errs == [] and hk.registered["window"] == "Ctrl+Shift+G"
-        assert len(hk.registered) == 5
+        assert len(hk.registered) == 6
         assert "Ctrl+Shift+G" in win.game_box.text()
         errs = win.apply_settings(replace(c.settings, hotkey_select="Ctrl+Alt+F9"))
         assert errs and "Ctrl+Alt+F9" in win.hotkey_warn.text()

@@ -13,6 +13,7 @@ Bấm đúp `Mo Dich Tat.bat`, hoặc chạy `python -m dichtat.app.snip_app`.
 | Ctrl+Alt+H | Ẩn/hiện bản dịch đè lên chữ |
 | Ctrl+Alt+W | Bật/tắt tự đọc lại: chữ trong vùng đổi là tự đọc và dịch lại |
 | Ctrl+Alt+G | Bật/tắt dịch cả cửa sổ game: bấm khi đang ở trong game, không cần khoanh vùng |
+| Ctrl+Alt+V | Bật/tắt dịch giọng nói: nghe tiếng game/video đang phát trên máy, hiện phụ đề tiếng Việt ở dưới màn hình |
 
 Bản dịch được vẽ đè đúng chỗ chữ gốc, nền lấy theo màu quanh chữ. Lớp phủ không chặn chuột
 và không lọt vào ảnh chụp, nên game vẫn bấm được và app không đọc lại chữ của chính nó.
@@ -24,6 +25,13 @@ Bộ dịch:
   cửa sổ chính. Bậc miễn phí có giới hạn số lần gọi, và Google được dùng nội dung gửi lên để
   cải thiện sản phẩm. Kiểm tra key và chọn model: `python tools/check_gemini.py`.
 - **Giả lập**: chỉ thêm `[vi]`, để thử luồng không cần mạng.
+
+Dịch giọng nói (Ctrl+Alt+V): app nghe tiếng đang phát ra loa/tai nghe (không dùng micro),
+cắt thành từng câu, chuyển thành chữ bằng Whisper chạy ngay trên máy (miễn phí, âm thanh không
+gửi đi đâu), rồi dịch như chữ trên màn hình và hiện phụ đề ở giữa phía dưới cửa sổ game. Lần đầu
+bật sẽ tải model Whisper về `%USERPROFILE%\.dichtat\models` (mặc định "small", khoảng 480 MB).
+Đổi model, ngôn ngữ nói, cỡ chữ phụ đề trong Cài đặt. Thử nhanh: `--voice-test` (Windows tự đọc
+câu mẫu tiếng Anh qua loa, app nghe và dịch).
 
 Câu đã dịch được lưu trong `%USERPROFILE%\.dichtat\dichtat.sqlite3`; gặp lại câu cũ thì lấy từ
 bộ nhớ, không gọi API.
@@ -57,9 +65,10 @@ bộ nhớ, không gọi API.
 | Cửa sổ Cài đặt (áp dụng ngay), biểu tượng ở khay hệ thống | `app/settings_dialog.py`, `app/tray.py` | Windows 11: thử tay đạt (lưu là áp dụng, đổi phím tắt, thu xuống khay, thoát ở khay) |
 | Hồ sơ theo từng game: từ điển, tên riêng, xưng hô, tự chọn theo file .exe | `context/profiles.py`, `app/profile_dialog.py` | Windows 11: nhận đúng game (cả app Microsoft Store), Gemini dùng đúng từ điển, tên riêng, xưng hô |
 | Bộ cài Windows (PyInstaller + Inno Setup), chỉ mở một bản | `packaging/`, `tools/build_windows.ps1`, `app/single_instance.py` | Windows 11: dựng 3,5 phút, bộ cài 152 MB; cài không cần admin, mở lần hai không ra bản thứ hai, gỡ cài giữ dữ liệu; bản đóng gói --self-test và --e2e đạt |
+| Dịch giọng nói thành phụ đề (thu tiếng loa, Silero VAD cắt câu, Whisper trên máy, lọc câu bịa) | `app/voice_mode.py`, `engines/audio/`, `engines/stt/`, `render/subtitle.py` | Có, unit test với nguồn âm thanh, Whisper và bộ dịch giả. **Chưa thử trên Windows** (`--voice-test`) |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 210 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 192 test + 1 bỏ qua ở commit ae09261.
+Kết quả gần nhất: 242 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 192 test + 1 bỏ qua ở commit ae09261.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây

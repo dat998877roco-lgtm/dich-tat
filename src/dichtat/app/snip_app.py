@@ -24,7 +24,7 @@ from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 
 import numpy as np
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QRect, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -57,6 +57,7 @@ from dichtat.app.settings import Settings, load_settings, save_settings
 from dichtat.app.settings_dialog import SettingsDialog
 from dichtat.app.single_instance import SingleInstance
 from dichtat.app.tray import TrayIcon, app_icon
+from dichtat.app.voice_mode import VoiceTranslator
 from dichtat.app.window_mode import FrameGrabber, MssGrabber, WindowApi, WindowScanner
 from dichtat.config import data_dir
 from dichtat.context.profiles import (
@@ -82,6 +83,7 @@ from dichtat.render.screens import (
     screen_containing,
 )
 from dichtat.render.selector import RegionSelector
+from dichtat.render.subtitle import SubtitleWindow
 from dichtat.storage.db import Database
 from dichtat.version import __version__
 
@@ -228,6 +230,12 @@ def prune_database(db: Database, keep_history: int = 20_000) -> None:
 # ----------------------------------------------------------------- điều khiển
 
 
+def default_audio_source():  # noqa: ANN201
+    from dichtat.engines.audio.capture import LoopbackSource
+
+    return LoopbackSource()
+
+
 class SnipController(QObject):
     """Nối phím tắt, màn chọn vùng, luồng OCR và cửa sổ kết quả."""
 
@@ -235,6 +243,7 @@ class SnipController(QObject):
     overlay_toggled = Signal(bool)
     watch_toggled = Signal(bool)
     window_toggled = Signal(bool)
+    voice_toggled = Signal(bool)
     _ocr_requested = Signal(int, object, str)
 
     def __init__(
@@ -251,6 +260,7 @@ class SnipController(QObject):
         window_grab_factory: Callable[[], FrameGrabber] = MssGrabber,
         window_countdown_ms: int = 3000,
         profile_store: ProfileStore | None = None,
+        voice: VoiceTranslator | None = None,
     ) -> None:
         super().__init__()
         self._app = app
@@ -312,6 +322,22 @@ class SnipController(QObject):
         self._window_notice: tuple[str, bool, float] | None = None
         self._window_countdown_ms = window_countdown_ms
         self._countdown_token = 0
+
+        self._stt = None  # bộ nhận giọng, giữ lại giữa các lần bật để khỏi nạp model lại
+        self.voice = voice or VoiceTranslator(
+            source_factory=default_audio_source,
+            engine_factory=self._voice_engine,
+            translator_factory=tr_factory,
+            db_factory=db_factory,
+            min_call_s=settings.window_min_call_ms / 1000,
+        )
+        self.voice.line_heard.connect(self._on_voice_heard)
+        self.voice.line_translated.connect(self._on_voice_translated)
+        self.voice.notice.connect(self._on_voice_notice)
+        self.voice.state_changed.connect(self._on_voice_state)
+        self.voice.finished.connect(self._on_voice_finished)
+        self._voice_on = False
+        self.subtitles = SubtitleWindow(settings.voice_font_px, settings.voice_show_original)
 
         self.result = ResultWindow(
             pinned=settings.pin_result,
@@ -399,6 +425,8 @@ class SnipController(QObject):
         """Sau khi sửa hồ sơ hoặc đổi lựa chọn: luồng dịch cả cửa sổ dùng hồ sơ mới ngay."""
         if self._window_on:
             self._restart_window()
+        if self._voice_on:
+            self.voice.set_context(self._voice_context())
 
     def _restart_window(self) -> None:
         hwnd = self.window_scanner.hwnd
@@ -435,12 +463,22 @@ class SnipController(QObject):
         self.settings = new
         self._apply_view(new)
         self.window_scanner.gate.min_interval_s = new.window_min_call_ms / 1000
+        self.voice.gate.min_interval_s = new.window_min_call_ms / 1000
+        self.subtitles.font_px = max(14, min(60, new.voice_font_px))
+        self.subtitles.show_original = new.voice_show_original
+        self.subtitles.update()
         self._persist()
         if tr_changed:
             self.result.set_translator(new.translator)
             self.reset_translators()
             if self._window_on:  # luồng dịch cả cửa sổ giữ bộ dịch cũ: khởi động lại
                 self._restart_window()
+        voice_changed = tr_changed or any(
+            getattr(old, f) != getattr(new, f) for f in ("voice_model", "voice_lang")
+        )
+        if self._voice_on and voice_changed:
+            self.stop_voice()
+            self.start_voice()
         self.status.emit("Đã lưu và áp dụng cài đặt")
 
     def reset_translators(self) -> None:
@@ -573,6 +611,128 @@ class SnipController(QObject):
             lambda: token == self._countdown_token and self.start_window(),
         )
 
+    # ----- dịch giọng nói -----
+    def voice_mode(self) -> bool:
+        return self._voice_on
+
+    def _voice_engine(self):  # noqa: ANN202 - gọi từ luồng nhận giọng
+        from dichtat.engines.stt.whisper import FasterWhisperEngine
+
+        model = self.settings.voice_model
+        if self._stt is None or getattr(self._stt, "model_name", None) != model:
+            self._stt = FasterWhisperEngine(model=model)
+        return self._stt
+
+    def voice_engine_preview(self):  # noqa: ANN201
+        """Bộ nhận giọng sẽ dùng (chưa nạp model), để biết đã tải model chưa."""
+        try:
+            return self._voice_engine()
+        except Exception:  # noqa: BLE001 - model lạ trong settings.json: luồng sẽ báo lỗi
+            return None
+
+    def _voice_lang(self) -> str | None:
+        lang = self.settings.voice_lang
+        return None if lang in ("", "auto") else lang
+
+    def _voice_context(self):  # noqa: ANN202
+        return self.current_profile().context(self._voice_lang())
+
+    def _subtitle_area(self) -> QRect:
+        """Cửa sổ game (nếu biết và đủ lớn), không thì cả màn hình chứa nó / màn hình chính."""
+        maps = self._screen_maps()
+        rect = None
+        if self._source_hwnd:
+            try:
+                api = self.window_scanner.api
+                if api.alive(self._source_hwnd):
+                    rect = api.rect(self._source_hwnd)
+            except Exception as e:  # noqa: BLE001 - cửa sổ vừa đóng, không phải Windows
+                log.debug("Không đọc được vị trí cửa sổ game: %s", e)
+        screen = screen_containing(maps, rect) if rect is not None else None
+        if screen is None:
+            primary = self._app.primaryScreen()
+            g = primary.geometry() if primary is not None else QRect(0, 0, 1280, 720)
+            return QRect(g)
+        lg = screen.logical
+        x1, y1 = screen.to_logical(rect.x, rect.y)
+        x2, y2 = screen.to_logical(rect.x + rect.w, rect.y + rect.h)
+        if x2 - x1 < 480 or y2 - y1 < 270:  # cửa sổ nhỏ: phụ đề theo cả màn hình
+            return QRect(lg.x, lg.y, lg.w, lg.h)
+        return QRect(int(x1), int(y1), int(x2 - x1), int(y2 - y1))
+
+    def start_voice(self) -> bool:
+        if self._voice_on:
+            return True
+        self._remember_game_window()
+        self._voice_on = True
+        self.subtitles.font_px = max(14, min(60, self.settings.voice_font_px))
+        self.subtitles.show_original = self.settings.voice_show_original
+        self.subtitles.clear()
+        self.subtitles.set_area(self._subtitle_area())
+        self.subtitles.show()
+        self.voice.start(self.settings.translator, self._voice_context(), self._voice_lang())
+        log.info(
+            "Bật dịch giọng nói (model %s, ngôn ngữ %s)",
+            self.settings.voice_model,
+            self.settings.voice_lang,
+        )
+        self.voice_toggled.emit(True)
+        return True
+
+    def stop_voice(self, reason: str = "") -> None:
+        if not self._voice_on:
+            return
+        self._voice_on = False
+        self.voice.stop(join_s=0.5)
+        self.subtitles.clear()
+        self.subtitles.hide()
+        self.status.emit(reason or "Đã tắt dịch giọng nói")
+        self.voice_toggled.emit(False)
+
+    def toggle_voice(self) -> None:
+        if self._voice_on:
+            self.stop_voice()
+        else:
+            self.start_voice()
+
+    def set_voice(self, on: bool) -> None:
+        if on:
+            self.start_voice()
+        else:
+            self.stop_voice()
+
+    def _on_voice_heard(self, line_id: int, text: str) -> None:
+        if self._voice_on:
+            self.subtitles.on_heard(line_id, text)
+
+    def _on_voice_translated(self, line_id: int, text: str) -> None:
+        if self._voice_on:
+            self.subtitles.on_translated(line_id, text)
+
+    def _on_voice_notice(self, text: str, serious: bool) -> None:
+        if self._voice_on:
+            self.status.emit(f"Dịch giọng nói: {text}" if serious else text)
+
+    def _on_voice_state(self, state: str) -> None:
+        if not self._voice_on:
+            return
+        key = hotkey_label(self.settings.hotkey_voice)
+        if state == "loading":
+            # Phát ngay trong start() ở luồng giao diện, trước khi luồng nhận giọng chạy.
+            check = getattr(self.voice_engine_preview(), "is_downloaded", None)
+            first = check is not None and not check()
+            self.status.emit(
+                f"Đang tải model nghe giọng '{self.settings.voice_model}' lần đầu, "
+                "có thể mất vài phút..."
+                if first
+                else "Đang nạp model nghe giọng..."
+            )
+        elif state == "listening":
+            self.status.emit(f"Đang nghe tiếng máy và hiện phụ đề tiếng Việt ({key} để tắt)")
+
+    def _on_voice_finished(self, reason: str) -> None:
+        self.stop_voice(reason)
+
     def _on_window_active(self, active: bool) -> None:
         if not self._window_on:
             return
@@ -615,8 +775,13 @@ class SnipController(QObject):
             bg = (150, 30, 30) if notice[1] else (30, 30, 30)
             items.append(
                 OverlayItem(
-                    x - screen.logical.x + 8, y - screen.logical.y + 8, 420, 44, notice[0],
-                    bg=bg, fg=(255, 255, 255),
+                    x - screen.logical.x + 8,
+                    y - screen.logical.y + 8,
+                    420,
+                    44,
+                    notice[0],
+                    bg=bg,
+                    fg=(255, 255, 255),
                 )
             )
         elif notice is not None:
@@ -630,6 +795,8 @@ class SnipController(QObject):
     def stop(self) -> None:
         self._countdown_token += 1
         self.window_scanner.stop(join_s=0.5)
+        self.voice.stop(join_s=0.5)
+        self.subtitles.close()
         self._watch_timer.stop()
         self.selector.cancel()
         self._translations.stop()
@@ -830,6 +997,7 @@ HOTKEY_FIELDS = (
     "hotkey_overlay",
     "hotkey_watch",
     "hotkey_window",
+    "hotkey_voice",
 )
 
 
@@ -866,6 +1034,13 @@ class MainWindow(QWidget):
         )
         self.game_box.toggled.connect(controller.set_window)
         controller.window_toggled.connect(self._sync(self.game_box))
+        self.voice_box = QCheckBox()
+        self.voice_box.setToolTip(
+            "Nghe tiếng game/video đang phát trên máy, chuyển thành chữ và hiện phụ đề "
+            "tiếng Việt ở dưới màn hình"
+        )
+        self.voice_box.toggled.connect(controller.set_voice)
+        controller.voice_toggled.connect(self._sync(self.voice_box))
         self.window_box = QCheckBox("Hiện cửa sổ kết quả (chữ gốc, sao chép)")
         self.window_box.setChecked(s.show_result_window)
         self.window_box.toggled.connect(controller.set_show_result_window)
@@ -924,6 +1099,7 @@ class MainWindow(QWidget):
         layout.addWidget(self.overlay_box)
         layout.addWidget(self.watch_box)
         layout.addWidget(self.game_box)
+        layout.addWidget(self.voice_box)
         layout.addWidget(self.window_box)
         layout.addLayout(lang_row)
         layout.addLayout(profile_row)
@@ -954,6 +1130,9 @@ class MainWindow(QWidget):
         self.watch_box.setText(f"Tự đọc lại khi chữ đổi  ({hotkey_label(s.hotkey_watch)})")
         self.game_box.setText(
             f"Tự dịch cả cửa sổ game, không cần khoanh vùng  ({hotkey_label(s.hotkey_window)})"
+        )
+        self.voice_box.setText(
+            f"Dịch giọng nói thành phụ đề tiếng Việt  ({hotkey_label(s.hotkey_voice)})"
         )
         if self.tray is not None:
             self.tray.refresh_labels()
@@ -1128,6 +1307,7 @@ def register_hotkeys(hotkeys: GlobalHotkeys, s: Settings) -> list[str]:
         ("overlay", s.hotkey_overlay),
         ("watch", s.hotkey_watch),
         ("window", s.hotkey_window),
+        ("voice", s.hotkey_voice),
     ):
         err = hotkeys.register(name, text)
         if err:
@@ -1142,6 +1322,11 @@ def main(argv: list[str] | None = None) -> int:
         "--e2e",
         action="store_true",
         help="thử trọn luồng: giả lập phím tắt và kéo chuột trên chữ mẫu (không chạm chuột)",
+    )
+    ap.add_argument(
+        "--voice-test",
+        action="store_true",
+        help="thử dịch giọng nói: Windows đọc câu mẫu qua loa, app nghe và dịch",
     )
     ap.add_argument("--version", action="version", version=f"Dịch Tất {__version__}")
     ap.add_argument(
@@ -1161,6 +1346,10 @@ def main(argv: list[str] | None = None) -> int:
         from dichtat.app.self_test import run_e2e
 
         return run_e2e(app, settings)
+    if args.voice_test:
+        from dichtat.app.self_test import run_voice_test
+
+        return run_voice_test(app, settings)
     if args.self_test:
         from dichtat.app.self_test import run_self_test
 
@@ -1184,6 +1373,7 @@ def main(argv: list[str] | None = None) -> int:
         "overlay": controller.toggle_overlay,
         "watch": controller.toggle_watch,
         "window": controller.toggle_window,
+        "voice": controller.toggle_voice,
     }
     hotkeys.activated.connect(lambda name: actions[name]())
     for e in errors:

@@ -29,6 +29,9 @@ windows = [
     "winrt-Windows.Storage.Streams",
     "winrt-Windows.Globalization",
     "pillow>=10",
+    # dịch giọng nói: thu tiếng loa (WASAPI loopback) và Whisper chạy trên máy
+    "pyaudiowpatch>=0.2.12.9",
+    "faster-whisper>=1.2.1",
 ]
 dev = [
     "pytest>=8",

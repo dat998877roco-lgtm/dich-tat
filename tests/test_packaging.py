@@ -49,6 +49,8 @@ def test_spec_names_both_executables():
     assert 'name="DichTat", console=False' in spec
     assert 'name="DichTat-kiemtra", console=True' in spec
     assert 'collect_data_files("rapidocr")' in spec
+    assert 'collect_data_files("faster_whisper")' in spec
+    assert '"pyaudiowpatch", "ctranslate2"' in spec
 
 
 def test_ensure_std_streams_utf8(monkeypatch):

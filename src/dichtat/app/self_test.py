@@ -583,3 +583,215 @@ def run_e2e(app: QApplication, settings: Settings) -> int:
     for name in r.failed:
         print(f"   - {name}", flush=True)
     return 0 if not r.failed else 1
+
+
+# ----------------------------------------------------------------- thử dịch giọng nói
+
+VOICE_SAMPLES = (
+    "Welcome to the village, traveler. The bridge to the north was destroyed last night.",
+    "Find the blacksmith before sunset, and bring him this sword.",
+)
+
+
+def _ps_quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def synth_speech_wav(sentences: tuple[str, ...], culture: str, path, pause_ms: int = 1500) -> str:  # noqa: ANN001
+    """Đọc các câu bằng giọng có sẵn của Windows, nghỉ `pause_ms` giữa hai câu.
+
+    Trả về "" nếu được, không thì lý do lỗi.
+    """
+    import subprocess
+    from pathlib import Path
+
+    path = Path(path)
+    text_file = path.with_suffix(".txt")
+    text_file.write_text("\n".join(sentences), encoding="utf-8")
+    ps = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$v = $s.GetInstalledVoices() | Where-Object "
+        f"{{ $_.VoiceInfo.Culture.Name -eq {_ps_quote(culture)} }} | Select-Object -First 1; "
+        "if (-not $v) { exit 3 }; "
+        "$s.SelectVoice($v.VoiceInfo.Name); "
+        "$p = New-Object System.Speech.Synthesis.PromptBuilder; "
+        f"$lines = [IO.File]::ReadAllLines({_ps_quote(str(text_file))}, [Text.Encoding]::UTF8); "
+        "foreach ($l in $lines) { $p.AppendText($l); "
+        f"$p.AppendBreak([TimeSpan]::FromMilliseconds({pause_ms})) }}; "
+        f"$s.SetOutputToWaveFile({_ps_quote(str(path))}); $s.Speak($p); $s.Dispose()"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=120
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"không chạy được PowerShell: {e}"
+    if res.returncode == 3:
+        return f"Windows chưa có giọng đọc {culture}"
+    if res.returncode != 0 or not path.exists() or path.stat().st_size < 1000:
+        return f"tạo giọng đọc lỗi (mã {res.returncode})"
+    return ""
+
+
+def word_accuracy(heard: str, expected: str) -> float:
+    """Tỷ lệ từ khớp (1.0 = đúng hết), so sau khi bỏ dấu câu và chữ hoa."""
+    import difflib
+
+    from dichtat.engines.stt.base import normalize
+
+    a, b = normalize(heard).split(), normalize(expected).split()
+    if not b:
+        return 0.0
+    matched = sum(m.size for m in difflib.SequenceMatcher(None, a, b).get_matching_blocks())
+    return matched / max(len(a), len(b))
+
+
+def run_voice_test(app: QApplication, settings: Settings) -> int:
+    """Windows đọc câu mẫu qua loa, app nghe bằng loopback, Whisper chuyển thành chữ, rồi dịch.
+
+    Cần loa/tai nghe đang bật (không cần to). Lần đầu sẽ tải model Whisper.
+    """
+    import tempfile
+    from pathlib import Path
+
+    r = _Report()
+    print("== Dịch Tất: thử dịch giọng nói ==", flush=True)
+    if sys.platform != "win32":
+        r.check("Chạy trên Windows", False, "thu tiếng loa cần Windows")
+        return 1
+    try:
+        import faster_whisper
+        import pyaudiowpatch  # noqa: F401
+    except ImportError as e:
+        r.check("Có thư viện dịch giọng nói", False, f"{e} (pip install -e .[windows])")
+        return 1
+    r.check("Có thư viện dịch giọng nói", True, f"faster-whisper {faster_whisper.__version__}")
+
+    from dichtat.app.snip_app import build_translator
+    from dichtat.app.voice_mode import VoiceTranslator
+    from dichtat.context.profiles import default_profile
+    from dichtat.engines.audio.capture import LoopbackSource
+    from dichtat.engines.audio.vad import SileroVad, default_vad
+    from dichtat.engines.stt.whisper import FasterWhisperEngine
+    from dichtat.render.subtitle import SubtitleWindow
+    from dichtat.storage.db import Database
+
+    r.check("Silero VAD chạy được", isinstance(default_vad(), SileroVad))
+    probe = LoopbackSource()
+    try:
+        probe.start()
+        r.check("Tìm thấy loa để nghe", True, probe.name)
+    except Exception as e:  # noqa: BLE001
+        r.check("Tìm thấy loa để nghe", False, str(e))
+        return 1
+    finally:
+        probe.stop()
+
+    tmp = Path(tempfile.mkdtemp(prefix="dichtat-voice-"))
+    wav = tmp / "mau.wav"
+    err = synth_speech_wav(VOICE_SAMPLES, "en-US", wav)
+    if not r.check("Tạo câu nói mẫu bằng giọng Windows", not err, err):
+        return 1
+
+    engine = FasterWhisperEngine(model=settings.voice_model)
+    if not engine.is_downloaded():
+        r.info(f"Đang tải model Whisper '{settings.voice_model}' lần đầu, chờ vài phút...")
+    t0 = time.perf_counter()
+    try:
+        engine.load()
+    except Exception as e:  # noqa: BLE001
+        r.check(f"Nạp model Whisper {settings.voice_model}", False, str(e))
+        return 1
+    r.check(f"Nạp model Whisper {settings.voice_model}", True, f"{time.perf_counter() - t0:.1f} s")
+
+    voice = VoiceTranslator(
+        source_factory=LoopbackSource,
+        engine_factory=lambda: engine,
+        translator_factory=lambda name: build_translator(name, settings),
+        db_factory=lambda: Database(":memory:"),  # không dùng bộ nhớ dịch: luôn gọi model thật
+        min_call_s=1.0,
+    )
+    heard: dict[int, tuple[str, float]] = {}
+    translated: dict[int, tuple[str, float]] = {}
+    states: list[str] = []
+    finished: list[str] = []
+    notices: list[str] = []
+    voice.line_heard.connect(lambda i, t: heard.__setitem__(i, (t, time.perf_counter())))
+    voice.line_translated.connect(lambda i, t: translated.__setitem__(i, (t, time.perf_counter())))
+    voice.state_changed.connect(states.append)
+    voice.finished.connect(finished.append)
+    voice.notice.connect(lambda t, s: notices.append(t))
+
+    sub = SubtitleWindow(settings.voice_font_px, settings.voice_show_original)
+    screen = app.primaryScreen()
+    if screen is not None:
+        sub.set_area(screen.geometry())
+    voice.line_heard.connect(sub.on_heard)
+    voice.line_translated.connect(sub.on_translated)
+    sub.show()
+
+    import winsound
+
+    ctx = default_profile().context("en")
+    try:
+        voice.start(settings.translator, ctx, "en")
+        if not r.check(
+            "Bắt đầu nghe",
+            wait_until(app, lambda: "listening" in states or finished, 30_000) and not finished,
+            finished[0] if finished else "",
+        ):
+            return 1
+        app.processEvents()
+        time.sleep(0.5)
+        play_start = time.perf_counter()
+        winsound.PlaySound(str(wav), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        import wave
+
+        with wave.open(str(wav), "rb") as w:
+            length_s = w.getnframes() / w.getframerate()
+        play_end = play_start + length_s
+        r.info(f"Đang phát câu mẫu ({length_s:.1f} s)...")
+        wait_until(
+            app,
+            lambda: time.perf_counter() > play_end and len(translated) >= len(VOICE_SAMPLES),
+            int((length_s + 25) * 1000),
+        )
+    finally:
+        winsound.PlaySound(None, 0)
+        voice.stop()
+
+    lines = [heard[i][0] for i in sorted(heard)]
+    for i in sorted(heard):
+        r.info(f"Nghe: {heard[i][0]}")
+        if i in translated:
+            r.info(f"Dịch: {translated[i][0]}")
+    for t in notices:
+        r.info(f"Thông báo: {t}")
+    if not lines:
+        r.check(
+            "Nghe được câu nói",
+            False,
+            "không nghe được gì: kiểm tra loa không bị tắt tiếng và đúng loa mặc định",
+        )
+    else:
+        acc = word_accuracy(" ".join(lines), " ".join(VOICE_SAMPLES))
+        r.check("Chuyển giọng nói thành chữ", acc >= 0.85, f"đúng {acc:.0%} số từ")
+        r.check("Tách thành từng câu", len(lines) >= len(VOICE_SAMPLES), f"{len(lines)} câu")
+        ok = [i for i in heard if i in translated and translated[i][0] != heard[i][0]]
+        r.check("Dịch sang tiếng Việt", len(ok) == len(heard), f"{len(ok)}/{len(heard)} câu")
+        if translated:
+            last = max(t for _, t in translated.values())
+            r.info(
+                f"Phụ đề cuối hiện sau khi hết tiếng {max(0.0, last - play_end):.1f} s "
+                f"(câu đầu: {min(t for _, t in heard.values()) - play_start:.1f} s từ lúc phát)"
+            )
+    sub.close()
+    print(
+        "== Kết quả:",
+        "TẤT CẢ ĐẠT ==" if not r.failed else f"{len(r.failed)} mục lỗi ==",
+        flush=True,
+    )
+    for name in r.failed:
+        print(f"   - {name}", flush=True)
+    return 0 if not r.failed else 1

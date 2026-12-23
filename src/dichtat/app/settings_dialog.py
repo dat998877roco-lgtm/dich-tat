@@ -44,6 +44,19 @@ HOTKEY_FIELDS = (
     ("hotkey_overlay", "Ẩn/hiện bản dịch"),
     ("hotkey_watch", "Tự đọc lại khi chữ đổi"),
     ("hotkey_window", "Dịch cả cửa sổ game"),
+    ("hotkey_voice", "Dịch giọng nói"),
+)
+VOICE_MODEL_CHOICES = (
+    ("base", "Nhanh (base, tải ~145 MB, kém chính xác hơn)"),
+    ("small", "Cân bằng (small, tải ~480 MB)"),
+    ("medium", "Chính xác (medium, tải ~1.5 GB, cần máy mạnh)"),
+)
+VOICE_LANG_CHOICES = (
+    ("auto", "Tự nhận"),
+    ("en", "Tiếng Anh"),
+    ("ja", "Tiếng Nhật"),
+    ("zh", "Tiếng Trung"),
+    ("ko", "Tiếng Hàn"),
 )
 MODE_CHOICES = (
     ("replace", "Thay chữ gốc (che chữ gốc, vẽ tiếng Việt đúng chỗ)"),
@@ -152,6 +165,26 @@ class SettingsDialog(QDialog):
         view_form.addRow("Độ đậm nền:", op_row)
         view_form.addRow("Cỡ chữ tối đa:", self.font_max)
 
+        # --- giọng nói ---
+        self.voice_model = _combo(VOICE_MODEL_CHOICES, s.voice_model)
+        self.voice_model.setToolTip(
+            "Model chuyển giọng nói thành chữ (Whisper, chạy trên máy, miễn phí). "
+            "Lần đầu bật sẽ tải model về."
+        )
+        self.voice_lang = _combo(VOICE_LANG_CHOICES, s.voice_lang)
+        self.voice_original = QCheckBox("Hiện cả câu gốc phía trên bản dịch")
+        self.voice_original.setChecked(s.voice_show_original)
+        self.voice_font = QSpinBox()
+        self.voice_font.setRange(14, 60)
+        self.voice_font.setSuffix(" px")
+        self.voice_font.setValue(max(14, min(60, s.voice_font_px)))
+        voice_box = QGroupBox("Dịch giọng nói (phụ đề)")
+        voice_form = QFormLayout(voice_box)
+        voice_form.addRow("Model nghe:", self.voice_model)
+        voice_form.addRow("Ngôn ngữ nói:", self.voice_lang)
+        voice_form.addRow(self.voice_original)
+        voice_form.addRow("Cỡ chữ phụ đề:", self.voice_font)
+
         # --- phím tắt ---
         self.hotkeys: dict[str, QKeySequenceEdit] = {}
         key_box = QGroupBox("Phím tắt (bấm vào ô rồi nhấn tổ hợp phím mới)")
@@ -176,6 +209,7 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(tr_box)
         layout.addWidget(view_box)
+        layout.addWidget(voice_box)
         layout.addWidget(key_box)
         layout.addWidget(self.error)
         layout.addWidget(buttons)
@@ -199,6 +233,10 @@ class SettingsDialog(QDialog):
             overlay_mode=self.mode.currentData(),
             overlay_opacity_pct=self.opacity.value(),
             overlay_font_max_px=self.font_max.value(),
+            voice_model=self.voice_model.currentData(),
+            voice_lang=self.voice_lang.currentData(),
+            voice_show_original=self.voice_original.isChecked(),
+            voice_font_px=self.voice_font.value(),
             **self.hotkey_values(),
         )
 

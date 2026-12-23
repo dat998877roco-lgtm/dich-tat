@@ -24,8 +24,13 @@ hiddenimports += collect_submodules("rapidocr", filter=lambda m: "inference_engi
 hiddenimports += collect_submodules("rapidocr.inference_engine.onnxruntime")
 hiddenimports += ["rapidocr.inference_engine.base"]
 
-# Windows OCR (winrt) và chụp cửa sổ (windows_capture) có thư viện gốc .pyd/.dll.
-for pkg in ("winrt", "windows_capture"):
+# Dịch giọng nói: faster-whisper (model Silero VAD .onnx đi kèm gói), CTranslate2 (DLL chạy
+# Whisper), PyAudioWPatch (thu tiếng loa). Model Whisper không đóng gói: tải khi bật lần đầu.
+datas += collect_data_files("faster_whisper")
+
+# Windows OCR (winrt), chụp cửa sổ (windows_capture), thu tiếng loa (pyaudiowpatch),
+# CTranslate2: có thư viện gốc .pyd/.dll.
+for pkg in ("winrt", "windows_capture", "pyaudiowpatch", "ctranslate2"):
     try:
         d, b, h = collect_all(pkg)
     except Exception as e:  # noqa: BLE001 - gói chưa cài: báo rồi bỏ qua

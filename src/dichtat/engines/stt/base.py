@@ -1,0 +1,111 @@
+"""Giao diện chung cho bộ chuyển giọng nói thành chữ, và bộ lọc câu "ảo" của Whisper.
+
+Whisper hay tự bịa câu khi gặp nhạc nền, tiếng động hoặc im lặng ("Thanks for watching!",
+"Subtitles by..."), nên mọi kết quả đều đi qua `is_hallucination` trước khi đem dịch.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+
+
+class SttError(Exception):
+    """Lỗi bộ nhận giọng (chưa cài, tải model hỏng, Ollama tắt...)."""
+
+
+@dataclass(frozen=True)
+class Transcript:
+    text: str
+    language: str | None = None  # mã ngôn ngữ nhận ra được, vd "en", "ja"
+    no_speech_prob: float = 0.0
+    avg_logprob: float = 0.0
+    duration_s: float = 0.0
+
+
+class SttEngine(Protocol):
+    name: str
+
+    def transcribe(self, audio: np.ndarray, language: str | None) -> Transcript:
+        """audio: 16 kHz mono float32. language: None = tự nhận."""
+        ...
+
+
+# Câu Whisper hay bịa ra, lấy từ dữ liệu phụ đề YouTube nó học. So sánh sau khi chuẩn hóa.
+_KNOWN_FAKE = {
+    "thanks for watching",
+    "thank you for watching",
+    "please subscribe",
+    "like and subscribe",
+    "subscribe to my channel",
+    "see you next time",
+    "see you in the next video",
+    "ご視聴ありがとうございました",
+    "ご視聴ありがとうございます",
+    "チャンネル登録お願いします",
+    "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目",
+    "谢谢观看",
+    "字幕由amaraorg社区提供",
+    "시청해주셔서 감사합니다",
+    "구독과 좋아요 부탁드립니다",
+}
+# Câu ngắn có thật trong hội thoại nhưng Whisper cũng hay bịa lúc im lặng: chỉ bỏ khi
+# máy không chắc (xác suất "không có tiếng nói" cao hoặc độ tin thấp).
+_SUSPECT_SHORT = {"you", "thank you", "thank you very much", "thanks", "bye", "okay", "so"}
+_FAKE_PREFIXES = (
+    "subtitles by",
+    "subtitles made by",
+    "transcribed by",
+    "captions by",
+    "translated by",
+    "amaraorg",
+    "字幕",
+    "詞曲",
+    "作词",
+)
+
+
+def normalize(text: str) -> str:
+    t = unicodedata.normalize("NFKC", text).lower()
+    t = "".join(ch for ch in t if ch.isalnum() or ch.isspace())
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _repetitive(text: str) -> bool:
+    """Một từ/cụm lặp lại nhiều lần ("la la la la la", "ははははは")."""
+    words = text.split()
+    if len(words) >= 4 and len(set(words)) <= max(1, len(words) // 4):
+        return True
+    compact = text.replace(" ", "")
+    if len(compact) >= 8:
+        for size in range(1, 5):
+            unit = compact[:size]
+            if unit * (len(compact) // size) == compact[: size * (len(compact) // size)]:
+                return True
+    return False
+
+
+def is_hallucination(
+    t: Transcript,
+    max_no_speech: float = 0.6,
+    min_avg_logprob: float = -1.0,
+) -> bool:
+    """True nếu câu nên bỏ: rỗng, máy chắc là không có tiếng nói, câu bịa quen thuộc, lặp."""
+    norm = normalize(t.text)
+    if not norm or not any(ch.isalpha() for ch in norm):
+        return True
+    if t.no_speech_prob > max_no_speech and t.avg_logprob < min_avg_logprob:
+        return True
+    if t.avg_logprob < min_avg_logprob - 0.5:  # quá không chắc chắn
+        return True
+    if norm in _KNOWN_FAKE or norm.replace(" ", "") in _KNOWN_FAKE:
+        return True
+    if norm in _SUSPECT_SHORT and (t.no_speech_prob > 0.3 or t.avg_logprob < -0.7):
+        return True
+    if any(norm.startswith(p) for p in _FAKE_PREFIXES):
+        return True
+    return _repetitive(norm)

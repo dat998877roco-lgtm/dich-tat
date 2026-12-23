@@ -25,6 +25,7 @@ class Settings:
     hotkey_overlay: str = "Ctrl+Alt+H"  # ẩn/hiện bản dịch đè lên chữ
     hotkey_watch: str = "Ctrl+Alt+W"  # bật/tắt tự đọc lại khi chữ đổi
     hotkey_window: str = "Ctrl+Alt+G"  # bật/tắt dịch cả cửa sổ game đang mở
+    hotkey_voice: str = "Ctrl+Alt+V"  # bật/tắt dịch giọng nói (tiếng máy đang phát)
     show_overlay: bool = True
     overlay_mode: str = "replace"  # "replace" (che chữ gốc) | "bilingual" (dưới chữ gốc)
     overlay_opacity_pct: int = 92  # độ đậm của nền bản dịch
@@ -41,6 +42,10 @@ class Settings:
     ollama_model: str = "gemma4:e2b"
     ollama_url: str = "http://127.0.0.1:11434"
     auto_translate: bool = True
+    voice_model: str = "small"  # model Whisper: tiny | base | small | medium | large-v3-turbo
+    voice_lang: str = "auto"  # ngôn ngữ nói: "auto" (tự nhận) hoặc mã Whisper: en, ja, zh, ko...
+    voice_show_original: bool = True  # phụ đề hiện cả câu gốc (nhỏ, mờ) phía trên bản dịch
+    voice_font_px: int = 26
     profile: str = "auto"  # hồ sơ game: "auto" (theo file .exe), "none", hoặc tên hồ sơ
     last_region: Rect | None = field(default=None)
 

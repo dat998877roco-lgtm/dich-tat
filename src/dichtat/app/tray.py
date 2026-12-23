@@ -56,6 +56,10 @@ class TrayIcon(QObject):
         # Bấm từ menu thì cửa sổ đang chọn là khay/taskbar: đếm ngược để chuyển sang game.
         self.window_action.triggered.connect(controller.set_window)
         controller.window_toggled.connect(self._sync(self.window_action))
+        self.voice_action = QAction("Dịch giọng nói thành phụ đề", menu)
+        self.voice_action.setCheckable(True)
+        self.voice_action.triggered.connect(controller.set_voice)
+        controller.voice_toggled.connect(self._sync(self.voice_action))
         self.overlay_action = QAction("Hiện bản dịch đè lên chữ", menu)
         self.overlay_action.setCheckable(True)
         self.overlay_action.setChecked(controller.settings.show_overlay)
@@ -67,7 +71,7 @@ class TrayIcon(QObject):
         show_action.triggered.connect(show_main)
         quit_action = QAction("Thoát", menu)
         quit_action.triggered.connect(quit_app)
-        for a in (self.select_action, self.window_action, self.overlay_action):
+        for a in (self.select_action, self.window_action, self.voice_action, self.overlay_action):
             menu.addAction(a)
         menu.addSeparator()
         menu.addAction(settings_action)
@@ -85,6 +89,7 @@ class TrayIcon(QObject):
         s = self._controller.settings
         self.select_action.setText(f"Chọn vùng để dịch  ({hotkey_label(s.hotkey_select)})")
         self.window_action.setText(f"Dịch cả cửa sổ game  ({hotkey_label(s.hotkey_window)})")
+        self.voice_action.setText(f"Dịch giọng nói thành phụ đề  ({hotkey_label(s.hotkey_voice)})")
         self.overlay_action.setText(f"Hiện bản dịch đè lên chữ  ({hotkey_label(s.hotkey_overlay)})")
 
     def show(self) -> None:
