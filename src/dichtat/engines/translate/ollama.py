@@ -28,7 +28,9 @@ from dichtat.engines.translate.parsing import parse_translations
 log = logging.getLogger(__name__)
 
 DEFAULT_URL = "http://127.0.0.1:11434"
-DEFAULT_MODEL = "qwen3.5:4b"  # chọn lại sau khi đo trên laptop (xem tools/check_ollama.py)
+# Đo trên laptop RTX 3050 4 GB (23/12/2026): gemma4:e2b chạy 100% GPU, 0,9-1,7 s mỗi lượt,
+# không sai nghĩa; qwen3.5:4b không vừa card, 2-4 s, dịch sai 1 câu.
+DEFAULT_MODEL = "gemma4:e2b"
 
 
 class OllamaTranslator:
