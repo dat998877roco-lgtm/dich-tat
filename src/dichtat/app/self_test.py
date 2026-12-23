@@ -888,6 +888,7 @@ def run_clip_test(app: QApplication, settings: Settings) -> int:
         translator_factory=lambda name: build_translator(name, settings),
         db_factory=lambda: Database(":memory:"),  # không dùng bộ nhớ dịch: luôn gọi model thật
         min_call_s=1.0,
+        label="Clipboard",
     )
     watcher = ClipboardWatcher(cb)
     copied: list[tuple[str, float]] = []

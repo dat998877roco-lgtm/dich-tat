@@ -353,6 +353,7 @@ class SnipController(QObject):
             translator_factory=tr_factory,
             db_factory=db_factory,
             min_call_s=self._clip_min_call_s(settings),
+            label="Clipboard",
         )
         self.clip.line_heard.connect(self._on_clip_heard)
         self.clip.line_translated.connect(self._on_clip_translated)

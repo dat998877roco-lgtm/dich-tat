@@ -90,8 +90,10 @@ class VoiceTranslator(QObject):
         stale_s: float = 20.0,
         max_pending_audio: int = 3,
         clock: Callable[[], float] = time.monotonic,
+        label: str = "Giọng nói",
     ) -> None:
         super().__init__()
+        self.label = label  # tên chế độ trong nhật ký ("Giọng nói", "Clipboard")
         self._source_factory = source_factory
         self._engine_factory = engine_factory
         self._translator_factory = translator_factory
@@ -375,7 +377,7 @@ class VoiceTranslator(QObject):
             try:
                 timeout = self.translate_step(service, stop)
             except Exception as e:  # noqa: BLE001
-                log.exception("Dịch giọng nói lỗi")
+                log.exception("%s: dịch lỗi", self.label)
                 self.notice.emit(f"Lỗi dịch: {e}", False)
                 timeout = 5.0
 
@@ -425,7 +427,7 @@ class VoiceTranslator(QObject):
             results = service.translate(batch, ctx)
         except TranslationError as e:
             delay = self.gate.on_error(self._clock(), e)
-            log.warning("Dịch giọng nói lỗi: %s (đợi %s s)", e, delay)
+            log.warning("%s: dịch lỗi: %s (đợi %s s)", self.label, e, delay)
             if not stop.is_set():
                 self.notice.emit(str(e), math.isinf(delay) or self.gate.failures >= 3)
             return 1.0
@@ -436,7 +438,8 @@ class VoiceTranslator(QObject):
         # Câu model bỏ sót cũng thôi chờ: phụ đề trễ thì vô ích.
         self._done({s.region_id for s in batch})
         log.info(
-            "Giọng nói: gửi %d câu, nhận %d, %.0f ms",
+            "%s: gửi %d câu, nhận %d, %.0f ms",
+            self.label,
             len(batch),
             len(results),
             (time.perf_counter() - t0) * 1000,
