@@ -20,6 +20,12 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def _isolated_data_dir(tmp_path_factory, monkeypatch):
+    """Test không bao giờ đọc/ghi thư mục dữ liệu thật (key, lịch sử, hồ sơ game của người dùng)."""
+    monkeypatch.setenv("DICHTAT_HOME", str(tmp_path_factory.mktemp("dichtat-home")))
+
+
 @pytest.fixture
 def db():
     return Database(":memory:")

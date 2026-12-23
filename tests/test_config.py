@@ -7,6 +7,7 @@ from dichtat import config
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(config.Path, "home", lambda: tmp_path)
     monkeypatch.delenv(config.ENV_API_KEY, raising=False)
+    monkeypatch.delenv("DICHTAT_HOME", raising=False)
     return tmp_path
 
 
@@ -92,3 +93,20 @@ def test_repeated_paste_detected(home, bad):
 def test_masked():
     assert config.masked("AIzaSyExampleKey1234567890") == "AIza...7890"
     assert config.masked("short") == "(key ngắn)"
+
+
+def test_data_dir_follows_dichtat_home(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from dichtat.config import api_key_file, data_dir
+    from dichtat.engines.stt.whisper import models_dir
+
+    monkeypatch.delenv("DICHTAT_HOME", raising=False)
+    assert data_dir() == Path.home() / ".dichtat"
+    monkeypatch.setenv("DICHTAT_HOME", "   ")  # rỗng: dùng mặc định
+    assert data_dir() == Path.home() / ".dichtat"
+    target = tmp_path / "M" / "DichTat-data"
+    monkeypatch.setenv("DICHTAT_HOME", f"  {target}  ")
+    assert data_dir() == target
+    assert api_key_file("gemini") == target / "gemini_api_key"
+    assert models_dir() == target / "models"

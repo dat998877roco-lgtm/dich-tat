@@ -11,6 +11,8 @@
 # Needs: .venv with the app installed (pip install -e .[windows]).
 # Installer step needs Inno Setup 6 or 7 (ISCC.exe). Per-user install:
 #   winget install --id JRSoftware.InnoSetup -e --scope user
+# ISCC.exe somewhere else (e.g. moved to a data drive): set the ISCC environment variable to its path.
+# PyInstaller's cache goes to build\pyinstaller-cache inside the repo unless PYINSTALLER_CONFIG_DIR is set.
 # This file is ASCII only on purpose: Windows PowerShell 5.1 misreads UTF-8 without BOM.
 
 param(
@@ -21,6 +23,10 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot -Parent
 Set-Location $Root
+if (-not $env:PYINSTALLER_CONFIG_DIR) {
+    # Keep PyInstaller's cache next to the build, not in %LOCALAPPDATA% on the system drive.
+    $env:PYINSTALLER_CONFIG_DIR = Join-Path $Root "build\pyinstaller-cache"
+}
 
 function Step($text) { Write-Host "`n== $text ==" -ForegroundColor Cyan }
 
@@ -63,6 +69,7 @@ if ($NoInstaller) {
 
 Step "Build installer (Inno Setup)"
 $Candidates = @(
+    $env:ISCC,
     "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe",
     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
     "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",

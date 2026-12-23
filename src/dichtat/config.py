@@ -45,7 +45,13 @@ def _provider(name: str) -> Provider:
 
 
 def data_dir() -> Path:
-    return Path.home() / ".dichtat"
+    """Thư mục dữ liệu: cài đặt, key, bộ nhớ dịch, lịch sử, hồ sơ game, nhật ký, model Whisper.
+
+    Mặc định ~/.dichtat. Đặt biến môi trường DICHTAT_HOME để giữ tất cả ở chỗ khác, ví dụ
+    ổ dữ liệu riêng (setx DICHTAT_HOME M:\\DichTat-data).
+    """
+    home = os.environ.get("DICHTAT_HOME", "").strip()
+    return Path(home).expanduser() if home else Path.home() / ".dichtat"
 
 
 def api_key_file(provider: str = "anthropic") -> Path:

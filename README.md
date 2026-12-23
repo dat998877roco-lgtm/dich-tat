@@ -58,6 +58,11 @@ Bản sửa được dùng cho đúng câu đó trong cùng hồ sơ game ở c�
 Câu đã dịch được lưu trong `%USERPROFILE%\.dichtat\dichtat.sqlite3`; gặp lại câu cũ thì lấy từ
 bộ nhớ, không gọi API.
 
+Giữ mọi dữ liệu của app ở ổ khác (cài đặt, key, bộ nhớ dịch, lịch sử, hồ sơ game, nhật ký, model
+Whisper): đặt biến môi trường `DICHTAT_HOME`, ví dụ `setx DICHTAT_HOME M:\dowlCOC\DichTat-data`,
+chép thư mục `.dichtat` cũ sang đó rồi mở lại app. Bộ cài cho chọn thư mục cài (lần cài đầu) hoặc
+`DichTat-Setup.exe /DIR="M:\dowlCOC\DichTat"`.
+
 - Game phải chạy ở chế độ cửa sổ hoặc cửa sổ không viền; toàn màn hình độc quyền sẽ che màn chọn.
 - Đổi phím tắt, ngôn ngữ, model: sửa `%USERPROFILE%\.dichtat\settings.json` rồi mở lại app.
 - Nhật ký lỗi: `%USERPROFILE%\.dichtat\dichtat.log`.

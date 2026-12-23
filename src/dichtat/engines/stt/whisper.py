@@ -23,7 +23,9 @@ WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v3-turbo")
 
 
 def models_dir() -> Path:
-    return Path(os.environ.get("DICHTAT_HOME", Path.home() / ".dichtat")) / "models"
+    from dichtat.config import data_dir
+
+    return data_dir() / "models"
 
 
 def default_threads() -> int:

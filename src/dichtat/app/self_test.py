@@ -668,14 +668,8 @@ def run_voice_test(app: QApplication, settings: Settings) -> int:
         return 1
     r.check("Có thư viện dịch giọng nói", True, f"faster-whisper {faster_whisper.__version__}")
 
-    from dichtat.app.snip_app import build_translator
-    from dichtat.app.voice_mode import VoiceTranslator
-    from dichtat.context.profiles import default_profile
     from dichtat.engines.audio.capture import LoopbackSource
     from dichtat.engines.audio.vad import SileroVad, default_vad
-    from dichtat.engines.stt.whisper import FasterWhisperEngine
-    from dichtat.render.subtitle import SubtitleWindow
-    from dichtat.storage.db import Database
 
     r.check("Silero VAD chạy được", isinstance(default_vad(), SileroVad))
     probe = LoopbackSource()
@@ -688,7 +682,28 @@ def run_voice_test(app: QApplication, settings: Settings) -> int:
     finally:
         probe.stop()
 
-    tmp = Path(tempfile.mkdtemp(prefix="dichtat-voice-"))
+    import shutil
+
+    from dichtat.config import data_dir
+
+    # File âm thanh mẫu để cạnh dữ liệu app (không rải ra ổ hệ thống), xoá khi thử xong.
+    data_dir().mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="voice-test-", dir=data_dir()))
+    try:
+        return _voice_test_body(app, settings, r, tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> int:  # noqa: ANN001
+    from dichtat.app.snip_app import build_translator
+    from dichtat.app.voice_mode import VoiceTranslator
+    from dichtat.context.profiles import default_profile
+    from dichtat.engines.audio.capture import LoopbackSource
+    from dichtat.engines.stt.whisper import FasterWhisperEngine
+    from dichtat.render.subtitle import SubtitleWindow
+    from dichtat.storage.db import Database
+
     wav = tmp / "mau.wav"
     err = synth_speech_wav(VOICE_SAMPLES, "en-US", wav)
     if not r.check("Tạo câu nói mẫu bằng giọng Windows", not err, err):
