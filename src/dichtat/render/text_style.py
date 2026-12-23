@@ -66,13 +66,36 @@ def vietnamese_fonts() -> list[str]:
     return first + sorted(f for f in found if f not in first)
 
 
+def tune_font(font: QFont) -> QFont:
+    """Cách vẽ chữ dùng chung cho lớp phủ và phụ đề.
+
+    Khử răng cưa xám, không ClearType: viền xanh/cam của ClearType lộ rõ khi đè lên nền game
+    nhiều màu (soi ảnh --render-test trên Windows, 24/12). Không ép hinting: thử trên máy thì
+    hinting đầy đủ làm dấu chồng (Ỗ, Ẫ) rõ hơn ở phông này nhưng dính hơn ở phông khác.
+    """
+    font.setStyleStrategy(
+        QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.NoSubpixelAntialias
+    )
+    return font
+
+
 def make_font(family: str, px: int, bold: bool = False) -> QFont:
     font = QFont(family or DEFAULT_FONT)
     font.setPixelSize(max(1, int(px)))
     font.setBold(bold)
-    # Chữ nhỏ trên nền game: bật khử răng cưa, không ép hinting làm méo dấu.
-    font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-    return font
+    return tune_font(font)
+
+
+def keep_last_words(text: str, short: int = 10) -> str:
+    """Không để từ cuối đứng một mình ở dòng cuối: nối khoảng trắng cuối bằng dấu cách không ngắt.
+
+    Chỉ khi từ cuối ngắn (ví dụ "à?”"), để dòng cuối không còn một mẩu lẻ loi.
+    """
+    t = text.rstrip()
+    i = t.rfind(" ")
+    if i <= 0 or len(t) - i - 1 > short or "\n" in t[i:] or " " not in t[:i]:
+        return text
+    return t[:i] + "\u00a0" + t[i + 1 :]
 
 
 def outline_color_for(fg: QColor) -> QColor:

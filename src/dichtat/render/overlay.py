@@ -26,7 +26,9 @@ from dichtat.render.text_style import (
     STYLE_BOX,
     STYLE_OUTLINE,
     draw_text,
+    keep_last_words,
     outline_color_for,
+    tune_font,
 )
 
 
@@ -85,6 +87,7 @@ def fit_font(
     font = QFont(base)
     while True:
         font.setPixelSize(int(size))
+        tune_font(font)
         needed = QFontMetricsF(font).boundingRect(QRectF(0, 0, inner_w, 1e6), flags, text).height()
         if needed + 2 * PADDING <= height or size <= MIN_FONT_PX:
             return font, needed + 2 * PADDING
@@ -120,8 +123,7 @@ class OverlayWindow(QWidget):
     def set_font(self, family: str, bold: bool = False) -> None:
         font = QFont(family or DEFAULT_FONT)
         font.setBold(bold)
-        font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-        self.base_font = font
+        self.base_font = tune_font(font)
         self.update()
 
     def set_items(self, items: list[OverlayItem]) -> None:
@@ -150,12 +152,15 @@ class OverlayWindow(QWidget):
             if not item.text:
                 continue
             outlined = self.mode is DisplayMode.BILINGUAL and self.text_style == STYLE_OUTLINE
+            # Song ngữ (khung tự cao theo chữ): không để từ cuối ngắn như "à?”" đứng một mình.
+            # Che chữ gốc thì khung chật, giữ nguyên để không phải co chữ nhỏ hơn.
+            text = item.text if self.mode is DisplayMode.REPLACE else keep_last_words(item.text)
             if self.mode is DisplayMode.REPLACE:
-                font, needed = fit_font(self.base_font, item.text, item.w, item.h, self.max_font_px)
+                font, needed = fit_font(self.base_font, text, item.w, item.h, self.max_font_px)
                 box = QRectF(item.x, item.y, item.w, max(item.h, needed))
             else:
                 font, needed = fit_font(
-                    self.base_font, item.text, item.w, max(item.h, 16.0), self.max_font_px
+                    self.base_font, text, item.w, max(item.h, 16.0), self.max_font_px
                 )
                 box = QRectF(item.x, item.y + item.h + 2, item.w, needed)
             painter.setFont(font)
@@ -164,7 +169,7 @@ class OverlayWindow(QWidget):
                 # Không nền: chữ trắng viền đen đọc được trên mọi cảnh, không che hình game.
                 fg = QColor(255, 255, 255)
                 px = max(1.0, font.pixelSize() / 14)
-                draw_text(painter, inner, flags, item.text, fg, outline_color_for(fg), px)
+                draw_text(painter, inner, flags, text, fg, outline_color_for(fg), px)
                 continue
             bg = QColor(*item.bg)
             bg.setAlphaF(self.opacity)
@@ -176,8 +181,8 @@ class OverlayWindow(QWidget):
                 painter.setOpacity(self.opacity)
                 painter.drawImage(QRectF(item.x, item.y, item.w, item.h), image)
                 painter.setOpacity(1.0)
-                draw_text(painter, inner, flags, item.text, QColor(*item.fg))
+                draw_text(painter, inner, flags, text, QColor(*item.fg))
                 continue
             painter.fillRect(box, bg)
-            draw_text(painter, inner, flags, item.text, QColor(*item.fg))
+            draw_text(painter, inner, flags, text, QColor(*item.fg))
         painter.end()

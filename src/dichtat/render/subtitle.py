@@ -22,6 +22,7 @@ from dichtat.render.text_style import (
     DEFAULT_FONT,
     STYLE_OUTLINE,
     draw_text,
+    keep_last_words,
     make_font,
     outline_color_for,
 )
@@ -163,7 +164,8 @@ class SubtitleWindow(QWidget):
 
     def _layout(self, width: float) -> list[tuple[str, QFont, QColor, float]]:
         laid: list[tuple[str, QFont, QColor, float]] = []
-        for text, is_translation in self.paint_blocks():
+        for raw, is_translation in self.paint_blocks():
+            text = keep_last_words(raw) if is_translation else raw
             px = self.font_px if is_translation else max(12, int(self.font_px * 0.72))
             font = make_font(self.font_family, px, self.bold and is_translation)
             h = QFontMetricsF(font).boundingRect(QRectF(0, 0, width - 32, 1e6), _FLAGS_TEXT, text)
@@ -275,7 +277,8 @@ class SubtitleWindow(QWidget):
         # Vẫn không đủ chỗ (đã nới tối đa): bỏ dòng cũ nhất, luôn giữ câu mới nhất.
         while len(laid) > 1 and self._total(laid) > self.height():
             laid.pop(0)
-        self.painted = [text for text, *_ in laid]  # để test và nhật ký biết dòng nào thật sự hiện
+        # Để test và nhật ký biết dòng nào thật sự hiện (bỏ dấu cách không ngắt chỉ dùng khi vẽ).
+        self.painted = [text.replace("\u00a0", " ") for text, *_ in laid]
         total = self._total(laid)
         # Phụ đề dưới: bám đáy (câu mới nhất sát mép dưới). Phụ đề trên: bám đỉnh.
         y = 0.0 if self.position == "top" else max(0.0, self.height() - total)

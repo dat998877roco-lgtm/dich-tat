@@ -69,3 +69,22 @@ def clipped_px(font: QFont, text: str, box: QRectF, flags: int) -> int:
     if a is None or b is None:
         return 0
     return max(0, a[0] - b[0]) + max(0, b[1] - a[1])
+
+
+def color_fringe(font: QFont, text: str) -> int:
+    """Độ lệch màu lớn nhất (0-255) khi vẽ chữ trắng lên nền tối đặc.
+
+    Khử răng cưa xám cho 0; ClearType (subpixel) để lại viền xanh/cam, lệch hàng chục đơn vị.
+    """
+    px = max(8, font.pixelSize())
+    img = QImage(px * max(4, len(text)), px * 3, QImage.Format.Format_RGB32)
+    img.fill(QColor(24, 24, 24))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    p.setFont(font)
+    p.setPen(QColor(255, 255, 255))
+    p.drawText(QRectF(0, 0, img.width(), img.height()), int(Qt.AlignmentFlag.AlignVCenter), text)
+    p.end()
+    a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())
+    rgb = a[:, : img.width() * 4].reshape(img.height(), img.width(), 4)[:, :, :3].astype(np.int16)
+    return int((rgb.max(axis=2) - rgb.min(axis=2)).max())

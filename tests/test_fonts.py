@@ -137,3 +137,50 @@ def test_subtitle_long_lines_keep_newest_and_grow(qapp, need_fonts):
     finally:
         w.close()
         w.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Quyết định của Nguyễn Văn Ẩn: “Ồ, thế à?”",
+            "Quyết định của Nguyễn Văn Ẩn: “Ồ, thế\u00a0à?”",
+        ),
+        ("Đi thôi", "Đi thôi"),  # hai từ: không cần nối
+        ("Câu này kết thúc bằng mộttừrấtdàikhôngnối", "Câu này kết thúc bằng mộttừrấtdàikhôngnối"),
+        ("Dòng một có chữ\nOK", "Dòng một có chữ\nOK"),  # dòng cuối do người viết ngắt
+        ("こんにちは世界", "こんにちは世界"),
+        ("", ""),
+    ],
+)
+def test_keep_last_words(text, expected):
+    from dichtat.render.text_style import keep_last_words
+
+    assert keep_last_words(text) == expected
+
+
+def test_text_uses_grayscale_antialiasing(qapp, need_fonts):
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.font_check import color_fringe
+    from dichtat.render.text_style import make_font
+
+    font = make_font("", 14)
+    assert font.styleStrategy() & QFont.StyleStrategy.NoSubpixelAntialias
+    assert color_fringe(font, "Quyết định của Nguyễn Văn Ẩn") <= 8
+
+
+def test_subtitle_blocks_keep_plain_text(qapp, need_fonts):
+    from dichtat.render.subtitle import SubtitleWindow
+
+    sub = SubtitleWindow(font_px=24, show_original=False)
+    sub.set_area(QRect(0, 0, 1280, 720))
+    sub.on_heard(1, "x")
+    sub.on_translated(1, "Ngươi đi đâu đấy hả?")
+    assert sub.paint_blocks()[-1] == ("Ngươi đi đâu đấy hả?", True)
+    try:
+        sub.grab()  # vẽ thật: chữ hiện có dấu cách không ngắt, nhật ký vẫn ghi chữ thường
+        assert sub.painted[-1] == "Ngươi đi đâu đấy hả?"
+    finally:
+        sub.close()
+        sub.deleteLater()

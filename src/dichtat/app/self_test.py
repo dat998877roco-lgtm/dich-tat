@@ -980,7 +980,7 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
     from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter
 
     from dichtat.config import data_dir
-    from dichtat.render.font_check import clipped_px, missing_glyphs
+    from dichtat.render.font_check import clipped_px, color_fringe, missing_glyphs
     from dichtat.render.overlay import PADDING, fit_font
     from dichtat.render.subtitle import SubtitleWindow
     from dichtat.render.text_style import (
@@ -988,6 +988,7 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         PREFERRED_FONTS,
         covers_vietnamese,
         draw_text,
+        keep_last_words,
         make_font,
         outline_color_for,
         vietnamese_fonts,
@@ -1048,6 +1049,13 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         f"{checked} lần vẽ" + (f"; tràn: {'; '.join(clipped[:6])}" if clipped else ""),
     )
 
+    fringe = color_fringe(make_font(settings.overlay_font, 14), RENDER_VI[0])
+    r.check(
+        "Chữ khử răng cưa xám, không viền màu ClearType",
+        fringe <= 8,
+        f"lệch màu lớn nhất {fringe}/255",
+    )
+
     sub = SubtitleWindow(font_px=settings.voice_font_px, show_original=True)
     sub.apply_style(
         settings.voice_font_px,
@@ -1104,7 +1112,8 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         wrap = int(Qt.TextFlag.TextWordWrap)
         p.setFont(make_font(fam, 26, True))
         outline = outline_color_for(white)
-        draw_text(p, QRectF(600, y + 20, 520, row_h - 24), wrap, RENDER_VI[1], white, outline, 2.0)
+        mid = keep_last_words(RENDER_VI[1])  # như lớp phủ song ngữ
+        draw_text(p, QRectF(600, y + 20, 520, row_h - 24), wrap, mid, white, outline, 2.0)
         p.setFont(make_font(fam, 22))
         draw_text(p, QRectF(1140, y + 20, 350, row_h - 24), wrap, "\n".join(RENDER_CJK), white)
     p.drawImage(10, 40 + row_h * len(sample_fonts) + 10, sub_img)
