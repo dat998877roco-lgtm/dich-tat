@@ -30,6 +30,9 @@ class Settings:
     overlay_mode: str = "replace"  # "replace" (che chữ gốc) | "bilingual" (dưới chữ gốc)
     overlay_opacity_pct: int = 92  # độ đậm của nền bản dịch
     overlay_font_max_px: int = 48  # chữ tự co cho vừa khung, không lớn hơn cỡ này
+    overlay_font: str = "Segoe UI"  # phông chữ bản dịch và phụ đề (cần đủ dấu tiếng Việt)
+    overlay_bold: bool = False  # in đậm bản dịch đè lên chữ
+    text_style: str = "box"  # chữ song ngữ và phụ đề: "box" (nền tối) | "outline" (chữ viền)
     show_result_window: bool = False
     watch_interval_ms: int = 700
     window_interval_ms: int = 800  # nhịp quét cửa sổ game
@@ -46,6 +49,8 @@ class Settings:
     voice_lang: str = "auto"  # ngôn ngữ nói: "auto" (tự nhận) hoặc mã Whisper: en, ja, zh, ko...
     voice_show_original: bool = True  # phụ đề hiện cả câu gốc (nhỏ, mờ) phía trên bản dịch
     voice_font_px: int = 26
+    subtitle_position: str = "bottom"  # "bottom" | "top"
+    subtitle_opacity_pct: int = 62  # độ đậm nền phụ đề (kiểu nền tối)
     profile: str = "auto"  # hồ sơ game: "auto" (theo file .exe), "none", hoặc tên hồ sơ
     last_region: Rect | None = field(default=None)
 

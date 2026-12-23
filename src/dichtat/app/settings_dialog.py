@@ -24,12 +24,14 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSlider,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from dichtat.app.settings import Settings
 from dichtat.platform.hotkey import parse_hotkey
+from dichtat.render.text_style import VI_SAMPLE, make_font, vietnamese_fonts
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +59,14 @@ VOICE_LANG_CHOICES = (
     ("ja", "Tiếng Nhật"),
     ("zh", "Tiếng Trung"),
     ("ko", "Tiếng Hàn"),
+)
+STYLE_CHOICES = (
+    ("box", "Nền tối mờ phía sau chữ"),
+    ("outline", "Chữ viền, không nền (không che hình)"),
+)
+POSITION_CHOICES = (
+    ("bottom", "Dưới màn hình"),
+    ("top", "Trên màn hình (khi phía dưới đã có phụ đề gốc)"),
 )
 MODE_CHOICES = (
     ("replace", "Thay chữ gốc (che chữ gốc, vẽ tiếng Việt đúng chỗ)"),
@@ -159,9 +169,27 @@ class SettingsDialog(QDialog):
         self.font_max.setSuffix(" px")
         self.font_max.setValue(s.overlay_font_max_px)
         self.font_max.setToolTip("Chữ tự co cho vừa khung gốc, không lớn hơn cỡ này")
+        fonts = vietnamese_fonts()
+        self.font_box = _combo([(f, f) for f in fonts], s.overlay_font)
+        self.font_box.setToolTip("Chỉ liệt kê phông có đủ dấu tiếng Việt trên máy này")
+        self.bold_box = QCheckBox("In đậm")
+        self.bold_box.setChecked(s.overlay_bold)
+        self.style_box = _combo(STYLE_CHOICES, s.text_style)
+        self.style_box.setToolTip("Dùng cho kiểu song ngữ và phụ đề giọng nói")
+        self.preview = QLabel(VI_SAMPLE)
+        self.preview.setMinimumHeight(40)
+        self.preview.setStyleSheet("background: #202020; color: white; padding: 4px;")
+        self.font_box.currentIndexChanged.connect(self._update_preview)
+        self.bold_box.toggled.connect(self._update_preview)
+        font_row = QHBoxLayout()
+        font_row.addWidget(self.font_box, 1)
+        font_row.addWidget(self.bold_box)
         view_box = QGroupBox("Hiển thị bản dịch")
         view_form = QFormLayout(view_box)
         view_form.addRow("Kiểu hiện:", self.mode)
+        view_form.addRow("Phông chữ:", font_row)
+        view_form.addRow("Xem thử:", self.preview)
+        view_form.addRow("Kiểu chữ song ngữ:", self.style_box)
         view_form.addRow("Độ đậm nền:", op_row)
         view_form.addRow("Cỡ chữ tối đa:", self.font_max)
 
@@ -184,6 +212,14 @@ class SettingsDialog(QDialog):
         voice_form.addRow("Ngôn ngữ nói:", self.voice_lang)
         voice_form.addRow(self.voice_original)
         voice_form.addRow("Cỡ chữ phụ đề:", self.voice_font)
+        self.sub_position = _combo(POSITION_CHOICES, s.subtitle_position)
+        self.sub_opacity = QSpinBox()
+        self.sub_opacity.setRange(0, 100)
+        self.sub_opacity.setSuffix(" %")
+        self.sub_opacity.setValue(max(0, min(100, s.subtitle_opacity_pct)))
+        self.sub_opacity.setToolTip("Độ đậm nền phụ đề khi dùng kiểu nền tối (0 = trong suốt)")
+        voice_form.addRow("Vị trí phụ đề:", self.sub_position)
+        voice_form.addRow("Độ đậm nền phụ đề:", self.sub_opacity)
 
         # --- phím tắt ---
         self.hotkeys: dict[str, QKeySequenceEdit] = {}
@@ -206,14 +242,25 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
 
+        # Chia thẻ cho cửa sổ không quá cao trên màn laptop 1080p ở 125%.
+        self.tabs = QTabWidget()
+        for title, box in (
+            ("Dịch", tr_box),
+            ("Hiển thị", view_box),
+            ("Giọng nói", voice_box),
+            ("Phím tắt", key_box),
+        ):
+            page = QWidget()
+            page_layout = QVBoxLayout(page)
+            page_layout.addWidget(box)
+            page_layout.addStretch(1)
+            self.tabs.addTab(page, title)
         layout = QVBoxLayout(self)
-        layout.addWidget(tr_box)
-        layout.addWidget(view_box)
-        layout.addWidget(voice_box)
-        layout.addWidget(key_box)
+        layout.addWidget(self.tabs)
         layout.addWidget(self.error)
         layout.addWidget(buttons)
         self._result: Settings | None = None
+        self._update_preview()
 
     # ----- đọc kết quả -----
     def hotkey_values(self) -> dict[str, str]:
@@ -237,7 +284,17 @@ class SettingsDialog(QDialog):
             voice_lang=self.voice_lang.currentData(),
             voice_show_original=self.voice_original.isChecked(),
             voice_font_px=self.voice_font.value(),
+            overlay_font=self.font_box.currentData() or self._orig.overlay_font,
+            overlay_bold=self.bold_box.isChecked(),
+            text_style=self.style_box.currentData(),
+            subtitle_position=self.sub_position.currentData(),
+            subtitle_opacity_pct=self.sub_opacity.value(),
             **self.hotkey_values(),
+        )
+
+    def _update_preview(self) -> None:
+        self.preview.setFont(
+            make_font(self.font_box.currentData() or "", 18, self.bold_box.isChecked())
         )
 
     def result_settings(self) -> Settings | None:

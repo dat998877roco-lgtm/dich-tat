@@ -18,6 +18,16 @@ from PySide6.QtCore import QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QWidget
 
+from dichtat.render.text_style import (
+    DEFAULT_FONT,
+    STYLE_OUTLINE,
+    draw_text,
+    make_font,
+    outline_color_for,
+)
+
+POSITIONS = ("bottom", "top")
+
 
 @dataclass
 class SubtitleLine:
@@ -85,11 +95,20 @@ _FLAGS = (
 )
 
 
-def subtitle_rect(area: QRect, height: int, bottom_margin_pct: float = 0.08) -> QRect:
-    """Dải phụ đề: rộng 80% vùng, cách đáy `bottom_margin_pct` chiều cao vùng."""
+def subtitle_rect(
+    area: QRect, height: int, position: str = "bottom", margin_pct: float = 0.08
+) -> QRect:
+    """Dải phụ đề rộng 80% vùng, cách đáy (hoặc đỉnh) `margin_pct` chiều cao vùng.
+
+    Đặt phía trên khi game/video đã có phụ đề gốc hoặc thanh kỹ năng ở dưới.
+    """
     w = max(200, int(area.width() * 0.8))
     x = area.x() + (area.width() - w) // 2
-    y = area.y() + area.height() - height - int(area.height() * bottom_margin_pct)
+    margin = int(area.height() * margin_pct)
+    if position == "top":
+        y = area.y() + margin
+    else:
+        y = area.y() + area.height() - height - margin
     return QRect(x, max(area.y(), y), w, height)
 
 
@@ -102,7 +121,11 @@ class SubtitleWindow(QWidget):
         self.board = SubtitleBoard()
         self.font_px = font_px
         self.show_original = show_original
-        self.base_font = QFont("Segoe UI" if sys.platform == "win32" else "DejaVu Sans")
+        self.font_family = DEFAULT_FONT
+        self.bold = True
+        self.text_style = "box"  # "box": nền tối mờ | "outline": chữ viền, không nền
+        self.bg_opacity = 0.62
+        self.position = "bottom"
         self.capture_excluded: bool | None = None
         self._area: QRect | None = None
         self._clock: Callable[[], float] = time.monotonic
@@ -121,7 +144,28 @@ class SubtitleWindow(QWidget):
             return
         rows = 2 * self.board.max_lines if self.show_original else self.board.max_lines
         height = int(rows * self.font_px * 1.45 + 24)
-        self.setGeometry(subtitle_rect(self._area, height))
+        self.setGeometry(subtitle_rect(self._area, height, self.position))
+
+    def apply_style(
+        self,
+        font_px: int,
+        show_original: bool,
+        family: str = "",
+        bold: bool = True,
+        text_style: str = "box",
+        bg_opacity_pct: int = 62,
+        position: str = "bottom",
+    ) -> None:
+        """Áp dụng cài đặt hiển thị phụ đề (gọi lại được khi đang hiện)."""
+        self.font_px = max(14, min(60, font_px))
+        self.show_original = show_original
+        self.font_family = family or DEFAULT_FONT
+        self.bold = bold
+        self.text_style = text_style
+        self.bg_opacity = max(0.0, min(1.0, bg_opacity_pct / 100))
+        self.position = position if position in POSITIONS else "bottom"
+        self._relayout()
+        self.update()
 
     # ----- nội dung -----
     def _now(self) -> float:
@@ -188,24 +232,29 @@ class SubtitleWindow(QWidget):
         width = float(self.width())
         laid: list[tuple[str, QFont, QColor, float]] = []
         for text, is_translation in blocks:
-            font = QFont(self.base_font)
             px = self.font_px if is_translation else max(12, int(self.font_px * 0.72))
-            font.setPixelSize(px)
-            font.setBold(is_translation)
+            font = make_font(self.font_family, px, self.bold and is_translation)
             h = QFontMetricsF(font).boundingRect(QRectF(0, 0, width - 32, 1e6), flags, text)
-            color = QColor(255, 255, 255) if is_translation else QColor(205, 205, 205)
+            color = QColor(255, 255, 255) if is_translation else QColor(215, 215, 215)
             laid.append((text, font, color, h.height()))
         total = sum(h for *_, h in laid) + 6 * (len(laid) - 1) + 16
-        y = max(0.0, self.height() - total)  # bám đáy, dòng mới nhất ở dưới cùng
-        bg = QColor(0, 0, 0)
-        bg.setAlphaF(0.62)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(bg)
-        painter.drawRoundedRect(QRectF(0, y, width, min(total, self.height())), 8, 8)
+        # Phụ đề dưới: bám đáy (câu mới nhất sát mép dưới). Phụ đề trên: bám đỉnh.
+        y = 0.0 if self.position == "top" else max(0.0, self.height() - total)
+        outlined = self.text_style == STYLE_OUTLINE
+        if not outlined and self.bg_opacity > 0:
+            bg = QColor(0, 0, 0)
+            bg.setAlphaF(self.bg_opacity)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(bg)
+            painter.drawRoundedRect(QRectF(0, y, width, min(total, self.height())), 8, 8)
         y += 8
         for text, font, color, h in laid:
             painter.setFont(font)
-            painter.setPen(color)
-            painter.drawText(QRectF(16, y, width - 32, h), flags, text)
+            box = QRectF(16, y, width - 32, h)
+            if outlined:
+                px = max(1.0, font.pixelSize() / 12)
+                draw_text(painter, box, flags, text, color, outline_color_for(color), px)
+            else:
+                draw_text(painter, box, flags, text, color)
             y += h + 6
         painter.end()

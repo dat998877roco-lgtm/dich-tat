@@ -338,6 +338,7 @@ class SnipController(QObject):
         self.voice.finished.connect(self._on_voice_finished)
         self._voice_on = False
         self.subtitles = SubtitleWindow(settings.voice_font_px, settings.voice_show_original)
+        self._apply_subtitle_style(settings)
 
         self.result = ResultWindow(
             pinned=settings.pin_result,
@@ -446,7 +447,21 @@ class SnipController(QObject):
             self.overlay.mode = DisplayMode.REPLACE
         self.overlay.opacity = max(0.3, min(1.0, s.overlay_opacity_pct / 100))
         self.overlay.max_font_px = float(max(10, min(72, s.overlay_font_max_px)))
-        self.overlay.update()
+        self.overlay.text_style = s.text_style
+        self.overlay.set_font(s.overlay_font, s.overlay_bold)
+        if hasattr(self, "subtitles"):
+            self._apply_subtitle_style(s)
+
+    def _apply_subtitle_style(self, s: Settings) -> None:
+        self.subtitles.apply_style(
+            s.voice_font_px,
+            s.voice_show_original,
+            family=s.overlay_font,
+            bold=True,
+            text_style=s.text_style,
+            bg_opacity_pct=s.subtitle_opacity_pct,
+            position=s.subtitle_position,
+        )
 
     def apply_settings(self, new: Settings) -> None:
         """Áp dụng cài đặt mới ngay (từ cửa sổ Cài đặt). Phím tắt do cửa sổ chính đăng ký lại."""
@@ -464,9 +479,6 @@ class SnipController(QObject):
         self._apply_view(new)
         self.window_scanner.gate.min_interval_s = new.window_min_call_ms / 1000
         self.voice.gate.min_interval_s = new.window_min_call_ms / 1000
-        self.subtitles.font_px = max(14, min(60, new.voice_font_px))
-        self.subtitles.show_original = new.voice_show_original
-        self.subtitles.update()
         self._persist()
         if tr_changed:
             self.result.set_translator(new.translator)
@@ -665,8 +677,7 @@ class SnipController(QObject):
             return True
         self._remember_game_window()
         self._voice_on = True
-        self.subtitles.font_px = max(14, min(60, self.settings.voice_font_px))
-        self.subtitles.show_original = self.settings.voice_show_original
+        self._apply_subtitle_style(self.settings)
         self.subtitles.clear()
         self.subtitles.set_area(self._subtitle_area())
         self.subtitles.show()

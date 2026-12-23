@@ -20,6 +20,14 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QWidget
 
+from dichtat.render.text_style import (
+    DEFAULT_FONT,
+    STYLE_BOX,
+    STYLE_OUTLINE,
+    draw_text,
+    outline_color_for,
+)
+
 
 class DisplayMode(StrEnum):
     REPLACE = "replace"  # che chữ gốc, vẽ tiếng Việt đúng chỗ
@@ -82,7 +90,8 @@ class OverlayWindow(QWidget):
         self.mode = mode
         self.opacity = max(0.1, min(1.0, opacity))
         self.max_font_px = 48.0
-        self.base_font = QFont("Segoe UI" if sys.platform == "win32" else "DejaVu Sans")
+        self.base_font = QFont(DEFAULT_FONT)
+        self.text_style = STYLE_BOX  # kiểu chữ ở chế độ song ngữ: nền tối hoặc chữ viền
         self.items_changed.connect(self.set_items)
         self.capture_excluded: bool | None = None
 
@@ -92,6 +101,13 @@ class OverlayWindow(QWidget):
             from dichtat.platform.win32 import exclude_from_capture
 
             self.capture_excluded = exclude_from_capture(int(self.winId()))
+
+    def set_font(self, family: str, bold: bool = False) -> None:
+        font = QFont(family or DEFAULT_FONT)
+        font.setBold(bold)
+        font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+        self.base_font = font
+        self.update()
 
     def set_items(self, items: list[OverlayItem]) -> None:
         self._items = list(items)
@@ -103,10 +119,16 @@ class OverlayWindow(QWidget):
     def paintEvent(self, event) -> None:  # noqa: ANN001, ARG002, N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignLeft)
+        # Chữ canh giữa theo chiều dọc: bản dịch ngắn hơn khung gốc vẫn nằm đúng dòng chữ gốc.
+        flags = (
+            int(Qt.TextFlag.TextWordWrap)
+            | int(Qt.AlignmentFlag.AlignLeft)
+            | int(Qt.AlignmentFlag.AlignVCenter)
+        )
         for item in self._items:
             if not item.text:
                 continue
+            outlined = self.mode is DisplayMode.BILINGUAL and self.text_style == STYLE_OUTLINE
             if self.mode is DisplayMode.REPLACE:
                 font, needed = fit_font(self.base_font, item.text, item.w, item.h, self.max_font_px)
                 box = QRectF(item.x, item.y, item.w, max(item.h, needed))
@@ -115,10 +137,16 @@ class OverlayWindow(QWidget):
                     self.base_font, item.text, item.w, max(item.h, 16.0), self.max_font_px
                 )
                 box = QRectF(item.x, item.y + item.h + 2, item.w, needed)
+            painter.setFont(font)
+            inner = box.adjusted(PADDING, PADDING, -PADDING, -PADDING)
+            if outlined:
+                # Không nền: chữ trắng viền đen đọc được trên mọi cảnh, không che hình game.
+                fg = QColor(255, 255, 255)
+                px = max(1.0, font.pixelSize() / 14)
+                draw_text(painter, inner, flags, item.text, fg, outline_color_for(fg), px)
+                continue
             bg = QColor(*item.bg)
             bg.setAlphaF(self.opacity)
             painter.fillRect(box, bg)
-            painter.setFont(font)
-            painter.setPen(QColor(*item.fg))
-            painter.drawText(box.adjusted(PADDING, PADDING, -PADDING, -PADDING), flags, item.text)
+            draw_text(painter, inner, flags, item.text, QColor(*item.fg))
         painter.end()
