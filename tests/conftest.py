@@ -11,6 +11,10 @@ from dichtat.storage.db import Database
 def qapp():
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if os.name == "nt":
+        # Qt offscreen trên Windows không tự thấy phông hệ thống: chỉ thư mục phông cho nó.
+        fonts = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+        os.environ.setdefault("QT_QPA_FONTDIR", fonts)
     from PySide6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])

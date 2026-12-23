@@ -10,7 +10,15 @@ from PySide6.QtCore import QEvent, QRect, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 
 
-def test_vietnamese_fonts_and_make_font(qapp):
+@pytest.fixture
+def need_fonts(qapp):
+    from PySide6.QtGui import QFontDatabase
+
+    if not QFontDatabase.families():
+        pytest.skip("Qt không thấy phông nào trên máy này")
+
+
+def test_vietnamese_fonts_and_make_font(qapp, need_fonts):
     from dichtat.render.text_style import (
         PREFERRED_FONTS,
         make_font,
@@ -37,7 +45,7 @@ def _render(widget):
     return img
 
 
-def test_draw_text_outline_paints_around_glyphs(qapp):
+def test_draw_text_outline_paints_around_glyphs(qapp, need_fonts):
     from dichtat.render.text_style import draw_text, make_font
 
     def paint(outline_px):
@@ -56,7 +64,7 @@ def test_draw_text_outline_paints_around_glyphs(qapp):
     assert paint(2) > 50
 
 
-def test_overlay_outline_style_has_no_box(qapp):
+def test_overlay_outline_style_has_no_box(qapp, need_fonts):
     from dichtat.render.overlay import DisplayMode, OverlayItem, OverlayWindow
 
     w = OverlayWindow(mode=DisplayMode.BILINGUAL)

@@ -108,7 +108,9 @@ class UtteranceSegmenter:
 
     - Bắt đầu câu khi xác suất >= `threshold`.
     - Kết thúc khi im lặng (xác suất < `threshold - 0.15`) liên tục `silence_ms`. 500 ms từng
-      cắt giữa câu (mất "last night" khi giọng đọc ngắt hơi), nên mặc định 700 ms.
+      cắt giữa câu (mất "last night" khi giọng đọc ngắt hơi), nên mặc định 700 ms. Nhưng 700 ms
+      lại gộp hai câu liền nhau thành một đoạn 6 s (phụ đề đầu chậm thêm 2,5 s), nên khi câu đã
+      dài quá `long_after_s` thì chỉ cần lặng `long_silence_ms`.
     - Câu dài quá `max_s` thì cắt ép (người nói liền mạch, nhạc có lời...).
     - Bỏ câu ngắn hơn `min_speech_ms` (tiếng click, tiếng súng ngắn bị nhận nhầm).
     - Giữ `pad_ms` âm thanh trước khi bắt đầu để không mất âm đầu.
@@ -119,6 +121,8 @@ class UtteranceSegmenter:
         vad: FrameVad | None = None,
         threshold: float = 0.5,
         silence_ms: int = 700,
+        long_after_s: float = 3.0,
+        long_silence_ms: int = 400,
         max_s: float = 8.0,
         min_speech_ms: int = 250,
         pad_ms: int = 200,
@@ -129,6 +133,11 @@ class UtteranceSegmenter:
         self._off = max(0.05, threshold - 0.15)
         frame_ms = WINDOW * 1000 / SAMPLE_RATE
         self._silence_frames = max(1, round(silence_ms / frame_ms))
+        # Câu đã dài: ngắt ở khoảng lặng ngắn hơn để phụ đề không phải chờ cả đoạn văn.
+        self._long_frames = max(1, round(long_after_s * 1000 / frame_ms))
+        self._long_silence_frames = max(
+            1, min(self._silence_frames, round(long_silence_ms / frame_ms))
+        )
         self._max_frames = max(1, round(max_s * 1000 / frame_ms))
         self._min_frames = max(1, round(min_speech_ms / frame_ms))
         self._pad = deque(maxlen=max(0, round(pad_ms / frame_ms)))
@@ -190,7 +199,12 @@ class UtteranceSegmenter:
             self._silence = 0
         else:
             self._silence += 1
-        if self._silence >= self._silence_frames or len(self._frames) >= self._max_frames:
+        need = (
+            self._long_silence_frames
+            if len(self._frames) - self._silence >= self._long_frames
+            else self._silence_frames
+        )
+        if self._silence >= need or len(self._frames) >= self._max_frames:
             return self._finish()
         return None
 

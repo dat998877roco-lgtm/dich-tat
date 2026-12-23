@@ -147,6 +147,12 @@ class VoiceTranslator(QObject):
         self.state_changed.emit("loading")
         engine_ready = threading.Event()
         if source == SOURCE_CAPTIONS:
+            try:
+                from dichtat.engines.stt.live_captions import prepare_com
+
+                prepare_com()  # phải ở luồng gọi start() (luồng giao diện), xem docstring
+            except Exception:  # noqa: BLE001 - luồng đọc sẽ báo lỗi rõ hơn
+                log.exception("Chuẩn bị COM cho Live Captions lỗi")
             hearing = [
                 threading.Thread(
                     target=self._captions_loop, args=(stop,), name="voice-captions", daemon=True

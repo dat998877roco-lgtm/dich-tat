@@ -142,6 +142,26 @@ def is_available() -> bool:
     return sys.platform == "win32" and os.path.exists(live_captions_exe())
 
 
+RPC_E_CHANGED_MODE = -2147417850  # 0x80010106: luồng đã khởi tạo COM theo kiểu khác
+
+
+def prepare_com() -> None:
+    """Gọi ở luồng giao diện trước khi đọc Live Captions ở luồng nền.
+
+    `import comtypes` tự khởi tạo COM ở luồng import và đăng ký atexit gỡ COM ở luồng chính.
+    Laptop 23/12: import lần đầu trong luồng nền làm (1) luồng đó bị khởi tạo STA nên đổi sang MTA
+    bị từ chối, (2) lúc thoát app gỡ COM lệch ở luồng chính, app chết với 0xC0000005. Import ở
+    luồng chính (Qt đã khởi tạo OLE STA ở đây, comtypes chỉ cộng thêm một lần) thì cân bằng.
+    Sinh luôn module UI Automation (comtypes.gen) ở đây cho luồng nền khỏi phải ghi file.
+    """
+    if sys.platform != "win32":
+        return
+    import comtypes
+    import comtypes.client
+
+    comtypes.client.GetModule("UIAutomationCore.dll")
+
+
 class LiveCaptionsReader:
     """Mở (nếu chưa mở) và đọc chữ cửa sổ Live Captions. Gọi mọi hàm trên cùng một luồng."""
 
@@ -169,8 +189,14 @@ class LiveCaptionsReader:
         import comtypes
         import comtypes.client
 
-        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
-        self._com = True
+        try:
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+            self._com = True
+        except OSError as e:
+            if getattr(e, "winerror", None) != RPC_E_CHANGED_MODE:
+                raise
+            # Luồng này đã có COM kiểu STA: gọi UI Automation đồng bộ vẫn được, không gỡ COM.
+            log.info("COM của luồng đọc Live Captions đã khởi tạo sẵn (STA)")
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen.UIAutomationClient import CUIAutomation, IUIAutomation
 

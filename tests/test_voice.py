@@ -731,3 +731,15 @@ def test_voice_test_helpers(qapp, monkeypatch):
     assert self_test._ps_quote("O'Brien") == "'O''Brien'"
     monkeypatch.setattr(sys, "platform", "linux")
     assert self_test.run_voice_test(qapp, Settings()) == 1
+
+
+def test_segmenter_cuts_long_speech_at_shorter_pause():
+    # Câu ngắn (1 s) rồi lặng 400 ms: chưa cắt (có thể chỉ là ngắt hơi giữa câu).
+    vad = ScriptVad([0.9] * 31 + [0.0] * 13)
+    seg = UtteranceSegmenter(vad, silence_ms=700, long_after_s=3.0, long_silence_ms=400, pad_ms=0)
+    assert seg.feed(frames(44)) == [] and seg.active
+    # Câu đã dài (3,5 s) rồi lặng 400 ms: cắt luôn, không chờ đủ 700 ms.
+    vad = ScriptVad([0.9] * 110 + [0.0] * 13)
+    seg = UtteranceSegmenter(vad, silence_ms=700, long_after_s=3.0, long_silence_ms=400, pad_ms=0)
+    out = seg.feed(frames(123))
+    assert len(out) == 1 and out[0].size == (110 + round(400 / 32)) * WINDOW
