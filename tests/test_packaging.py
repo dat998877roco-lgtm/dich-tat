@@ -23,7 +23,7 @@ def test_version_matches_pyproject():
 def test_installer_script():
     iss = (ROOT / "packaging" / "dichtat.iss").read_bytes()
     assert iss.startswith(b"\xef\xbb\xbf")  # UTF-8 có BOM: Inno Setup đọc đúng chữ có dấu
-    text = iss.decode("utf-8-sig")
+    text = iss.decode("utf-8-sig").replace("\r\n", "\n")  # git trên Windows đổi sang CRLF
     assert "PrivilegesRequired=lowest" in text  # không cần quyền admin
     m = re.search(r"^AppId=\{\{([0-9A-F-]+)\}$", text, re.M)  # "{{" là cách viết "{" trong Inno
     assert m and uuid.UUID(m.group(1))
@@ -46,6 +46,20 @@ def test_spec_names_both_executables():
     assert 'collect_data_files("rapidocr")' in spec
 
 
+def test_ensure_std_streams_utf8(monkeypatch):
+    import io
+
+    from dichtat.app.snip_app import _ensure_std_streams
+
+    raw = io.BytesIO()
+    cp = io.TextIOWrapper(raw, encoding="cp1252")  # như khi chuyển hướng trên Windows
+    monkeypatch.setattr(sys, "stdout", cp)
+    _ensure_std_streams()
+    print("Dịch Tất")
+    cp.flush()
+    assert raw.getvalue().decode("utf-8").strip() == "Dịch Tất"
+
+
 def test_ensure_std_streams(monkeypatch):
     from dichtat.app.snip_app import _ensure_std_streams
 
@@ -62,6 +76,38 @@ pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+_SECOND_INSTANCE = """
+import sys
+from PySide6.QtCore import QCoreApplication
+app = QCoreApplication([])
+from dichtat.app.single_instance import SingleInstance
+print("acquired" if SingleInstance(lambda: None, name=sys.argv[1]).acquire() else "running")
+"""
+
+
+def _run_second(qapp, name):
+    """Mở "bản thứ hai" ở tiến trình riêng như thật, trong lúc bản này vẫn xử lý sự kiện."""
+    import subprocess
+
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "QT_QPA_PLATFORM": "offscreen"}
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _SECOND_INSTANCE, name],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    end = time.monotonic() + 30
+    while proc.poll() is None and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
+    out, err = proc.communicate(timeout=5)
+    assert proc.returncode == 0, err
+    for _ in range(50):  # lời nhắn tới trước, tín hiệu xử lý ngay sau
+        qapp.processEvents()
+    return out.strip()
+
+
 def test_single_instance(qapp):
     from PySide6.QtCore import QEvent
 
@@ -73,20 +119,13 @@ def test_single_instance(qapp):
     first = SingleInstance(lambda: shown.append(1), name=name)
     try:
         assert first.acquire()
-        second = SingleInstance(lambda: shown.append(2), name=name)
-        assert not second.acquire()  # đã có bản chạy: bản thứ hai thoát
-        end = time.monotonic() + 3
-        while not shown and time.monotonic() < end:
-            qapp.processEvents()
+        assert _run_second(qapp, name) == "running"  # đã có bản chạy: bản thứ hai thoát
         assert shown == [1]  # bản cũ được báo hiện cửa sổ
     finally:
         first.release()
         qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
-    third = SingleInstance(lambda: None, name=name)
-    assert third.acquire()  # bản cũ tắt: mở lại được
-    third.release()
-    for obj in (first, second, third):
-        obj.deleteLater()
+    assert _run_second(qapp, name) == "acquired"  # bản cũ tắt: mở lại được
+    first.deleteLater()
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
 

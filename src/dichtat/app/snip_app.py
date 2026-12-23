@@ -1073,8 +1073,19 @@ class MainWindow(QWidget):
 def _ensure_std_streams() -> None:
     """Bản đóng gói không có cửa sổ dòng lệnh: sys.stdout/stderr là None, print() sẽ lỗi."""
     for name in ("stdout", "stderr"):
-        if getattr(sys, name) is None:
+        stream = getattr(sys, name)
+        if stream is None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+            continue
+        # Bản đóng gói bỏ qua PYTHONIOENCODING: khi chuyển hướng ra file/ống, Windows dùng cp1252
+        # và print chữ có dấu sẽ lỗi UnicodeEncodeError. Ép UTF-8, ký tự lạ thì thay thế.
+        encoding = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
+        reconfigure = getattr(stream, "reconfigure", None)
+        if encoding != "utf8" and callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
 
 
 def _setup_logging() -> None:

@@ -18,6 +18,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 log = logging.getLogger(__name__)
 
 _SHOW = b"show\n"
+_ACK = b"ok\n"
 
 
 def server_name(app_id: str = "DichTat") -> str:
@@ -73,7 +74,13 @@ class SingleInstance(QObject):
         sock.write(_SHOW)
         sock.flush()
         sock.waitForBytesWritten(timeout_ms)
+        # Đợi bản đang chạy báo đã nhận rồi mới ngắt: ngắt ngay thì trên Windows lời nhắn có thể
+        # mất cùng đường ống. Không nhận được thì vẫn coi là đã có bản chạy (không mở bản thứ hai).
+        if not sock.waitForReadyRead(timeout_ms * 4):
+            log.warning("Bản đang chạy không trả lời lời nhắn hiện cửa sổ")
         sock.disconnectFromServer()
+        if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+            sock.waitForDisconnected(timeout_ms)
         return True
 
     def _on_connection(self) -> None:
@@ -85,7 +92,7 @@ class SingleInstance(QObject):
             # Nối thẳng vào method (không dùng lambda giữ self): tránh vòng tham chiếu mà
             # bộ dọn rác Python có thể giải phóng trên luồng khác, làm Qt đổ.
             sock.readyRead.connect(self._on_ready_read)
-            sock.disconnected.connect(sock.deleteLater)
+            sock.disconnected.connect(self._on_disconnected)
             if sock.bytesAvailable():  # dữ liệu tới trước khi kịp nối readyRead
                 self._read(sock)
 
@@ -94,7 +101,17 @@ class SingleInstance(QObject):
         if isinstance(sock, QLocalSocket):
             self._read(sock)
 
+    def _on_disconnected(self) -> None:
+        sock = self.sender()
+        if isinstance(sock, QLocalSocket):
+            if sock.bytesAvailable():  # đọc nốt phần còn lại trước khi xoá
+                self._read(sock)
+            sock.deleteLater()
+
     def _read(self, sock: QLocalSocket) -> None:
         data = bytes(sock.readAll())
         if _SHOW.strip() in data:
+            if sock.state() == QLocalSocket.LocalSocketState.ConnectedState:
+                sock.write(_ACK)
+                sock.flush()
             self._on_show()
