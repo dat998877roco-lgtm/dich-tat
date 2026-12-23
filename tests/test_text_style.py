@@ -127,8 +127,10 @@ def test_settings_dialog_display_fields(qapp):
         assert dlg.preview.font().bold()
         dlg.sub_position.setCurrentIndex(dlg.sub_position.findData("top"))
         dlg.sub_opacity.setValue(30)
+        dlg.bg_box.setCurrentIndex(dlg.bg_box.findData("solid"))
         s = dlg.collect()
         assert s.overlay_font == dlg.font_box.itemData(0) and s.overlay_bold
+        assert s.overlay_bg == "solid"
         assert (s.subtitle_position, s.subtitle_opacity_pct, s.text_style) == ("top", 30, "outline")
     finally:
         dlg.close()

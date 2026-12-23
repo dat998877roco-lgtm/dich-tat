@@ -1,6 +1,10 @@
 """Chọn màu nền và màu chữ cho chế độ thay thế chữ gốc (OV-01).
 
-MVP dùng nền màu trơn lấy từ viền quanh vùng chữ (trung vị), chưa inpainting.
+- `border_color`: nền màu trơn lấy từ viền quanh vùng chữ (trung vị).
+- `background_patch`: nền "hoà theo ảnh gốc": dựng lại phần nền dưới chữ từ dải viền bốn phía
+  (nội suy Coons), giữ được nền chuyển màu của khung thoại game thay vì một khối màu phẳng.
+  Ý tưởng lấy từ chế độ phục hồi nền của MORT (github.com/kmonkeyhead/MORT, giấy phép MIT);
+  phần code ở đây viết lại, đơn giản hơn, chỉ dùng numpy.
 """
 
 from __future__ import annotations
@@ -45,3 +49,91 @@ def text_color_for(bg: tuple[int, int, int]) -> tuple[int, int, int]:
     contrast_white = 1.05 / (lum + 0.05)
     contrast_black = (lum + 0.05) / 0.05
     return (255, 255, 255) if contrast_white >= contrast_black else (0, 0, 0)
+
+
+def _smooth(v: np.ndarray, k: int = 5) -> np.ndarray:
+    """Làm mượt dọc trục 0 (n, 3) bằng trung bình trượt, giữ nguyên độ dài, lặp mép."""
+    if v.shape[0] < 3 or k < 2:
+        return v
+    k = min(k, v.shape[0])
+    pad = k // 2
+    padded = np.pad(v, ((pad, k - 1 - pad), (0, 0)), mode="edge")
+    kernel = np.ones(k, dtype=np.float32) / k
+    return np.stack([np.convolve(padded[:, c], kernel, mode="valid") for c in range(3)], axis=1)
+
+
+def _median_filter(v: np.ndarray, k: int = 9) -> np.ndarray:
+    """Trung vị trượt dọc trục 0 cho mảng (n, 3)."""
+    if v.shape[0] < 3:
+        return v
+    k = min(k, v.shape[0] - (1 - v.shape[0] % 2))  # cửa sổ lẻ, không dài hơn mảng
+    pad = k // 2
+    padded = np.pad(v, ((pad, pad), (0, 0)), mode="edge")
+    windows = np.lib.stride_tricks.sliding_window_view(padded, k, axis=0)
+    return np.median(windows, axis=-1)
+
+
+def background_patch(
+    frame: np.ndarray, rect: Rect, ring: int = 4, inflate: int = 3
+) -> np.ndarray | None:
+    """Ảnh nền RGB (h, w, 3) uint8 cho vùng rect nới `inflate` px, đã xoá chữ.
+
+    Mỗi cột/hàng lấy trung vị dải viền `ring` px ngay ngoài vùng (bên trên, dưới, trái, phải),
+    rồi nội suy vào trong. Cạnh nào chạm mép ảnh thì mượn cạnh đối diện. None nếu vùng rỗng.
+    """
+    h, w = frame.shape[:2]
+    x0, y0 = max(0, rect.x - inflate), max(0, rect.y - inflate)
+    x1, y1 = min(w, rect.right + inflate), min(h, rect.bottom + inflate)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    img = frame[..., 2::-1] if frame.shape[2] >= 3 else frame  # BGR(A) -> RGB
+    img = img.astype(np.float32)
+
+    def band(ys: slice, xs: slice, axis: int) -> np.ndarray | None:
+        part = img[ys, xs]
+        if part.size == 0:
+            return None
+        return np.median(part, axis=axis)
+
+    top = band(slice(max(0, y0 - ring), y0), slice(x0, x1), 0)
+    bottom = band(slice(y1, min(h, y1 + ring)), slice(x0, x1), 0)
+    left = band(slice(y0, y1), slice(max(0, x0 - ring), x0), 1)
+    right = band(slice(y0, y1), slice(x1, min(w, x1 + ring)), 1)
+    if top is None and bottom is None and left is None and right is None:
+        return None
+    # Cạnh thiếu (vùng chạm mép ảnh): mượn cạnh đối diện; thiếu cả hai thì dùng màu trung bình.
+    sides = [v.mean(axis=0) for v in (top, bottom, left, right) if v is not None]
+    fallback = np.mean(sides, axis=0)
+    top = top if top is not None else bottom
+    bottom = bottom if bottom is not None else top
+    left = left if left is not None else right
+    right = right if right is not None else left
+    pw, ph = x1 - x0, y1 - y0
+    if top is None:
+        top = bottom = np.tile(fallback, (pw, 1))
+    if left is None:
+        left = right = np.tile(fallback, (ph, 1))
+    # Lọc trung vị dọc từng cạnh trước khi làm mượt: nét chữ thò ra ngoài khung OCR (khung OCR
+    # thường sát chữ) không kéo thành vệt tối trên nền.
+    top, bottom, left, right = (_smooth(_median_filter(v)) for v in (top, bottom, left, right))
+    u = np.linspace(0.0, 1.0, pw, dtype=np.float32)[None, :, None]
+    v = np.linspace(0.0, 1.0, ph, dtype=np.float32)[:, None, None]
+    t, b = top[None, :, :], bottom[None, :, :]
+    lft, rgt = left[:, None, :], right[:, None, :]
+    tl = (top[0] + left[0]) / 2
+    tr = (top[-1] + right[0]) / 2
+    bl = (bottom[0] + left[-1]) / 2
+    br = (bottom[-1] + right[-1]) / 2
+    patch = (
+        (1 - v) * t
+        + v * b
+        + (1 - u) * lft
+        + u * rgt
+        - ((1 - u) * (1 - v) * tl + u * (1 - v) * tr + (1 - u) * v * bl + u * v * br)
+    )
+    return np.clip(patch, 0, 255).astype(np.uint8)
+
+
+def mean_rgb(patch: np.ndarray) -> tuple[int, int, int]:
+    r, g, b = patch.reshape(-1, 3).mean(axis=0)
+    return int(r), int(g), int(b)

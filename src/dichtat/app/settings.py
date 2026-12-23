@@ -32,6 +32,7 @@ class Settings:
     overlay_font_max_px: int = 48  # chữ tự co cho vừa khung, không lớn hơn cỡ này
     overlay_font: str = "Segoe UI"  # phông chữ bản dịch và phụ đề (cần đủ dấu tiếng Việt)
     overlay_bold: bool = False  # in đậm bản dịch đè lên chữ
+    overlay_bg: str = "blend"  # nền khi che chữ gốc: "blend" (hoà theo ảnh gốc) | "solid"
     text_style: str = "box"  # chữ song ngữ và phụ đề: "box" (nền tối) | "outline" (chữ viền)
     show_result_window: bool = False
     watch_interval_ms: int = 700

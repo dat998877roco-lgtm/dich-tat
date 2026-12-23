@@ -13,11 +13,12 @@ Chưa xác minh: click xuyên qua bằng tay, toạ độ trên 2 màn hình kh�
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
+import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
 from dichtat.render.text_style import (
@@ -45,6 +46,18 @@ class OverlayItem:
     text: str
     bg: tuple[int, int, int] = (20, 20, 20)
     fg: tuple[int, int, int] = (255, 255, 255)
+    # nền dựng lại từ ảnh gốc (RGB uint8, pixel vật lý), vẽ giãn vừa khung; None = màu trơn
+    bg_image: np.ndarray | None = field(default=None, compare=False, repr=False)
+
+
+BG_SOLID = "solid"  # nền màu trơn lấy từ viền quanh chữ
+BG_BLEND = "blend"  # nền hoà theo ảnh gốc (dựng lại phần nền dưới chữ)
+
+
+def patch_to_qimage(patch: np.ndarray) -> QImage:
+    arr = np.ascontiguousarray(patch[..., :3], dtype=np.uint8)
+    h, w = arr.shape[:2]
+    return QImage(arr.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
 
 
 _FLAGS = (
@@ -92,6 +105,8 @@ class OverlayWindow(QWidget):
         self.max_font_px = 48.0
         self.base_font = QFont(DEFAULT_FONT)
         self.text_style = STYLE_BOX  # kiểu chữ ở chế độ song ngữ: nền tối hoặc chữ viền
+        self.bg_mode = BG_BLEND  # nền khi che chữ gốc: hoà theo ảnh gốc hoặc màu trơn
+        self._images: list[QImage | None] = []
         self.items_changed.connect(self.set_items)
         self.capture_excluded: bool | None = None
 
@@ -111,6 +126,10 @@ class OverlayWindow(QWidget):
 
     def set_items(self, items: list[OverlayItem]) -> None:
         self._items = list(items)
+        self._images = [
+            patch_to_qimage(i.bg_image) if i.bg_image is not None and i.bg_image.size else None
+            for i in self._items
+        ]
         self.update()
 
     def clear(self) -> None:
@@ -125,7 +144,7 @@ class OverlayWindow(QWidget):
             | int(Qt.AlignmentFlag.AlignLeft)
             | int(Qt.AlignmentFlag.AlignVCenter)
         )
-        for item in self._items:
+        for idx, item in enumerate(self._items):
             if not item.text:
                 continue
             outlined = self.mode is DisplayMode.BILINGUAL and self.text_style == STYLE_OUTLINE
@@ -147,6 +166,16 @@ class OverlayWindow(QWidget):
                 continue
             bg = QColor(*item.bg)
             bg.setAlphaF(self.opacity)
+            image = self._images[idx] if idx < len(self._images) else None
+            if self.mode is DisplayMode.REPLACE and self.bg_mode == BG_BLEND and image is not None:
+                # Nền dựng lại từ ảnh gốc: khớp màu chuyển của khung thoại, trông như chữ in sẵn.
+                if box.height() > item.h:  # chữ tràn khung: phần tràn dùng màu trơn
+                    painter.fillRect(box, bg)
+                painter.setOpacity(self.opacity)
+                painter.drawImage(QRectF(item.x, item.y, item.w, item.h), image)
+                painter.setOpacity(1.0)
+                draw_text(painter, inner, flags, item.text, QColor(*item.fg))
+                continue
             painter.fillRect(box, bg)
             draw_text(painter, inner, flags, item.text, QColor(*item.fg))
         painter.end()

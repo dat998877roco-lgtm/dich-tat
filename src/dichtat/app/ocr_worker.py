@@ -25,7 +25,7 @@ from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
-from dichtat.render.style import border_color, text_color_for
+from dichtat.render.style import background_patch, border_color, text_color_for
 from dichtat.storage.db import Database
 
 log = logging.getLogger(__name__)
@@ -42,6 +42,8 @@ class OcrResult:
     ms: float
     block_rects: tuple[Rect, ...] = ()  # toạ độ trong ảnh vùng chọn (pixel vật lý)
     block_colors: tuple[tuple[RGB, RGB], ...] = ()  # (nền, chữ) cho lớp phủ
+    # nền dựng lại dưới từng khối chữ (RGB uint8), cho kiểu nền "hoà theo ảnh gốc"
+    block_patches: tuple[np.ndarray | None, ...] = ()
     upscaled: bool = False  # đã đọc lại ở ảnh phóng to 2x
 
 
@@ -65,10 +67,12 @@ def lines_to_result(
     groups = [b for b in group_lines(lines, lang=lang) if b.text.strip()]
     blocks = tuple(b.text for b in groups)
     colors: list[tuple[RGB, RGB]] = []
+    patches: list[np.ndarray | None] = []
     if image is not None:
         for b in groups:
             bg = border_color(image, b.rect)
             colors.append((bg, text_color_for(bg)))
+            patches.append(background_patch(image, b.rect))
     return OcrResult(
         "\n\n".join(blocks),
         blocks,
@@ -76,6 +80,7 @@ def lines_to_result(
         ms,
         block_rects=tuple(b.rect for b in groups),
         block_colors=tuple(colors),
+        block_patches=tuple(patches),
     )
 
 

@@ -21,7 +21,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import numpy as np
@@ -36,7 +36,7 @@ from dichtat.core.service import TranslationService
 from dichtat.core.tracker import RegionTracker
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
-from dichtat.render.style import border_color, text_color_for
+from dichtat.render.style import background_patch, border_color, text_color_for
 from dichtat.storage.db import Database
 
 log = logging.getLogger("dichtat.window")
@@ -223,6 +223,7 @@ class RegionView:
     text: str
     bg: tuple[int, int, int]
     fg: tuple[int, int, int]
+    bg_patch: np.ndarray | None = field(default=None, compare=False)
 
 
 class WindowScanner(QObject):
@@ -339,8 +340,12 @@ class WindowScanner(QObject):
         for r in self._tracker.regions():
             if not r.translated_text or r.needs_translation:
                 continue
-            bg = border_color(frame, r.rect.offset(-origin.x, -origin.y))
-            out.append(RegionView(r.region_id, r.rect, r.translated_text, bg, text_color_for(bg)))
+            local = r.rect.offset(-origin.x, -origin.y)
+            bg = border_color(frame, local)
+            patch = background_patch(frame, local)
+            out.append(
+                RegionView(r.region_id, r.rect, r.translated_text, bg, text_color_for(bg), patch)
+            )
         return out
 
     # ----- luồng quét -----

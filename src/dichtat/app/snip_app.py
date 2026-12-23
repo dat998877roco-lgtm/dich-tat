@@ -448,6 +448,7 @@ class SnipController(QObject):
         self.overlay.opacity = max(0.3, min(1.0, s.overlay_opacity_pct / 100))
         self.overlay.max_font_px = float(max(10, min(72, s.overlay_font_max_px)))
         self.overlay.text_style = s.text_style
+        self.overlay.bg_mode = s.overlay_bg
         self.overlay.set_font(s.overlay_font, s.overlay_bold)
         if hasattr(self, "subtitles"):
             self._apply_subtitle_style(s)

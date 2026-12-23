@@ -51,7 +51,7 @@ def screen_for(rect: Rect, screens: Sequence[ScreenInfo]) -> ScreenInfo:
             return s
     best = max(
         screens,
-        key=lambda s: (s.physical.intersection(rect).area if s.physical.intersection(rect) else 0),
+        key=lambda s: s.physical.intersection(rect).area if s.physical.intersection(rect) else 0,
     )
     return best
 

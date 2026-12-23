@@ -60,6 +60,10 @@ VOICE_LANG_CHOICES = (
     ("zh", "Tiếng Trung"),
     ("ko", "Tiếng Hàn"),
 )
+BG_CHOICES = (
+    ("blend", "Hoà theo ảnh gốc (dựng lại nền dưới chữ)"),
+    ("solid", "Màu trơn lấy theo nền quanh chữ"),
+)
 STYLE_CHOICES = (
     ("box", "Nền tối mờ phía sau chữ"),
     ("outline", "Chữ viền, không nền (không che hình)"),
@@ -187,6 +191,9 @@ class SettingsDialog(QDialog):
         view_box = QGroupBox("Hiển thị bản dịch")
         view_form = QFormLayout(view_box)
         view_form.addRow("Kiểu hiện:", self.mode)
+        self.bg_box = _combo(BG_CHOICES, s.overlay_bg)
+        self.bg_box.setToolTip("Nền của bản dịch khi che chữ gốc")
+        view_form.addRow("Nền bản dịch:", self.bg_box)
         view_form.addRow("Phông chữ:", font_row)
         view_form.addRow("Xem thử:", self.preview)
         view_form.addRow("Kiểu chữ song ngữ:", self.style_box)
@@ -286,6 +293,7 @@ class SettingsDialog(QDialog):
             voice_font_px=self.voice_font.value(),
             overlay_font=self.font_box.currentData() or self._orig.overlay_font,
             overlay_bold=self.bold_box.isChecked(),
+            overlay_bg=self.bg_box.currentData(),
             text_style=self.style_box.currentData(),
             subtitle_position=self.sub_position.currentData(),
             subtitle_opacity_pct=self.sub_opacity.value(),
