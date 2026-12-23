@@ -43,7 +43,7 @@ bộ nhớ, không gọi API.
 | Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | Windows 11: chạy đúng |
 | Game Translator bản thử | `app/game_demo.py` | **Chưa chạy trên Windows** |
 | Chọn vùng, phím tắt, cửa sổ kết quả (S1) | `app/snip_app.py`, `render/selector.py`, `platform/hotkey.py` | Windows 11: --self-test và --e2e đạt, đọc đúng 100% chữ mẫu trên 2 màn hình (1 màn 125%) |
-| Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Có với client giả. **Chưa gọi API thật (chưa có key Gemini)** |
+| Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
 Kết quả gần nhất: 117 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 99 test + 1 bỏ qua ở commit 1d0f523.
 
