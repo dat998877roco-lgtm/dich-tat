@@ -55,10 +55,10 @@ bộ nhớ, không gọi API.
 | Đọc chữ Nhật, Trung, Hàn bằng RapidOCR (không cần admin) | `engines/ocr/rapid_ocr.py` | Windows 11: --self-test đạt cả 4 thứ tiếng, Wikipedia ja/zh đọc gần như từng ký tự |
 | Dịch trên máy bằng Ollama, tự dùng khi Gemini hết lượt/bận/mất mạng | `engines/translate/ollama.py`, `tools/check_ollama.py` | Windows 11 + RTX 3050 4 GB: gemma4:e2b 0,9-1,7 s/lượt, chuyển dự phòng đạt. Lần đầu nạp model 14-20 s |
 | Cửa sổ Cài đặt (áp dụng ngay), biểu tượng ở khay hệ thống | `app/settings_dialog.py`, `app/tray.py` | Windows 11: thử tay đạt (lưu là áp dụng, đổi phím tắt, thu xuống khay, thoát ở khay) |
-| Hồ sơ theo từng game: từ điển, tên riêng, xưng hô, tự chọn theo file .exe | `context/profiles.py`, `app/profile_dialog.py` | Unit test trên Linux. **Chưa thử trên Windows** |
+| Hồ sơ theo từng game: từ điển, tên riêng, xưng hô, tự chọn theo file .exe | `context/profiles.py`, `app/profile_dialog.py` | Windows 11: nhận đúng game (cả app Microsoft Store), Gemini dùng đúng từ điển, tên riêng, xưng hô |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 190 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 177 test + 1 bỏ qua ở commit f425b6f.
+Kết quả gần nhất: 193 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 192 test + 1 bỏ qua ở commit ae09261.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây
