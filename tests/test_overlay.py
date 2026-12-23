@@ -34,6 +34,30 @@ def test_fit_font_shrinks_long_text(qapp):
     assert fit_font(base, long_text, 200, 30, 10, 12)[0].pixelSize() == 10  # tối đa thắng
 
 
+def test_widen_short_label_instead_of_growing_down(qapp):
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, fit_font, widen_for_overflow
+
+    base = QFont("DejaVu Sans")
+    label = OverlayItem(100, 200, 60, 20, "Nhật ký nhiệm vụ")  # "Quest Log" trong menu
+    below = OverlayItem(100, 222, 60, 20, "Túi đồ")
+    assert fit_font(base, label.text, 60, 20, 48, 12)[1] > 20  # khung gốc: phải nới xuống
+    wide = widen_for_overflow(label, label.text, base, 48, 12, [label, below], 1920)
+    assert wide is not None
+    font, width, needed = wide
+    assert needed <= 20.5 and 60 < width <= 60 * 2.5 and font.pixelSize() >= 12
+    # khung khác cùng hàng bên phải chặn lại: không nới đè lên nó
+    right = OverlayItem(170, 200, 60, 20, "Bản đồ")
+    assert widen_for_overflow(label, label.text, base, 48, 12, [label, right], 1920) is None
+    # sát mép phải lớp phủ: không có chỗ
+    edge = OverlayItem(1860, 200, 60, 20, label.text)
+    assert widen_for_overflow(edge, edge.text, base, 48, 12, [edge], 1920) is None
+    # câu quá dài so với chỗ nới được: giữ cách cũ (nới xuống)
+    long_text = "Hãy tìm thanh kiếm bị mất trong hang động phía bắc ngôi làng cổ"
+    assert widen_for_overflow(label, long_text, base, 48, 12, [label], 1920) is None
+
+
 @pytest.mark.parametrize("mode", ["replace", "bilingual"])
 def test_overlay_paints_items(qapp, mode):
     from dichtat.render.overlay import DisplayMode, OverlayItem, OverlayWindow

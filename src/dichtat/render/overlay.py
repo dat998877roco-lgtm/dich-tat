@@ -101,6 +101,43 @@ def fit_font(
         size = max(min_px, size * 0.9)
 
 
+MAX_WIDEN = 2.5  # nới khung sang phải tối đa gấp mấy lần chiều rộng gốc
+
+
+def widen_for_overflow(
+    item: OverlayItem,
+    text: str,
+    base: QFont,
+    max_px: float,
+    min_px: float,
+    others: list[OverlayItem],
+    area_w: float,
+) -> tuple[QFont, float, float] | None:
+    """Che chữ gốc mà chữ tràn khung: thử nới khung sang phải để chữ vừa chiều cao khung gốc.
+
+    Nhãn ngắn (nút, mục menu) dịch ra tiếng Việt thường dài hơn; nới xuống thì đè lên dòng dưới
+    và bị khung của dòng dưới che mất. Chỉ nới tới sát khung khác cùng hàng ở bên phải, không quá
+    mép lớp phủ và không quá MAX_WIDEN lần chiều rộng gốc. Trả về (font, rộng, cao cần) hoặc
+    None nếu không có chỗ hay nới vẫn không vừa.
+    """
+    right = min(area_w, item.x + item.w * MAX_WIDEN)
+    for o in others:
+        if o is item or not o.text:
+            continue
+        same_row = o.y < item.y + item.h and o.y + o.h > item.y
+        if same_row and o.x >= item.x + item.w - 1:
+            right = min(right, o.x - 2)
+    room = right - item.x
+    if room <= item.w + 1:
+        return None
+    font, needed = fit_font(base, text, room, item.h, max_px, min_px)
+    if needed > item.h + 0.5:
+        return None
+    flags = int(Qt.TextFlag.TextWordWrap)
+    used = QFontMetricsF(font).boundingRect(QRectF(0, 0, room - 2 * PADDING, 1e6), flags, text)
+    return font, max(item.w, min(room, used.width() + 2 * PADDING + 1)), needed
+
+
 def place_box(item: OverlayItem, needed: float, mode: DisplayMode, area_h: float) -> QRectF:
     """Khung vẽ bản dịch, luôn nằm trong màn hình (area_h = chiều cao lớp phủ).
 
@@ -196,6 +233,19 @@ class OverlayWindow(QWidget):
                     self.min_font_px,
                 )
             box = place_box(item, needed, self.mode, float(self.height()))
+            if self.mode is DisplayMode.REPLACE and needed > item.h + 0.5:
+                wide = widen_for_overflow(
+                    item,
+                    text,
+                    self.base_font,
+                    self.max_font_px,
+                    self.min_font_px,
+                    self._items,
+                    float(self.width()),
+                )
+                if wide is not None:
+                    font, width, needed = wide
+                    box = QRectF(item.x, item.y, width, item.h)
             painter.setFont(font)
             inner = box.adjusted(PADDING, PADDING, -PADDING, -PADDING)
             if outlined:
@@ -209,7 +259,7 @@ class OverlayWindow(QWidget):
             image = self._images[idx] if idx < len(self._images) else None
             if self.mode is DisplayMode.REPLACE and self.bg_mode == BG_BLEND and image is not None:
                 # Nền dựng lại từ ảnh gốc: khớp màu chuyển của khung thoại, trông như chữ in sẵn.
-                if box.height() > item.h:  # chữ tràn khung: phần tràn dùng màu trơn
+                if box.height() > item.h or box.width() > item.w:  # phần tràn dùng màu trơn
                     painter.fillRect(box, bg)
                 painter.setOpacity(self.opacity)
                 painter.drawImage(QRectF(item.x, item.y, item.w, item.h), image)
