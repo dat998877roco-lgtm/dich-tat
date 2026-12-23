@@ -5,6 +5,7 @@
     python tools/eval_translation.py --variant all     # bản 2, 3, 4 và bản hiện tại
     python tools/eval_translation.py --variant both --repeat 3   # chạy 3 lần, cộng dồn
     python tools/eval_translation.py --case zh_names   # chỉ một nhóm câu
+    python tools/eval_translation.py --engine ollama --gap 0   # chấm model trên máy (Ollama)
 
 Model trả lời mỗi lần một khác: chênh 1-2 điều kiện sau một lần chạy là trong mức dao động,
 nên so bằng --repeat. Bản dịch được làm sạch và sửa chính tả như app làm trước khi hiện.
@@ -355,11 +356,23 @@ CASES = [
 ]
 
 
+ENGINE = "gemini"  # đổi bằng --engine
+
+
 def make_translator(settings):  # noqa: ANN001, ANN201
+    if ENGINE == "ollama":
+        from dichtat.engines.translate.ollama import OllamaTranslator
+
+        # Bộ dịch trên máy: app dùng khi Gemini hết lượt, bận hoặc mất mạng.
+        return OllamaTranslator(model=settings.ollama_model, base_url=settings.ollama_url)
     from dichtat.engines.translate.gemini import GeminiTranslator
 
     # Chỉ model chính: model dự phòng hay bộ dịch trên máy sẽ làm lẫn kết quả chấm.
     return GeminiTranslator(model=settings.gemini_model, fallback_model=None)
+
+
+def engine_name(settings) -> str:  # noqa: ANN001
+    return settings.ollama_model if ENGINE == "ollama" else settings.gemini_model
 
 
 def call(tr, segments, ctx, retries: int = 3) -> dict[int, str]:  # noqa: ANN001
@@ -388,7 +401,7 @@ def run_variant(
     pairs = variant != "baseline"  # từ bản 3, ngữ cảnh gửi kèm cả bản dịch câu trước
     passed = total = 0
     try:
-        print(f"\n######## {variant} ({settings.gemini_model}) ########", flush=True)
+        print(f"\n######## {variant} ({engine_name(settings)}) ########", flush=True)
         for case in cases:
             print(f"\n== {case.name} ==", flush=True)
             base_ctx = TranslationContext(content_hint=case.hint, address=case.address)
@@ -447,7 +460,15 @@ def main() -> int:
     ap.add_argument("--case", action="append", help="chỉ chạy nhóm câu này (lặp lại được)")
     ap.add_argument("--gap", type=float, default=4.0, help="giây nghỉ giữa hai lượt gọi")
     ap.add_argument("--repeat", type=int, default=1, help="chạy lại cả bộ câu N lần")
+    ap.add_argument(
+        "--engine",
+        choices=("gemini", "ollama"),
+        default="gemini",
+        help="ollama: chấm model trên máy (theo Cài đặt), không tốn lượt Gemini",
+    )
     args = ap.parse_args()
+    global ENGINE
+    ENGINE = args.engine
     cases = [c for c in CASES if not args.case or c.name in args.case]
     if not cases:
         print("Không có nhóm câu nào khớp --case", file=sys.stderr)
