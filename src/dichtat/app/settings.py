@@ -56,6 +56,8 @@ class Settings:
     subtitle_position: str = "bottom"  # "bottom" | "top"
     subtitle_opacity_pct: int = 62  # độ đậm nền phụ đề (kiểu nền tối)
     profile: str = "auto"  # hồ sơ game: "auto" (theo file .exe), "none", hoặc tên hồ sơ
+    # Hồ sơ chưa có mô tả: gửi tên cửa sổ đang dịch làm ngữ cảnh (tên game giúp dịch sát hơn)
+    hint_from_title: bool = True
     last_region: Rect | None = field(default=None)
 
 

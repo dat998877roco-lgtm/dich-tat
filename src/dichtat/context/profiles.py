@@ -220,6 +220,35 @@ class ProfileStore:
         return next((p for p in self.load_all() if p.matches(exe)), None)
 
 
+# Đuôi tên cửa sổ trình duyệt: bỏ, giữ phần tên trang (ví dụ tên video).
+_BROWSER_SUFFIX = re.compile(
+    r"\s+[-\u2013\u2014]\s+(Google Chrome|Mozilla Firefox|Microsoft\u200b? Edge|Opera|Brave"
+    r"|Cốc Cốc|Vivaldi)\s*$",
+    re.IGNORECASE,
+)
+# Tên file chạy chung, không nói gì về nội dung.
+_GENERIC_EXE = {"javaw", "java", "python", "pythonw", "explorer", "applicationframehost"}
+MAX_HINT_TITLE = 60
+
+
+def hint_from_window(title: str, exe: str = "") -> str:
+    """Mô tả ngữ cảnh lấy từ tên cửa sổ đang dịch, cho hồ sơ chưa có mô tả.
+
+    Tên game (hay tên video) giúp model chọn đúng xưng hô, giọng văn và thuật ngữ quen dùng.
+    Rỗng khi tên cửa sổ không có chữ.
+    """
+    t = "".join(ch if ch.isprintable() else " " for ch in title or "")
+    t = _BROWSER_SUFFIX.sub("", " ".join(t.split())).strip()
+    if not any(ch.isalpha() for ch in t):
+        stem = normalize_exe(exe).removesuffix(".exe")
+        t = "" if stem in _GENERIC_EXE else stem
+    if not any(ch.isalpha() for ch in t):
+        return ""
+    if len(t) > MAX_HINT_TITLE:
+        t = t[: MAX_HINT_TITLE - 1].rstrip() + "…"
+    return f'nội dung trong cửa sổ "{t}"'
+
+
 PROFILE_AUTO = "auto"  # tự chọn theo file .exe của game
 PROFILE_NONE = "none"  # luôn dùng hồ sơ mặc định
 

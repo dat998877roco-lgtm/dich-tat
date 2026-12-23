@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 
 import numpy as np
@@ -68,9 +69,10 @@ from dichtat.context.profiles import (
     PROFILE_NONE,
     GameProfile,
     ProfileStore,
+    hint_from_window,
     resolve_profile,
 )
-from dichtat.core.models import Rect
+from dichtat.core.models import Rect, TranslationContext
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey, hotkey_label
@@ -438,6 +440,19 @@ class SnipController(QObject):
             log.info("Dùng hồ sơ %r (game: %s)", profile.name, exe or "?")
         return profile
 
+    def window_context(self, hwnd: int | None, lang: str | None) -> TranslationContext:
+        """Ngữ cảnh dịch cho chữ trong cửa sổ hwnd: hồ sơ game, thêm tên cửa sổ nếu hồ sơ trống."""
+        ctx = self.current_profile(hwnd).context(lang)
+        if ctx.content_hint or not hwnd or not self.settings.hint_from_title:
+            return ctx
+        try:
+            title = self.window_scanner.api.title(hwnd)
+        except Exception as e:  # noqa: BLE001 - cửa sổ đã đóng, không phải Windows
+            log.debug("Không đọc được tên cửa sổ: %s", e)
+            title = ""
+        hint = hint_from_window(title, self.game_exe(hwnd))
+        return replace(ctx, content_hint=hint) if hint else ctx
+
     def set_profile(self, choice: str) -> None:
         """choice: "auto", "none" hoặc tên hồ sơ."""
         if not choice or choice == self.settings.profile:
@@ -458,7 +473,7 @@ class SnipController(QObject):
     def _restart_window(self) -> None:
         hwnd = self.window_scanner.hwnd
         lang = self.settings.ocr_lang
-        ctx = self.current_profile(hwnd).context(lang)
+        ctx = self.window_context(hwnd, lang)
         self.window_scanner.start(hwnd, lang, self.settings.translator, ctx)
 
     def set_lang(self, lang: str) -> None:
@@ -615,7 +630,8 @@ class SnipController(QObject):
         self._window_active = False
         lang = self.settings.ocr_lang
         profile = self.current_profile(hwnd)
-        self.window_scanner.start(hwnd, lang, self.settings.translator, profile.context(lang))
+        ctx = self.window_context(hwnd, lang)
+        self.window_scanner.start(hwnd, lang, self.settings.translator, ctx)
         log.info("Bật dịch cả cửa sổ: %r (hwnd=%s, hồ sơ %r)", title, hwnd, profile.name)
         note = "" if profile.builtin else f" (hồ sơ {profile.name})"
         self.status.emit(f"Đang dịch cả cửa sổ: {title or hwnd}{note}")
@@ -1003,7 +1019,7 @@ class SnipController(QObject):
         self._tr_id += 1
         self.result.show_translating()
         lang = self.settings.ocr_lang
-        ctx = self.current_profile().context(lang)
+        ctx = self.window_context(self._source_hwnd, lang)
         self._translations.submit(self._tr_id, text, lang, self.settings.translator, ctx)
 
     def _on_translate_done(self, tr_id: int, result: TranslateResult) -> None:
@@ -1539,7 +1555,6 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_e2e(app, settings)
     if args.voice_test:
-        from dataclasses import replace
 
         from dichtat.app.self_test import run_voice_test
 

@@ -337,7 +337,66 @@ def test_controller_uses_profile_of_game(qapp, tmp_path):
         c.profiles_changed()
         assert c._started.profile_name == "profile:Tiên Kiếm"
         assert c._started.address == "ta - ngươi, huynh - đệ"
+        assert c._started.content_hint == "nhập vai kiếm hiệp"  # hồ sơ có mô tả: giữ nguyên
         c._window_on = False
+    finally:
+        c.stop()
+
+
+@pytest.mark.parametrize(
+    ("title", "exe", "hint"),
+    [
+        ("Genshin Impact", "GenshinImpact.exe", 'nội dung trong cửa sổ "Genshin Impact"'),
+        (
+            "【Vietsub】Thiên Quan Tứ Phúc tập 3 - YouTube - Google Chrome",
+            "chrome.exe",
+            'nội dung trong cửa sổ "【Vietsub】Thiên Quan Tứ Phúc tập 3 - YouTube"',
+        ),
+        ("  Elden\tRing\x00 ", "", 'nội dung trong cửa sổ "Elden Ring"'),
+        ("", "PAL4.exe", 'nội dung trong cửa sổ "pal4"'),
+        ("", "javaw.exe", ""),  # tên file chung chung: không đoán
+        ("12345", "", ""),
+        ("A" * 80, "", 'nội dung trong cửa sổ "' + "A" * 59 + '…"'),
+    ],
+)
+def test_hint_from_window(title, exe, hint):
+    from dichtat.context.profiles import hint_from_window
+
+    assert hint_from_window(title, exe) == hint
+
+
+def test_window_title_as_context_when_profile_has_no_hint(qapp, tmp_path):
+    from dichtat.app.snip_app import SnipController
+    from tests.test_snip_app import FakeGrabber, StaticOcr, screen_map
+
+    class TitleApi(ExeApi):
+        def title(self, hwnd):
+            return {42: "Tiên Kiếm Kỳ Hiệp 4", 43: "Hollow Knight"}.get(hwnd, "")
+
+    store = ProfileStore(tmp_path)
+    store.save_all([wuxia()])
+    m = screen_map(qapp)
+    settings = Settings(translator="mock", show_result_window=True, auto_translate=False)
+    c = SnipController(
+        qapp,
+        settings,
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: StaticOcr(),
+        screen_maps=lambda: [m],
+        save=lambda s: None,
+        db_factory=lambda: Database(":memory:"),
+        window_api=TitleApi(),
+        profile_store=store,
+    )
+    try:
+        assert c.window_context(42, "en").content_hint == "nhập vai kiếm hiệp"  # hồ sơ có mô tả
+        ctx = c.window_context(43, "en")  # game không có hồ sơ
+        assert ctx.content_hint == 'nội dung trong cửa sổ "Hollow Knight"'
+        assert ctx.profile_name == "default"
+        assert "Hollow Knight" in build_system_prompt(ctx)
+        assert c.window_context(None, "en").content_hint == ""
+        settings.hint_from_title = False  # người dùng tắt: không gửi tên cửa sổ
+        assert c.window_context(43, "en").content_hint == ""
     finally:
         c.stop()
 

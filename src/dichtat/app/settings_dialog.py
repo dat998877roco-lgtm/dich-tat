@@ -133,6 +133,12 @@ class SettingsDialog(QDialog):
         self.gemini_model.setCurrentText(s.gemini_model)
         self.local_fallback = QCheckBox("Gemini hết lượt, bận hoặc mất mạng thì dịch trên máy")
         self.local_fallback.setChecked(s.local_fallback)
+        self.hint_from_title = QCheckBox("Gửi kèm tên cửa sổ game để dịch sát ngữ cảnh hơn")
+        self.hint_from_title.setToolTip(
+            "Chỉ khi hồ sơ game chưa có mô tả. Tên cửa sổ (tên game, tên video) giúp chọn "
+            "xưng hô và thuật ngữ đúng."
+        )
+        self.hint_from_title.setChecked(s.hint_from_title)
         self.ollama_model = QComboBox()
         self.ollama_model.setEditable(True)
         self.ollama_model.addItem(s.ollama_model)
@@ -159,6 +165,7 @@ class SettingsDialog(QDialog):
         tr_form.addRow("Bộ dịch chính:", self.translator)
         tr_form.addRow("Model Gemini:", self.gemini_model)
         tr_form.addRow(self.local_fallback)
+        tr_form.addRow(self.hint_from_title)
         tr_form.addRow("Model trên máy:", model_row)
         tr_form.addRow("", self.model_note)
         tr_form.addRow("Nhịp gọi Gemini tối thiểu:", self.min_call)
@@ -295,6 +302,7 @@ class SettingsDialog(QDialog):
             translator=self.translator.currentData(),
             gemini_model=self.gemini_model.currentText().strip() or self._orig.gemini_model,
             local_fallback=self.local_fallback.isChecked(),
+            hint_from_title=self.hint_from_title.isChecked(),
             ollama_model=self.ollama_model.currentText().strip() or self._orig.ollama_model,
             window_min_call_ms=self.min_call.value() * 1000,
             overlay_mode=self.mode.currentData(),
