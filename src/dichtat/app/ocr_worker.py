@@ -99,6 +99,8 @@ def recognize_adaptive(
     Trả về (các dòng, có dùng ảnh phóng to hay không).
     """
     lines = engine.recognize(image, lang)
+    if getattr(engine, "handles_small_text", False):
+        return lines, False
     heights = sorted(ln.rect.h for ln in lines)
     small = not heights or heights[len(heights) // 2] < SMALL_LINE_PX
     if not small or max(image.shape[:2]) * 2 > 8000:

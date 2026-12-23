@@ -129,23 +129,39 @@ def current_screen_maps(app: QApplication) -> list[ScreenMap]:
     return build_screen_maps(qt, monitors)
 
 
+# Chữ Nhật, Trung, Hàn đọc bằng RapidOCR (chạy trên máy, không cần cài gói ngôn ngữ
+# Windows bằng quyền admin, đọc chữ CJK tốt). Tiếng Anh và các tiếng khác dùng Windows OCR.
+CJK_LANGS = ("ja", "zh", "zh-tw", "ko")
+
+
 def default_ocr_factory(lang: str) -> OcrEngine:
+    if (lang or "").lower() in CJK_LANGS:
+        from dichtat.engines.ocr.rapid_ocr import RapidOcr, is_available
+
+        if is_available():
+            return RapidOcr(lang)
+        log.warning("Chưa cài RapidOCR, thử Windows OCR cho %s", lang)
     from dichtat.engines.ocr.windows_ocr import WindowsOcr
 
     return WindowsOcr(lang)
 
 
 def available_ocr_langs() -> list[str]:
-    """Mã ngôn ngữ app (en, ja, zh...) mà Windows OCR đang có gói."""
-    if sys.platform != "win32":
-        return ["en"]
-    from dichtat.engines.ocr.windows_ocr import WindowsOcr, app_lang_from_tag
+    """Mã ngôn ngữ app (en, ja, zh...) đọc được: gói Windows OCR đã cài + RapidOCR."""
+    langs: list[str] = []
+    if sys.platform == "win32":
+        from dichtat.engines.ocr.windows_ocr import WindowsOcr, app_lang_from_tag
 
-    try:
-        langs = [app_lang_from_tag(t) for t in WindowsOcr.available_languages()]
-    except Exception:  # noqa: BLE001
-        log.exception("Không đọc được danh sách ngôn ngữ OCR")
-        return ["en"]
+        try:
+            langs = [app_lang_from_tag(t) for t in WindowsOcr.available_languages()]
+        except Exception:  # noqa: BLE001
+            log.exception("Không đọc được danh sách ngôn ngữ OCR")
+    else:
+        langs = ["en"]
+    from dichtat.engines.ocr.rapid_ocr import is_available
+
+    if is_available():
+        langs += list(CJK_LANGS)
     return list(dict.fromkeys(langs)) or ["en"]
 
 

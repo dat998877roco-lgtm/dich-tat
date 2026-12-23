@@ -176,6 +176,9 @@ def run_self_test(app: QApplication, settings: Settings) -> int:
     win.close()
     grabber.close()
 
+    # 8. Chữ Nhật, Trung, Hàn bằng RapidOCR (chạy trên máy, không cần gói Windows)
+    _check_cjk_ocr(app, r)
+
     print(
         "== Kết quả:",
         "TẤT CẢ ĐẠT ==" if not r.failed else f"{len(r.failed)} mục lỗi ==",
@@ -184,6 +187,57 @@ def run_self_test(app: QApplication, settings: Settings) -> int:
     for name in r.failed:
         print(f"   - {name}", flush=True)
     return 0 if not r.failed else 1
+
+
+CJK_SAMPLES = {
+    "ja": "鍛冶屋は剣の修理が必要だと言った。",
+    "zh": "铁匠说你的剑需要修理。",
+    "zh-tw": "鐵匠說你的劍需要修理。",
+    "ko": "대장장이가 검을 고쳐야 한다고 말했다.",
+}
+
+
+def _widget_bgra(widget) -> np.ndarray:  # noqa: ANN001
+    from PySide6.QtGui import QImage
+
+    img = widget.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+    ptr = img.constBits()
+    arr = np.frombuffer(ptr, dtype=np.uint8).reshape(img.height(), img.bytesPerLine() // 4, 4)
+    return arr[:, : img.width()].copy()  # copy: bộ nhớ của QImage mất khi hàm trả về
+
+
+def _check_cjk_ocr(app: QApplication, r: _Report) -> None:
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QLabel
+
+    from dichtat.core.metrics import cer
+    from dichtat.engines.ocr.rapid_ocr import RapidOcr, is_available
+
+    if not r.check("Có bộ đọc chữ RapidOCR", is_available(), "pip install rapidocr onnxruntime"):
+        return
+    for lang, text in CJK_SAMPLES.items():
+        label = QLabel(text)
+        label.setStyleSheet("background: #202830; color: #eeeeee; padding: 12px;")
+        label.setFont(QFont(label.font().family(), 14))
+        label.adjustSize()
+        image = _widget_bgra(label)
+        try:
+            t0 = time.perf_counter()
+            engine = RapidOcr(lang)
+            init_ms = (time.perf_counter() - t0) * 1000
+            t1 = time.perf_counter()
+            got = "".join(ln.text for ln in engine.recognize(image))
+            ms = (time.perf_counter() - t1) * 1000
+        except Exception as e:  # noqa: BLE001
+            r.check(f"Đọc chữ {lang} bằng RapidOCR", False, str(e))
+            continue
+        err = cer(got, text)
+        r.check(
+            f"Đọc chữ {lang} bằng RapidOCR",
+            err <= 0.10,
+            f"sai {err:.0%}, nạp {init_ms:.0f} ms, đọc {ms:.0f} ms; đọc được: {got!r}",
+        )
+        app.processEvents()
 
 
 # ----------------------------------------------------------------- thử trọn luồng
