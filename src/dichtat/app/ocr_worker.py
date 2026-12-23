@@ -78,6 +78,11 @@ def lines_to_result(
     )
 
 
+# Từ điển mặc định cho thuật ngữ game model hay dịch sai (tìm được khi thử thật).
+# Đổi nội dung thì tăng version để không dùng lại bản dịch cũ trong bộ nhớ.
+DEFAULT_GLOSSARY = {"tabletop role-playing": "nhập vai trên bàn"}
+DEFAULT_GLOSSARY_VERSION = 1
+
 SMALL_LINE_PX = 18  # dòng thấp hơn mức này: đọc lại ở ảnh phóng to 2 lần
 
 
@@ -200,7 +205,11 @@ class OcrWorker(QObject):
                 self.translate_done.emit(req_id, TranslateResult("", 0, 0, 0, 0.0, translator))
                 return
             segments = [Segment(i, 1, p) for i, p in enumerate(paragraphs)]
-            ctx = TranslationContext(source_lang=lang or None)
+            ctx = TranslationContext(
+                source_lang=lang or None,
+                glossary=DEFAULT_GLOSSARY,
+                glossary_version=DEFAULT_GLOSSARY_VERSION,
+            )
             t0 = time.perf_counter()
             results = {t.region_id: t for t in service.translate(segments, ctx)}
             ms = (time.perf_counter() - t0) * 1000
