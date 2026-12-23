@@ -24,6 +24,8 @@ Bộ dịch:
 - **Gemini (miễn phí)**: cần key miễn phí từ Google AI Studio, bấm "Nhập key Gemini..." trong
   cửa sổ chính. Bậc miễn phí có giới hạn số lần gọi, và Google được dùng nội dung gửi lên để
   cải thiện sản phẩm. Kiểm tra key và chọn model: `python tools/check_gemini.py`.
+  Cùng chữ cần dịch, app gửi kèm vài câu vừa dịch (để giữ xưng hô) và, khi hồ sơ game chưa có
+  mô tả, tên cửa sổ đang dịch (tên game, tên video). Tắt phần tên cửa sổ trong Cài đặt > Dịch.
 - **Giả lập**: chỉ thêm `[vi]`, để thử luồng không cần mạng.
 
 Dịch giọng nói (Ctrl+Alt+V): app nghe tiếng đang phát ra loa/tai nghe (không dùng micro),
