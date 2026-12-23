@@ -52,7 +52,7 @@ bộ nhớ, không gọi API.
 | Cache dịch, bản sửa, lịch sử (SQLite) | `storage/db.py`, `core/service.py` | Có, unit test |
 | Pipeline quét liên tục | `core/pipeline.py` | Có, với OCR giả và dịch giả |
 | Prompt + dịch bằng Claude | `engines/translate/claude.py` | Có với client giả. **Chưa gọi API thật (máy chưa có API key)** |
-| Overlay PySide6 | `render/overlay.py` | Windows 11: không bị chụp lại (đạt). Chưa thử click xuyên qua, 2 màn khác scale |
+| Overlay PySide6 | `render/overlay.py` | Windows 11: không bị chụp lại, bấm chuột xuyên qua trúng cửa sổ bên dưới (đạt). Chưa thử 2 màn khác scale |
 | Windows OCR | `engines/ocr/windows_ocr.py` | Windows 11, tiếng Anh: 63 ms/ảnh. Chưa đo độ chính xác |
 | Chụp cửa sổ WGC, mss | `engines/capture/` | Windows 11: WGC 16,5 ms, mss 20,6 ms, đa màn hình đúng |
 | Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | Windows 11: chạy đúng |
@@ -64,11 +64,11 @@ bộ nhớ, không gọi API.
 | Dịch trên máy bằng Ollama, tự dùng khi Gemini hết lượt/bận/mất mạng | `engines/translate/ollama.py`, `tools/check_ollama.py` | Windows 11 + RTX 3050 4 GB: gemma4:e2b 0,9-1,7 s/lượt, chuyển dự phòng đạt. Lần đầu nạp model 14-20 s |
 | Cửa sổ Cài đặt (áp dụng ngay), biểu tượng ở khay hệ thống | `app/settings_dialog.py`, `app/tray.py` | Windows 11: thử tay đạt (lưu là áp dụng, đổi phím tắt, thu xuống khay, thoát ở khay) |
 | Hồ sơ theo từng game: từ điển, tên riêng, xưng hô, tự chọn theo file .exe | `context/profiles.py`, `app/profile_dialog.py` | Windows 11: nhận đúng game (cả app Microsoft Store), Gemini dùng đúng từ điển, tên riêng, xưng hô |
-| Bộ cài Windows (PyInstaller + Inno Setup), chỉ mở một bản | `packaging/`, `tools/build_windows.ps1`, `app/single_instance.py` | Windows 11: dựng 3,5 phút, bộ cài 152 MB; cài không cần admin, mở lần hai không ra bản thứ hai, gỡ cài giữ dữ liệu; bản đóng gói --self-test và --e2e đạt |
-| Dịch giọng nói thành phụ đề (thu tiếng loa, Silero VAD cắt câu, Whisper trên máy, lọc câu bịa) | `app/voice_mode.py`, `engines/audio/`, `engines/stt/`, `render/subtitle.py` | Có, unit test với nguồn âm thanh, Whisper và bộ dịch giả. **Chưa thử trên Windows** (`--voice-test`) |
+| Bộ cài Windows (PyInstaller + Inno Setup), chỉ mở một bản | `packaging/`, `tools/build_windows.ps1`, `app/single_instance.py` | Windows 11: dựng 4,8 phút, bộ cài 195 MB (có dịch giọng nói); cài không cần admin, mở lần hai không ra bản thứ hai, gỡ cài giữ dữ liệu; bản đóng gói --self-test, --e2e, --voice-test đạt |
+| Dịch giọng nói thành phụ đề (thu tiếng loa, Silero VAD cắt câu, Whisper trên máy, lọc câu bịa) | `app/voice_mode.py`, `engines/audio/`, `engines/stt/`, `render/subtitle.py` | Windows 11 (i5-11300H, CPU): `--voice-test` đạt cả bản dev và bản đóng gói, nghe đúng 100% từ câu mẫu tiếng Anh, Whisper small 1,6-1,7 s mỗi câu, câu đầu hiện sau ~5,7 s. Chưa thử trong game thật và tiếng Nhật/Trung/Hàn (máy chỉ có giọng đọc tiếng Anh) |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 242 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 192 test + 1 bỏ qua ở commit ae09261.
+Kết quả gần nhất: 242 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 241 test + 1 bỏ qua ở commit f5ac560.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây

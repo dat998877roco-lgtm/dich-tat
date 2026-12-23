@@ -1408,7 +1408,8 @@ def main(argv: list[str] | None = None) -> int:
     QTimer.singleShot(
         0,
         lambda: log.info(
-            "Dịch Tất đã mở, phím tắt: %s / %s", settings.hotkey_select, settings.hotkey_repeat
+            "Dịch Tất đã mở, phím tắt: %s",
+            ", ".join(getattr(settings, f) for f in HOTKEY_FIELDS),
         ),
     )
     t0 = time.perf_counter()
