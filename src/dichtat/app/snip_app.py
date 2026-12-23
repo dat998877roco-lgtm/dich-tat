@@ -18,8 +18,10 @@ import argparse
 import logging
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable
+from logging.handlers import RotatingFileHandler
 
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -211,6 +213,16 @@ def build_translator(name: str, settings: Settings) -> Translator:
 def default_db() -> Database:
     data_dir().mkdir(parents=True, exist_ok=True)
     return Database(data_dir() / "dichtat.sqlite3")
+
+
+def prune_database(db: Database, keep_history: int = 20_000) -> None:
+    """Gọi lúc mở app: lịch sử dịch chỉ giữ các dòng mới nhất, tránh file dữ liệu phình mãi."""
+    try:
+        removed = db.history_prune(keep_history)
+        if removed:
+            log.info("Đã dọn %d dòng lịch sử dịch cũ", removed)
+    except Exception:  # noqa: BLE001 - dọn dẹp lỗi không được chặn việc mở app
+        log.exception("Không dọn được lịch sử dịch")
 
 
 # ----------------------------------------------------------------- điều khiển
@@ -1091,8 +1103,11 @@ def _ensure_std_streams() -> None:
 def _setup_logging() -> None:
     log_dir = data_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
+    # Xoay vòng: chơi game nhiều giờ ở chế độ dịch cả cửa sổ thì log không phình mãi.
     handlers: list[logging.Handler] = [
-        logging.FileHandler(log_dir / "dichtat.log", encoding="utf-8")
+        RotatingFileHandler(
+            log_dir / "dichtat.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
+        )
     ]
     if sys.stderr is not None and getattr(sys.stderr, "name", "") != os.devnull:
         handlers.append(logging.StreamHandler())
@@ -1156,6 +1171,9 @@ def main(argv: list[str] | None = None) -> int:
     if not single.acquire():
         return 0  # bản đang chạy đã được báo hiện cửa sổ
 
+    threading.Thread(
+        target=lambda: prune_database(default_db()), name="prune-db", daemon=True
+    ).start()
     grabber = ScreenGrabber()
     controller = SnipController(app, settings, grabber)
     hotkeys = GlobalHotkeys()

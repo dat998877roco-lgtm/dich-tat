@@ -372,6 +372,26 @@ def _e2e_window_mode(app: QApplication, controller, r: _Report) -> None:  # noqa
     r.check("[cả cửa sổ] Đóng game thì tự tắt", stopped)
 
 
+def _ensure_on_top(app: QApplication, widget, center_phys) -> str | None:  # noqa: ANN001
+    """Đảm bảo ô chữ mẫu không bị cửa sổ khác che (lần lỗi cũ: OCR đọc nhầm cửa sổ phía sau).
+
+    Trả về None nếu đã nằm trên cùng, nếu không thì tiêu đề cửa sổ đang che.
+    """
+    from dichtat.platform import win32
+
+    hwnd = int(widget.winId())
+    x, y = round(center_phys[0]), round(center_phys[1])
+    top = 0
+    for _ in range(10):
+        top = win32.window_at(x, y)
+        if top == hwnd:
+            return None
+        win32.bring_to_top(hwnd)
+        widget.raise_()
+        wait_until(app, lambda: False, 200)
+    return win32.window_title(top) or f"hwnd={top}"
+
+
 def run_e2e(app: QApplication, settings: Settings) -> int:
     """Thử như người dùng thật: hiện chữ mẫu trên từng màn hình, giả lập phím tắt và kéo chuột,
     so chữ đọc được với chữ mẫu. Dùng phím tắt riêng, không ghi đè cài đặt của người dùng.
@@ -435,6 +455,14 @@ def run_e2e(app: QApplication, settings: Settings) -> int:
             g = label.geometry()
             a = m.to_physical(g.x() + 6, g.y() + 6)
             b = m.to_physical(g.x() + g.width() - 6, g.y() + g.height() - 6)
+            cover = _ensure_on_top(app, label, m.to_physical(g.center().x(), g.center().y()))
+            if not r.check(
+                f"[{m.name}] Ô chữ mẫu nằm trên cùng",
+                cover is None,
+                f"bị cửa sổ {cover!r} che, thu nhỏ cửa sổ đó rồi chạy lại" if cover else "",
+            ):
+                label.close()
+                continue
             controller.result.source.clear()
             send_hotkey(E2E_HOTKEY_SELECT)
             if not r.check(

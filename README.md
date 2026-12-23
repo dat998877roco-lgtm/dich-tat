@@ -48,7 +48,7 @@ bộ nhớ, không gọi API.
 | Windows OCR | `engines/ocr/windows_ocr.py` | Windows 11, tiếng Anh: 63 ms/ảnh. Chưa đo độ chính xác |
 | Chụp cửa sổ WGC, mss | `engines/capture/` | Windows 11: WGC 16,5 ms, mss 20,6 ms, đa màn hình đúng |
 | Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | Windows 11: chạy đúng |
-| Game Translator bản thử | `app/game_demo.py` | **Chưa chạy trên Windows** |
+| Game Translator bản thử đầu tiên | `app/game_demo.py` | Đã thay bằng chế độ dịch cả cửa sổ (`app/window_mode.py`), giữ lại để tham khảo |
 | Chọn vùng, phím tắt, cửa sổ kết quả (S1) | `app/snip_app.py`, `render/selector.py`, `platform/hotkey.py` | Windows 11: --self-test và --e2e đạt, đọc đúng 100% chữ mẫu trên 2 màn hình (1 màn 125%) |
 | Bản dịch đè lên chữ, tự đọc lại khi chữ đổi | `app/overlay_items.py`, `app/snip_app.py` | Windows 11: --e2e đạt (đè đúng chữ mẫu, đổi chữ là đọc lại) |
 | Dịch cả cửa sổ game (tự quét, giãn nhịp gọi Gemini, lùi lại khi 429) | `app/window_mode.py` | Windows 11: --e2e đạt trên cửa sổ game mẫu; 503 chuyển sang model dự phòng đạt |
@@ -59,7 +59,7 @@ bộ nhớ, không gọi API.
 | Bộ cài Windows (PyInstaller + Inno Setup), chỉ mở một bản | `packaging/`, `tools/build_windows.ps1`, `app/single_instance.py` | Windows 11: dựng 3,5 phút, bộ cài 152 MB; cài không cần admin, mở lần hai không ra bản thứ hai, gỡ cài giữ dữ liệu; bản đóng gói --self-test và --e2e đạt |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 202 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 192 test + 1 bỏ qua ở commit ae09261.
+Kết quả gần nhất: 210 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 192 test + 1 bỏ qua ở commit ae09261.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây

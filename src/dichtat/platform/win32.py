@@ -173,6 +173,47 @@ def foreground_window() -> int:
     return int(root or hwnd)
 
 
+def window_at(x: int, y: int) -> int:
+    """Cửa sổ gốc nằm trên cùng tại điểm (x, y) pixel vật lý. 0 nếu không có."""
+    user32 = _user32()
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    hwnd = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    if not hwnd:
+        return 0
+    root = user32.GetAncestor(hwnd, _GA_ROOT)
+    return int(root or hwnd)
+
+
+_HWND_TOPMOST = -1
+_SWP_NOSIZE_NOMOVE_NOACTIVATE = 0x0001 | 0x0002 | 0x0010
+
+
+def bring_to_top(hwnd: int) -> bool:
+    """Đưa cửa sổ lên trên cùng (topmost), không lấy focus."""
+    user32 = _user32()
+    user32.SetWindowPos.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    return bool(
+        user32.SetWindowPos(
+            wintypes.HWND(hwnd),
+            wintypes.HWND(_HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            _SWP_NOSIZE_NOMOVE_NOACTIVATE,
+        )
+    )
+
+
 def is_window(hwnd: int) -> bool:
     return bool(_user32().IsWindow(wintypes.HWND(hwnd)))
 

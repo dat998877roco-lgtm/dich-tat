@@ -155,6 +155,18 @@ class Database:
             ).fetchall()
             return [(str(a), str(b), str(c)) for a, b, c in rows]
 
+    def history_prune(self, keep: int) -> int:
+        """Xoá lịch sử cũ, giữ `keep` dòng mới nhất. Trả về số dòng đã xoá."""
+        if keep < 0:
+            raise ValueError("keep phải >= 0")
+        with self._tx() as conn:
+            cur = conn.execute(
+                "DELETE FROM history WHERE id NOT IN"
+                " (SELECT id FROM history ORDER BY id DESC LIMIT ?)",
+                (keep,),
+            )
+            return max(0, cur.rowcount)
+
     def history_clear(self) -> None:
         with self._tx() as conn:
             conn.execute("DELETE FROM history")
