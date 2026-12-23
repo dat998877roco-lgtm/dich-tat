@@ -89,16 +89,32 @@ def fit_font(
     """
     flags = int(Qt.TextFlag.TextWordWrap)
     inner_w = max(1.0, width - 2 * PADDING)
-    min_px = max(MIN_FONT_PX, min(min_px, max_px))
-    size = max(min_px, min(height * 0.8, max_px))
-    font = QFont(base)
-    while True:
-        font.setPixelSize(int(size))
+    lo = int(max(MIN_FONT_PX, min(min_px, max_px)))
+    hi = max(lo, int(min(height * 0.8, max_px)))
+
+    def measure(px: int) -> tuple[QFont, float]:
+        font = QFont(base)
+        font.setPixelSize(px)
         tune_font(font)
-        needed = QFontMetricsF(font).boundingRect(QRectF(0, 0, inner_w, 1e6), flags, text).height()
-        if needed + 2 * PADDING <= height or size <= min_px:
-            return font, needed + 2 * PADDING
-        size = max(min_px, size * 0.9)
+        rect = QFontMetricsF(font).boundingRect(QRectF(0, 0, inner_w, 1e6), flags, text)
+        return font, rect.height() + 2 * PADDING
+
+    # Tìm nhị phân trên cỡ nguyên: đúng tới từng px (bước nhân 0,9 trước đây bỏ qua 13 px giữa
+    # 14 và 12, đúng cỡ hay gặp ở khung menu cao 22 px) và ít lần đo hơn.
+    best = measure(hi)
+    if best[1] <= height:
+        return best
+    low = measure(lo)
+    if low[1] > height:
+        return low  # cỡ nhỏ nhất vẫn tràn: trả chiều cao thật cần
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        trial = measure(mid)
+        if trial[1] <= height:
+            lo, low = mid, trial
+        else:
+            hi = mid
+    return low
 
 
 MAX_WIDEN = 2.5  # nới khung sang phải tối đa gấp mấy lần chiều rộng gốc

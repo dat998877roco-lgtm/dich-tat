@@ -34,6 +34,30 @@ def test_fit_font_shrinks_long_text(qapp):
     assert fit_font(base, long_text, 200, 30, 10, 12)[0].pixelSize() == 10  # tối đa thắng
 
 
+def test_fit_font_picks_largest_whole_size(qapp):
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QFont, QFontMetricsF
+
+    from dichtat.render.overlay import PADDING, fit_font
+    from dichtat.render.text_style import tune_font
+
+    def needed(px, text, w):
+        f = QFont("DejaVu Sans")
+        f.setPixelSize(px)
+        tune_font(f)
+        flags = int(Qt.TextFlag.TextWordWrap)
+        r = QFontMetricsF(f).boundingRect(QRectF(0, 0, w - 2 * PADDING, 1e6), flags, text)
+        return r.height() + 2 * PADDING
+
+    base = QFont("DejaVu Sans")
+    for text, w, h in (("Kỹ năng đặc biệt", 160, 22), ("Nhật ký nhiệm vụ", 64, 40), ("Ặ", 50, 30)):
+        font, got = fit_font(base, text, w, h, 48, 12)
+        px = font.pixelSize()
+        assert got == pytest.approx(needed(px, text, w)) and got <= h
+        if px < int(h * 0.8):
+            assert needed(px + 1, text, w) > h  # cỡ lớn hơn 1 px đã tràn: đúng cỡ lớn nhất
+
+
 def test_widen_short_label_instead_of_growing_down(qapp):
     from PySide6.QtGui import QFont
 
