@@ -15,6 +15,7 @@ from collections.abc import Sequence
 
 from dichtat.context.cache_key import make_cache_key
 from dichtat.context.normalize import normalize_text
+from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.core.models import Segment, Translation, TranslationContext
 from dichtat.engines.translate.base import Translator
 from dichtat.storage.db import Database
@@ -45,7 +46,7 @@ class TranslationService:
             source_lang=ctx.source_lang,
             profile_name=ctx.profile_name,
             glossary_version=ctx.glossary_version,
-            model=self._translator.model_id,
+            model=f"{self._translator.model_id}|prompt{PROMPT_VERSION}",
         )
 
     def lookup(

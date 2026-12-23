@@ -20,12 +20,17 @@ LANG_NAMES = {
     "ko": "tiếng Hàn",
 }
 
+# Tăng mỗi khi sửa lời dặn dịch: khóa cache đổi, bản dịch cũ (có thể sai) không dùng lại.
+PROMPT_VERSION = 2
+
 _BASE_INSTRUCTIONS = """Bạn là bộ dịch của ứng dụng dịch màn hình. Dịch từng đoạn văn bản được \
 nhận diện bằng OCR từ màn hình sang {target}.
 
 Quy tắc:
 - Dịch tự nhiên, đúng ngữ cảnh {hint_or_default}; không dịch từng từ. Viết như người \
 Việt viết, ví dụ "a defining feature" là "yếu tố đặc trưng", không phải "tính năng xác định".
+- Giữ đúng nghĩa khẳng định/phủ định và trạng thái, không đảo sang từ trái nghĩa: \
+"the forge is still cold" là "lò rèn vẫn còn nguội", không phải "lò rèn vẫn chưa nguội".
 - Luôn dùng đúng bản dịch trong TỪ ĐIỂN khi thuật ngữ xuất hiện.
 - Giữ nguyên số, biến, mã, phím tắt, ký hiệu như {{0}}, %s, <b>.
 - Tên riêng không có trong từ điển: giữ nguyên dạng gốc (phiên âm Latinh nếu là chữ Trung/Nhật/Hàn).
