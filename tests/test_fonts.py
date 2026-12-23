@@ -194,3 +194,40 @@ def test_usable_font_falls_back_for_font_without_vietnamese(qapp, need_fonts, mo
     monkeypatch.setattr(text_style, "covers_vietnamese", lambda family: family == good)
     assert text_style.usable_font("Agency FB") == text_style.DEFAULT_FONT
     assert text_style.usable_font("") == text_style.DEFAULT_FONT
+
+
+@pytest.mark.parametrize("dpr", [1.0, 1.25])
+def test_draw_text_layer_matches_direct_drawing(qapp, need_fonts, dpr):
+    import numpy as np
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from dichtat.render.text_style import _draw_direct, draw_text, make_font
+
+    def render(fn):
+        img = QImage(int(420 * dpr), int(100 * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(dpr)
+        img.fill(QColor(30, 40, 50))
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        p.setFont(make_font("", 22))
+        flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.TextFlag.TextDontClip)
+        fn(
+            p,
+            QRectF(10, 20, 380, 60),
+            flags,
+            "ẶNG ỖNG: “Ồ, thế à?”",
+            QColor(255, 255, 255),
+            None,
+            0.0,
+        )
+        p.end()
+        a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())
+        return a[:, : img.width() * 4].astype(int)
+
+    layered, direct = render(draw_text), render(_draw_direct)
+    # Cùng chỗ, cùng nét (chỉ lệch nhẹ độ đậm ở mép nét); không mất dấu ở mép lớp ảnh.
+    assert np.abs(layered - direct).mean() < 2.0
+    for axis in (0, 1):
+        a = np.nonzero((layered[:, 0::4] > 100).any(axis=axis))[0]
+        b = np.nonzero((direct[:, 0::4] > 100).any(axis=axis))[0]
+        assert abs(a[0] - b[0]) <= 1 and abs(a[-1] - b[-1]) <= 1

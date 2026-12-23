@@ -10,11 +10,20 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import sys
 import unicodedata
 
-from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QRawFont
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QFontMetricsF,
+    QImage,
+    QPainter,
+    QRawFont,
+)
 
 STYLE_BOX = "box"  # nền tối mờ phía sau chữ
 STYLE_OUTLINE = "outline"  # chữ viền, không nền
@@ -119,6 +128,28 @@ def outline_color_for(fg: QColor) -> QColor:
     return QColor(0, 0, 0, 230) if light >= 128 else QColor(255, 255, 255, 230)
 
 
+def _draw_direct(
+    painter: QPainter,
+    rect: QRectF,
+    flags: int,
+    text: str,
+    color: QColor,
+    outline: QColor | None,
+    outline_px: float,
+) -> None:
+    if outline is not None and outline_px > 0:
+        painter.setPen(outline)
+        d = outline_px
+        for dx, dy in ((-d, 0), (d, 0), (0, -d), (0, d), (-d, -d), (d, -d), (-d, d), (d, d)):
+            painter.drawText(rect.translated(QPointF(dx, dy)), flags, text)
+    painter.setPen(color)
+    painter.drawText(rect, flags, text)
+
+
+# Lớp ảnh lớn hơn mức này (chữ tràn rất dài) thì vẽ thẳng, không tốn bộ nhớ.
+_MAX_LAYER_PX = 16_000_000
+
+
 def draw_text(
     painter: QPainter,
     rect: QRectF,
@@ -128,11 +159,35 @@ def draw_text(
     outline: QColor | None = None,
     outline_px: float = 0.0,
 ) -> None:
-    """Vẽ chữ (tự xuống dòng theo flags), có viền nếu outline_px > 0."""
-    if outline is not None and outline_px > 0:
-        painter.setPen(outline)
-        d = outline_px
-        for dx, dy in ((-d, 0), (d, 0), (0, -d), (0, d), (-d, -d), (d, -d), (-d, d), (d, d)):
-            painter.drawText(rect.translated(QPointF(dx, dy)), flags, text)
-    painter.setPen(color)
-    painter.drawText(rect, flags, text)
+    """Vẽ chữ (tự xuống dòng theo flags), có viền nếu outline_px > 0.
+
+    Chữ được vẽ vào một lớp ảnh ARGB32 trong suốt rồi mới ghép lên. Lý do: trên Windows, engine
+    phông DirectWrite bỏ qua NoSubpixelAntialias khi vẽ lên điểm ảnh đục (khung nền che chữ gốc,
+    nền phụ đề) và vẫn ra ClearType, để lại viền xanh/cam quanh nét chữ; vẽ lên nền trong suốt
+    thì nó dùng khử răng cưa xám (đo trên laptop 24/12: lệch màu 165/255 xuống 0).
+    """
+    if not text:
+        return
+    font = painter.font()
+    margin = math.ceil(QFontMetricsF(font).height() * 0.5 + outline_px + 2)
+    dev = painter.device()
+    dpr = dev.devicePixelRatioF() if dev is not None else 1.0
+    # Gốc lớp ảnh trùng một điểm ảnh thật của màn hình, để ghép lên không bị lệch nửa điểm.
+    dev_x = math.floor((rect.x() - margin) * dpr)
+    dev_y = math.floor((rect.y() - margin) * dpr)
+    ox, oy = dev_x / dpr, dev_y / dpr
+    w = math.ceil((rect.right() + margin - ox) * dpr)
+    h = math.ceil((rect.bottom() + margin - oy) * dpr)
+    if w <= 0 or h <= 0 or w * h > _MAX_LAYER_PX or not painter.transform().isIdentity():
+        _draw_direct(painter, rect, flags, text, color, outline, outline_px)
+        return
+    layer = QImage(w, h, QImage.Format.Format_ARGB32)
+    layer.setDevicePixelRatio(dpr)
+    layer.fill(Qt.GlobalColor.transparent)
+    lp = QPainter(layer)
+    lp.setRenderHints(painter.renderHints())
+    lp.setFont(font)
+    local = QRectF(rect.x() - ox, rect.y() - oy, rect.width(), rect.height())
+    _draw_direct(lp, local, flags, text, color, outline, outline_px)
+    lp.end()
+    painter.drawImage(QPointF(ox, oy), layer)

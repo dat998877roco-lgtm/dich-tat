@@ -82,8 +82,9 @@ def color_fringe(font: QFont, text: str) -> int:
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
     p.setFont(font)
-    p.setPen(QColor(255, 255, 255))
-    p.drawText(QRectF(0, 0, img.width(), img.height()), int(Qt.AlignmentFlag.AlignVCenter), text)
+    # Vẽ đúng như app (qua draw_text), để đo chính đường vẽ chữ của lớp phủ và phụ đề.
+    box = QRectF(0, 0, img.width(), img.height())
+    draw_text(p, box, int(Qt.AlignmentFlag.AlignVCenter), text, QColor(255, 255, 255))
     p.end()
     a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())
     rgb = a[:, : img.width() * 4].reshape(img.height(), img.width(), 4)[:, :, :3].astype(np.int16)
