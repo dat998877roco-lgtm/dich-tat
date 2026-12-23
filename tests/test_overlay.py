@@ -1,4 +1,3 @@
-
 import pytest
 
 from dichtat.core.models import Rect
@@ -15,8 +14,6 @@ def test_physical_to_logical_two_screens():
     assert (lr.x, lr.y, lr.w, lr.h) == (2120.0, 100.0, 200.0, 40.0)
     lr1 = physical_to_logical(Rect(100, 100, 50, 20), [s1, s2])
     assert (lr1.x, lr1.w) == (100.0, 50.0)
-
-
 
 
 def test_fit_font_shrinks_long_text(qapp):
@@ -45,3 +42,22 @@ def test_overlay_paints_items(qapp, mode):
     assert img.pixelColor(12, y).blue() > 60
     w.clear()
     assert w._items == []
+
+
+def test_place_box_stays_on_screen():
+    from dichtat.render.overlay import DisplayMode, OverlayItem, place_box
+
+    mid = OverlayItem(100, 300, 400, 30, "x")
+    low = OverlayItem(100, 1040, 400, 30, "x")  # phụ đề game sát đáy màn hình 1080
+    b = place_box(mid, 50, DisplayMode.BILINGUAL, 1080)
+    assert (b.y(), b.height()) == (332, 50)  # bình thường: ngay dưới chữ gốc
+    b = place_box(low, 50, DisplayMode.BILINGUAL, 1080)
+    assert b.bottom() <= 1080 and b.y() == 1040 - 50 - 2  # không đủ chỗ: lên trên chữ gốc
+    tall = OverlayItem(100, 20, 400, 30, "x")
+    b = place_box(tall, 1200, DisplayMode.BILINGUAL, 1080)
+    assert b.y() == 0  # dài hơn cả màn hình: bám đỉnh
+    b = place_box(mid, 20, DisplayMode.REPLACE, 1080)
+    assert (b.y(), b.height()) == (300, 30)  # vừa khung: đè đúng chỗ
+    b = place_box(low, 70, DisplayMode.REPLACE, 1080)
+    assert b.height() == 70 and b.bottom() == 1080  # tràn khung sát đáy: đẩy lên
+    assert b.x() == 100 and b.width() == 400

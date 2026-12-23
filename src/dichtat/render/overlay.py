@@ -94,6 +94,23 @@ def fit_font(
         size = max(MIN_FONT_PX, size * 0.9)
 
 
+def place_box(item: OverlayItem, needed: float, mode: DisplayMode, area_h: float) -> QRectF:
+    """Khung vẽ bản dịch, luôn nằm trong màn hình (area_h = chiều cao lớp phủ).
+
+    Che chữ gốc: đè đúng khung gốc; chữ dài hơn khung thì nới xuống, sát đáy thì đẩy lên.
+    Song ngữ: đặt ngay dưới chữ gốc; không đủ chỗ (phụ đề sát đáy màn hình) thì đặt lên trên.
+    """
+    if mode is DisplayMode.REPLACE:
+        h = max(item.h, needed)
+        y = item.y if item.y + h <= area_h else max(0.0, area_h - h)
+        return QRectF(item.x, y, item.w, h)
+    y = item.y + item.h + 2
+    if y + needed > area_h:
+        above = item.y - needed - 2
+        y = above if above >= 0 else max(0.0, area_h - needed)
+    return QRectF(item.x, y, item.w, needed)
+
+
 class OverlayWindow(QWidget):
     items_changed = Signal(list)
 
@@ -157,12 +174,11 @@ class OverlayWindow(QWidget):
             text = item.text if self.mode is DisplayMode.REPLACE else keep_last_words(item.text)
             if self.mode is DisplayMode.REPLACE:
                 font, needed = fit_font(self.base_font, text, item.w, item.h, self.max_font_px)
-                box = QRectF(item.x, item.y, item.w, max(item.h, needed))
             else:
                 font, needed = fit_font(
                     self.base_font, text, item.w, max(item.h, 16.0), self.max_font_px
                 )
-                box = QRectF(item.x, item.y + item.h + 2, item.w, needed)
+            box = place_box(item, needed, self.mode, float(self.height()))
             painter.setFont(font)
             inner = box.adjusted(PADDING, PADDING, -PADDING, -PADDING)
             if outlined:
