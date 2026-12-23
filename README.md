@@ -51,10 +51,10 @@ bộ nhớ, không gọi API.
 | Game Translator bản thử | `app/game_demo.py` | **Chưa chạy trên Windows** |
 | Chọn vùng, phím tắt, cửa sổ kết quả (S1) | `app/snip_app.py`, `render/selector.py`, `platform/hotkey.py` | Windows 11: --self-test và --e2e đạt, đọc đúng 100% chữ mẫu trên 2 màn hình (1 màn 125%) |
 | Bản dịch đè lên chữ, tự đọc lại khi chữ đổi | `app/overlay_items.py`, `app/snip_app.py` | Windows 11: --e2e đạt (đè đúng chữ mẫu, đổi chữ là đọc lại) |
-| Dịch cả cửa sổ game (tự quét, giãn nhịp gọi Gemini, lùi lại khi 429) | `app/window_mode.py` | Có, unit test offscreen. **Chưa chạy trên Windows** |
+| Dịch cả cửa sổ game (tự quét, giãn nhịp gọi Gemini, lùi lại khi 429) | `app/window_mode.py` | Windows 11: --e2e đạt trên cửa sổ game mẫu; 503 chuyển sang model dự phòng đạt |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 143 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 128 test + 1 bỏ qua ở commit 6a6a88a.
+Kết quả gần nhất: 143 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 142 test + 1 bỏ qua ở commit 6790402.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây
