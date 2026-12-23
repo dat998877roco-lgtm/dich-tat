@@ -25,7 +25,10 @@ _FOOTNOTE = re.compile(
 )
 
 
+_EMPTY_BRACKETS = re.compile(r"\[\s*\]")  # chú thích nhỏ OCR không đọc được số: "[ ]"
+
+
 def strip_footnotes(text: str) -> str:
     """Bỏ số chú thích trước khi dịch để chúng không bị chép vào bản dịch."""
-    out = _FOOTNOTE.sub("", text)
+    out = _EMPTY_BRACKETS.sub("", _FOOTNOTE.sub("", text))
     return re.sub(r"[ \t]{2,}", " ", out).strip() if out != text else text

@@ -174,6 +174,17 @@ class OcrWorker(QObject):
             self._services[name] = TranslationService(self._translator_factory(name), self._db)
         return self._services[name]
 
+    def warmup(self, translator: str) -> None:
+        """Nạp sẵn thư viện và bộ dịch (lần đầu mất ~1 s) để lần dịch đầu không phải chờ."""
+        try:
+            t0 = time.perf_counter()
+            self._service(translator)
+            log.info(
+                "Đã nạp sẵn bộ dịch %s trong %.0f ms", translator, (time.perf_counter() - t0) * 1000
+            )
+        except Exception as e:  # noqa: BLE001 - chưa có key...: để lần dịch thật báo lỗi
+            log.info("Chưa nạp sẵn được bộ dịch %s: %s", translator, e)
+
     @Slot()
     def reset_translators(self) -> None:
         """Gọi khi đổi key hoặc model: lần dịch sau tạo bộ dịch mới."""
@@ -262,6 +273,9 @@ class TranslateQueue:
     def reset(self) -> None:
         self._q.put(self._RESET)
 
+    def warmup(self, translator: str) -> None:
+        self._q.put(("warmup", translator))
+
     def stop(self) -> None:
         self._q.put(self._STOP)
 
@@ -273,6 +287,9 @@ class TranslateQueue:
             if job is self._RESET:
                 self.worker.reset_translators()
                 continue
+            if job[0] == "warmup":
+                self.worker.warmup(job[1])
+                continue
             # Chỉ dịch yêu cầu mới nhất: bỏ các yêu cầu cũ còn trong hàng đợi.
             while True:
                 try:
@@ -283,6 +300,8 @@ class TranslateQueue:
                     return
                 if nxt is self._RESET:
                     self.worker.reset_translators()
+                    continue
+                if nxt[0] == "warmup":
                     continue
                 job = nxt
             self.worker.translate(*job)

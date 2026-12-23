@@ -212,6 +212,7 @@ class SnipController(QObject):
         w = self._workers.worker
         self._ocr_requested.connect(w.recognize)
         self._translations = TranslateQueue(w)
+        self._translations.warmup(settings.translator)
         w.ocr_done.connect(self._on_ocr_done)
         w.ocr_failed.connect(self._on_ocr_failed)
         w.translate_done.connect(self._on_translate_done)
@@ -263,6 +264,7 @@ class SnipController(QObject):
     def reset_translators(self) -> None:
         """Sau khi nhập key mới hoặc đổi model."""
         self._translations.reset()
+        self._translations.warmup(self.settings.translator)
 
     @property
     def watching(self) -> bool:
@@ -467,6 +469,7 @@ class SnipController(QObject):
         if name and name != self.settings.translator:
             self.settings.translator = name
             self._persist()
+            self._translations.warmup(name)
 
     def _on_auto_changed(self, on: bool) -> None:
         self.settings.auto_translate = on

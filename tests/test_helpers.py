@@ -81,3 +81,5 @@ def test_strip_footnotes():
     )
     assert strip_footnotes("Level [10] boss") == "Level boss"
     assert strip_footnotes("no change") == "no change"
+    assert strip_footnotes("experience.[ ] Usually") == "experience. Usually"
+    assert strip_footnotes("a [] b") == "a b"
