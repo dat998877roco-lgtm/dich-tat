@@ -11,6 +11,7 @@ Mã model đổi thường xuyên: chạy tools/check_gemini.py để xem model 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -23,7 +24,7 @@ from dichtat.engines.translate.parsing import parse_translations
 log = logging.getLogger(__name__)
 
 # Theo trang "Latest Gemini models" (aistudio.google.com/docs/latest-model, đọc 23/12/2026):
-# gemini-3.5-flash-lite là lựa chọn nhanh nhất, chi phí thấp. Chưa xác nhận có trong bậc miễn phí.
+# gemini-3.5-flash-lite là lựa chọn nhanh nhất, chi phí thấp. Đã chạy được với key miễn phí (23/12).
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 THINKING_LEVELS = ("minimal", "low", "medium", "high")
 
@@ -44,15 +45,37 @@ def _strip_additional_properties(schema: Any) -> Any:
 GEMINI_SCHEMA = _strip_additional_properties(OUTPUT_SCHEMA)
 
 
+_RETRY_IN = re.compile(r"retry in ([0-9]+(?:\.[0-9]+)?)\s*s", re.IGNORECASE)
+_RETRY_DELAY = re.compile(r"retrydelay['\"]?\s*[:=]\s*['\"]?([0-9]+(?:\.[0-9]+)?)s", re.IGNORECASE)
+
+
+def parse_retry_after(text: str) -> float | None:
+    """Số giây Gemini đề nghị đợi, lấy từ 'Please retry in 37.1s' hoặc RetryInfo.retryDelay."""
+    for pattern in (_RETRY_DELAY, _RETRY_IN):
+        m = pattern.search(text)
+        if m:
+            return float(m.group(1))
+    return None
+
+
 def map_api_error(
-    code: int, status: str | None, message: str | None, model: str
+    code: int, status: str | None, message: str | None, model: str, details: object = None
 ) -> TranslationError:
     """Đổi lỗi HTTP của Gemini thành thông báo tiếng Việt. Không đưa key vào thông báo."""
     text = f"{status or ''} {message or ''}".lower()
     if code == 429 or "resource_exhausted" in text:
+        full = f"{message or ''} {details or ''}"
+        if "perday" in full.replace(" ", "").lower():
+            return TranslationError(
+                f"Đã hết lượt gọi miễn phí trong ngày của {model}. Ngày mai sẽ có lượt mới; "
+                "câu đã dịch trước đó vẫn hiện được.",
+                retryable=True,
+                daily_quota=True,
+            )
         return TranslationError(
             "Hết lượt miễn phí của Gemini hoặc gọi quá nhanh. Đợi một lúc rồi thử lại.",
             retryable=True,
+            retry_after_s=parse_retry_after(full),
         )
     if "api key" in text or "api_key" in text:
         return TranslationError("API key Gemini không hợp lệ. Bấm 'Nhập key Gemini' để nhập lại.")
@@ -125,7 +148,9 @@ class GeminiTranslator:
                 config=self._config(ctx),
             )
         except errors.APIError as e:
-            raise map_api_error(int(e.code or 0), e.status, e.message, self._model) from e
+            raise map_api_error(
+                int(e.code or 0), e.status, e.message, self._model, getattr(e, "details", None)
+            ) from e
         except Exception as e:  # lỗi mạng của httpx/requests: không phụ thuộc thư viện cụ thể
             name = type(e).__name__.lower()
             if "timeout" in name:

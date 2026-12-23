@@ -48,10 +48,16 @@ class TranslationService:
             model=self._translator.model_id,
         )
 
-    def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> list[Translation]:
+    def lookup(
+        self, segments: Sequence[Segment], ctx: TranslationContext
+    ) -> tuple[list[Translation], list[Segment]]:
+        """Chỉ tra bản sửa và cache, không gọi model.
+
+        Trả về (đã có bản dịch, còn phải gọi model). Đoạn rỗng bị bỏ qua.
+        Dùng khi cần giãn nhịp gọi model: câu đã dịch rồi vẫn hiện ngay.
+        """
         results: list[Translation] = []
         pending: list[Segment] = []
-
         for seg in segments:
             norm = normalize_text(seg.text)
             if not norm:
@@ -67,6 +73,10 @@ class TranslationService:
                 results.append(Translation(seg.region_id, seg.version, cached, from_cache=True))
                 continue
             pending.append(seg)
+        return results, pending
+
+    def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> list[Translation]:
+        results, pending = self.lookup(segments, ctx)
 
         # Cùng một câu xuất hiện nhiều vùng (ví dụ tên vật phẩm lặp lại): chỉ gửi 1 lần.
         unique: dict[str, Segment] = {}

@@ -145,3 +145,65 @@ def list_monitors() -> list[MonitorInfo]:
 
     user32.EnumDisplayMonitors(None, None, _cb, 0)
     return found
+
+
+# ----- cửa sổ game cho chế độ dịch cả cửa sổ -----
+
+_GA_ROOT = 2
+
+
+def _user32():  # noqa: ANN202
+    """user32 với kiểu trả về đúng cho HWND (mặc định ctypes cắt còn 32 bit)."""
+    _require_windows()
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    return user32
+
+
+def foreground_window() -> int:
+    """Cửa sổ gốc (top-level) đang được chọn. 0 nếu không có."""
+    user32 = _user32()
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return 0
+    root = user32.GetAncestor(hwnd, _GA_ROOT)
+    return int(root or hwnd)
+
+
+def is_window(hwnd: int) -> bool:
+    return bool(_user32().IsWindow(wintypes.HWND(hwnd)))
+
+
+def is_minimized(hwnd: int) -> bool:
+    return bool(_user32().IsIconic(wintypes.HWND(hwnd)))
+
+
+def window_title(hwnd: int) -> str:
+    user32 = _user32()
+    length = user32.GetWindowTextLengthW(wintypes.HWND(hwnd))
+    if length <= 0:
+        return ""
+    buf = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(wintypes.HWND(hwnd), buf, length + 1)
+    return buf.value
+
+
+def window_pid(hwnd: int) -> int:
+    pid = wintypes.DWORD(0)
+    _user32().GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    return int(pid.value)
+
+
+def client_rect(hwnd: int) -> Rect:
+    """Vùng nội dung của cửa sổ (bỏ thanh tiêu đề, viền) theo pixel vật lý trên màn hình."""
+    user32 = _user32()
+    rect = wintypes.RECT()
+    if not user32.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
+        raise OSError(f"Không lấy được vùng nội dung cửa sổ hwnd={hwnd}")
+    origin = wintypes.POINT(0, 0)
+    if not user32.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(origin)):
+        raise OSError(f"Không đổi được toạ độ cửa sổ hwnd={hwnd}")
+    return Rect(origin.x, origin.y, max(0, rect.right - rect.left), max(0, rect.bottom - rect.top))

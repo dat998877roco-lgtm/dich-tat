@@ -52,6 +52,28 @@ def build_overlay_items(
     return items
 
 
+def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]:  # noqa: ANN001
+    """Đoạn đã dịch ở chế độ cả cửa sổ (RegionView, rect vật lý trên màn hình) -> khung vẽ."""
+    items = []
+    for r in regions:
+        if not r.text.strip():
+            continue
+        x0, y0 = screen.to_logical(r.rect.x, r.rect.y)
+        x1, y1 = screen.to_logical(r.rect.right, r.rect.bottom)
+        items.append(
+            OverlayItem(
+                x=x0 - screen.logical.x - PAD,
+                y=y0 - screen.logical.y - PAD,
+                w=(x1 - x0) + 2 * PAD,
+                h=(y1 - y0) + 2 * PAD,
+                text=r.text,
+                bg=r.bg,
+                fg=r.fg,
+            )
+        )
+    return items
+
+
 def frame_signature(image: np.ndarray, step: int = 4) -> np.ndarray:
     """Ảnh xám thu nhỏ để so nhanh hai lần chụp (vài trăm micro giây với vùng thoại)."""
     small = image[::step, ::step, :3]

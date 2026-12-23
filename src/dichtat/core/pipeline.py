@@ -47,7 +47,7 @@ class ScreenPipeline:
     def __init__(
         self,
         ocr: OcrEngine,
-        service: TranslationService,
+        service: TranslationService | None = None,
         tracker: RegionTracker | None = None,
         ocr_lang: str | None = None,
         diff_cell: int = 32,
@@ -108,12 +108,14 @@ class ScreenPipeline:
 
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> list[Translation]:
         """Dịch và chỉ trả về kết quả còn hợp lệ (version chưa bị thay)."""
+        if self._service is None:
+            raise RuntimeError("ScreenPipeline tạo không kèm TranslationService")
         # Bỏ đoạn đã lỗi thời ngay trước khi gửi để không tốn tiền dịch.
-        fresh = [s for s in segments if self._is_current(s)]
+        fresh = [s for s in segments if self.is_current(s)]
         results = self._service.translate(fresh, ctx)
         return [r for r in results if self.tracker.accept(r)]
 
-    def _is_current(self, seg: Segment) -> bool:
+    def is_current(self, seg: Segment) -> bool:
         region = self.tracker.get(seg.region_id)
         return region is not None and region.version == seg.version
 

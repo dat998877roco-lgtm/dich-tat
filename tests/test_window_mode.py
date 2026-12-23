@@ -1,0 +1,455 @@
+import math
+import os
+import threading
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from dichtat.app.settings import Settings  # noqa: E402
+from dichtat.app.window_mode import (  # noqa: E402
+    AdaptiveOcr,
+    RateGate,
+    WindowScanner,
+    worth_translating,
+)
+from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext  # noqa: E402
+from dichtat.core.service import TranslationService  # noqa: E402
+from dichtat.engines.translate.base import TranslationError  # noqa: E402
+from dichtat.engines.translate.gemini import map_api_error, parse_retry_after  # noqa: E402
+from dichtat.engines.translate.mock import MockTranslator  # noqa: E402
+from dichtat.storage.db import Database  # noqa: E402
+
+ORIGIN = Rect(100, 50, 480, 320)  # vị trí vùng nội dung cửa sổ game trên màn hình
+
+
+# ----------------------------------------------------------------- giả lập game
+
+
+class Scene:
+    """Màn hình game giả: mỗi đoạn chữ là một ô đặc có giá trị điểm ảnh riêng.
+
+    OCR giả nhận ra chữ bằng giá trị điểm ảnh, nên pipeline thật (so khung, cắt vùng đổi,
+    gom dòng, tracker) chạy đúng như với ảnh thật.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items: dict[str, Rect] = {}  # text -> rect theo toạ độ trong cửa sổ
+        self.values: dict[int, str] = {}
+
+    def set(self, items: dict[str, Rect]) -> None:
+        with self.lock:
+            self.items = dict(items)
+
+    def render(self) -> np.ndarray:
+        frame = np.zeros((ORIGIN.h, ORIGIN.w, 4), dtype=np.uint8)
+        frame[:, :, 3] = 255
+        with self.lock:
+            for text, r in self.items.items():
+                value = 40 + (sum(map(ord, text)) * 7) % 200
+                while value in self.values and self.values[value] != text:
+                    value = 40 + (value + 13 - 40) % 200
+                self.values[value] = text
+                frame[r.y : r.bottom, r.x : r.right, :3] = value
+        return frame
+
+
+class SceneOcr:
+    def __init__(self, scene: Scene):
+        self.scene = scene
+        self.calls = 0
+        self.closed = False
+
+    def recognize(self, image, lang=None):
+        self.calls += 1
+        out = []
+        channel = image[:, :, 0]
+        for value in np.unique(channel):
+            text = self.scene.values.get(int(value))
+            if text is None:
+                continue
+            ys, xs = np.nonzero(channel == value)
+            out.append(
+                OcrLine(
+                    text,
+                    Rect(int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1),
+                )
+            )
+        return out
+
+    def close(self):
+        self.closed = True
+
+
+class SceneGrabber:
+    def __init__(self, scene: Scene):
+        self.scene = scene
+        self.closed = False
+
+    def grab(self, rect):
+        assert rect == ORIGIN
+        return self.scene.render(), rect
+
+    def close(self):
+        self.closed = True
+
+
+class FakeApi:
+    def __init__(self, hwnd=42, own=7):
+        self.hwnd = hwnd
+        self.own = own
+        self.alive_flag = True
+        self.fg = hwnd
+
+    def foreground_window(self):
+        return self.fg
+
+    def is_own(self, hwnd):
+        return hwnd == self.own
+
+    def alive(self, hwnd):
+        return self.alive_flag
+
+    def is_foreground(self, hwnd):
+        return self.fg == hwnd
+
+    def rect(self, hwnd):
+        return ORIGIN
+
+    def title(self, hwnd):
+        return "Game giả"
+
+
+class FlakyTranslator(MockTranslator):
+    """Lần gọi đầu báo 429 kèm số giây cần đợi, sau đó dịch bình thường."""
+
+    def __init__(self):
+        super().__init__()
+        self.failures = 1
+
+    def translate(self, segments, ctx):
+        if self.failures:
+            self.failures -= 1
+            self.calls.append(list(segments))
+            raise TranslationError("quá nhanh", retryable=True, retry_after_s=0.2)
+        return super().translate(segments, ctx)
+
+
+def wait(qapp, cond, timeout=4.0):
+    end = time.perf_counter() + timeout
+    while time.perf_counter() < end:
+        qapp.processEvents()
+        if cond():
+            return True
+        time.sleep(0.01)
+    qapp.processEvents()
+    return cond()
+
+
+DIALOG = "The blacksmith says your sword needs repair."
+QUEST = "Quest: find the lost key"
+HUD = "100/100"
+
+
+def make_scanner(scene, translator, api=None, min_call_s=0.0, **kw):
+    db = Database(":memory:")
+    scanner = WindowScanner(
+        ocr_factory=lambda lang: SceneOcr(scene),
+        translator_factory=lambda name: translator,
+        db_factory=lambda: db,
+        grab_factory=lambda: SceneGrabber(scene),
+        window_api=api or FakeApi(),
+        interval_ms=200,
+        min_call_s=min_call_s,
+        settle_s=0.1,
+        **kw,
+    )
+    return scanner, db
+
+
+def texts(scanner):
+    return {v.text for v in scanner.snapshot()}
+
+
+# ----------------------------------------------------------------- phần thuần
+
+
+def test_rate_gate_spacing_backoff_and_block():
+    g = RateGate(min_interval_s=4.0, backoff_start_s=15.0, backoff_max_s=60.0)
+    assert g.wait_time(0.0) == 0.0
+    g.on_call(10.0)
+    assert g.wait_time(11.0) == pytest.approx(3.0)
+    assert g.wait_time(14.0) == 0.0
+
+    # 429 có số giây máy chủ đề nghị: đợi đúng chừng đó (+1 s dự phòng)
+    assert g.on_error(14.0, TranslationError("x", retryable=True, retry_after_s=20)) == 21.0
+    assert g.wait_time(20.0) == pytest.approx(15.0)
+    # Không có số giây: lùi dần 15, 30, 60 (chặn trên 60)
+    g2 = RateGate(min_interval_s=0, backoff_start_s=15.0, backoff_max_s=60.0)
+    delays = [g2.on_error(0.0, TranslationError("x", retryable=True)) for _ in range(4)]
+    assert delays == [15.0, 30.0, 60.0, 60.0]
+    g2.on_success()
+    assert g2.on_error(0.0, TranslationError("x", retryable=True)) == 15.0
+
+    # Hết lượt trong ngày hoặc sai key: dừng hẳn tới khi reset
+    g3 = RateGate()
+    assert g3.on_error(0.0, TranslationError("hết ngày", retryable=True, daily_quota=True)) == (
+        math.inf
+    )
+    assert g3.wait_time(1e9) == math.inf and g3.blocked_reason == "hết ngày"
+    g3.reset()
+    assert g3.wait_time(0.0) == 0.0
+    assert RateGate().on_error(0.0, TranslationError("sai key")) == math.inf
+    with pytest.raises(ValueError):
+        RateGate(min_interval_s=-1)
+
+
+def test_worth_translating():
+    assert worth_translating("Press E")
+    assert worth_translating("剣を")
+    assert not worth_translating("100/100")
+    assert not worth_translating("12:45 x")
+    assert not worth_translating("")
+
+
+def test_gemini_429_parsing():
+    assert parse_retry_after("Quota exceeded. Please retry in 37.5s.") == 37.5
+    assert parse_retry_after("{'retryDelay': '12s'}") == 12.0
+    assert parse_retry_after("no hint") is None
+    e = map_api_error(429, "RESOURCE_EXHAUSTED", "Please retry in 8s.", "m")
+    assert e.retryable and e.retry_after_s == 8.0 and not e.daily_quota
+    details = {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}
+    d = map_api_error(429, "RESOURCE_EXHAUSTED", "Quota exceeded", "gemini-x", details)
+    assert d.daily_quota and "trong ngày" in str(d) and "gemini-x" in str(d)
+
+
+def test_service_lookup_separates_cache_and_misses(db):
+    service = TranslationService(MockTranslator(), db)
+    ctx = TranslationContext()
+    service.translate([Segment(1, 1, "Hello")], ctx)
+    hits, misses = service.lookup(
+        [Segment(2, 1, "Hello"), Segment(3, 1, "New"), Segment(4, 1, " ")], ctx
+    )
+    assert [(t.region_id, t.from_cache) for t in hits] == [(2, True)]
+    assert [s.region_id for s in misses] == [3]
+
+
+def test_adaptive_ocr_skips_upscale_on_large_frames():
+    class Ocr:
+        def __init__(self):
+            self.shapes = []
+
+        def recognize(self, image, lang=None):
+            self.shapes.append(image.shape[:2])
+            return [OcrLine("tiny", Rect(0, 0, 20, 8))]
+
+    ocr = Ocr()
+    AdaptiveOcr(ocr, max_side_for_upscale=500).recognize(np.zeros((300, 800, 4), np.uint8))
+    assert ocr.shapes == [(300, 800)]
+    AdaptiveOcr(ocr, max_side_for_upscale=500).recognize(np.zeros((100, 200, 4), np.uint8))
+    assert ocr.shapes[1:] == [(100, 200), (200, 400)]
+
+
+# ----------------------------------------------------------------- bộ quét
+
+
+def test_scanner_translates_window_in_one_call_and_skips_hud(qapp):
+    scene = Scene()
+    scene.set(
+        {DIALOG: Rect(20, 200, 420, 30), QUEST: Rect(20, 20, 220, 30), HUD: Rect(380, 20, 80, 30)}
+    )
+    tr = MockTranslator()
+    scanner, _ = make_scanner(scene, tr)
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}", f"[vi] {QUEST}"})
+        assert len(tr.calls) == 1  # hai đoạn gom vào một lượt gọi
+        assert [s.text for s in tr.calls[0]] == [DIALOG, QUEST]  # đoạn dài trước
+        views = {v.text: v for v in scanner.snapshot()}
+        assert views[f"[vi] {DIALOG}"].rect == Rect(ORIGIN.x + 20, ORIGIN.y + 200, 420, 30)
+        assert scanner.window_rect() == ORIGIN
+    finally:
+        scanner.stop()
+    assert not scanner.running
+
+
+def test_scanner_retranslates_changed_text_and_uses_cache(qapp):
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    tr = MockTranslator()
+    scanner, _ = make_scanner(scene, tr, min_call_s=30.0)
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
+        line2 = "Come back tomorrow."
+        scene.set({line2: Rect(20, 200, 420, 30)})
+        # Chữ đổi: bản dịch cũ ẩn ngay; lượt gọi mới phải đợi 30 s nên chưa có bản dịch
+        assert wait(qapp, lambda: texts(scanner) == set())
+        time.sleep(0.5)
+        assert len(tr.calls) == 1
+        # Quay lại câu cũ: lấy từ bộ nhớ, hiện ngay, không tốn lượt gọi
+        scene.set({DIALOG: Rect(20, 200, 420, 30)})
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
+        assert len(tr.calls) == 1
+        assert scanner.stats["cache_hits"] >= 1
+    finally:
+        scanner.stop()
+
+
+def test_scanner_new_text_after_gate_opens(qapp):
+    scene = Scene()
+    scene.set({QUEST: Rect(20, 20, 220, 30)})
+    tr = MockTranslator()
+    scanner, _ = make_scanner(scene, tr, min_call_s=0.6)
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
+        t0 = time.perf_counter()
+        scene.set({QUEST: Rect(20, 20, 220, 30), DIALOG: Rect(20, 200, 420, 30)})
+        assert wait(qapp, lambda: f"[vi] {DIALOG}" in texts(scanner))
+        assert len(tr.calls) == 2 and [s.text for s in tr.calls[1]] == [DIALOG]
+        assert time.perf_counter() - t0 >= 0.3  # có giãn nhịp, không gọi dồn
+    finally:
+        scanner.stop()
+
+
+def test_scanner_pauses_when_game_not_focused_and_stops_when_closed(qapp):
+    scene = Scene()
+    scene.set({QUEST: Rect(20, 20, 220, 30)})
+    api = FakeApi()
+    api.fg = 99  # đang ở cửa sổ khác
+    tr = MockTranslator()
+    scanner, _ = make_scanner(scene, tr, api=api)
+    active, finished = [], []
+    scanner.active_changed.connect(active.append)
+    scanner.finished.connect(finished.append)
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: active == [False])
+        time.sleep(0.4)
+        assert scanner.stats["scans"] == 0 and not tr.calls
+        api.fg = 42
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
+        assert active == [False, True]
+        api.alive_flag = False
+        assert wait(qapp, lambda: bool(finished))
+        assert "đã đóng" in finished[0]
+        assert wait(qapp, lambda: not scanner.running)
+    finally:
+        scanner.stop()
+
+
+def test_scanner_backs_off_on_429_without_losing_text(qapp):
+    scene = Scene()
+    scene.set({QUEST: Rect(20, 20, 220, 30)})
+    tr = FlakyTranslator()
+    scanner, _ = make_scanner(scene, tr)
+    notices = []
+    scanner.notice.connect(lambda text, err: notices.append((text, err)))
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
+        assert len(tr.calls) == 2  # lần 429 không tính là đã thử, lần sau dịch được
+        assert notices and notices[0] == ("quá nhanh", True)
+    finally:
+        scanner.stop()
+
+
+def test_scanner_reports_translator_creation_error(qapp):
+    scene = Scene()
+    db = Database(":memory:")
+
+    def boom(name):
+        raise TranslationError("Chưa có key Gemini")
+
+    scanner = WindowScanner(
+        lambda lang: SceneOcr(scene),
+        boom,
+        lambda: db,
+        grab_factory=lambda: SceneGrabber(scene),
+        window_api=FakeApi(),
+        interval_ms=200,
+    )
+    finished = []
+    scanner.finished.connect(finished.append)
+    scanner.start(42, "en", "gemini")
+    try:
+        assert wait(qapp, lambda: bool(finished))
+        assert "Chưa có key Gemini" in finished[0]
+    finally:
+        scanner.stop()
+
+
+# ----------------------------------------------------------------- nối vào app
+
+
+def test_controller_window_mode(qapp):
+    from dichtat.app.snip_app import SnipController
+    from tests.test_snip_app import FakeGrabber, StaticOcr, screen_map  # noqa: PLC0415
+
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    api = FakeApi()
+    db = Database(":memory:")
+    settings = Settings(translator="mock", window_interval_ms=200, window_min_call_ms=0)
+    ctrl = SnipController(
+        qapp,
+        settings,
+        FakeGrabber(Rect(0, 0, 800, 600)),
+        ocr_factory=lambda lang: SceneOcr(scene) if lang == "en" else StaticOcr(),
+        screen_maps=lambda: [screen_map(qapp)],
+        save=lambda s: None,
+        db_factory=lambda: db,
+        window_api=api,
+        window_grab_factory=lambda: SceneGrabber(scene),
+        window_countdown_ms=50,
+    )
+    toggles, statuses = [], []
+    ctrl.window_toggled.connect(toggles.append)
+    ctrl.status.connect(statuses.append)
+    try:
+        # Phím tắt bấm khi đang ở cửa sổ của chính app: không bật, nhắc chuyển vào game
+        api.fg = api.own
+        ctrl.toggle_window()
+        assert not ctrl.window_mode and toggles == [False]
+        assert "Chuyển vào cửa sổ game" in statuses[-1]
+
+        api.fg = api.hwnd
+        ctrl.toggle_window()
+        assert ctrl.window_mode and toggles[-1] is True
+
+        def shown():
+            return [it.text for it in ctrl.overlay._items] == [f"[vi] {DIALOG}"]
+
+        assert wait(qapp, shown)
+        item = ctrl.overlay._items[0]
+        assert (item.x, item.y) == (ORIGIN.x + 20 - 2, ORIGIN.y + 200 - 2)
+        assert ctrl.overlay.isVisible()
+
+        # Chuyển sang cửa sổ khác: ẩn lớp phủ; quay lại game: hiện lại
+        api.fg = 99
+        assert wait(qapp, lambda: not ctrl.overlay.isVisible())
+        api.fg = api.hwnd
+        assert wait(qapp, lambda: ctrl.overlay.isVisible() and shown())
+
+        # Chọn vùng thủ công thì tắt chế độ cả cửa sổ
+        ctrl.select_region()
+        assert not ctrl.window_mode and toggles[-1] is False
+        ctrl.selector.cancel()
+
+        # Ô đánh dấu: đợi đếm ngược rồi mới lấy cửa sổ đang chọn
+        ctrl.set_window(True)
+        assert not ctrl.window_mode
+        assert wait(qapp, lambda: ctrl.window_mode)
+
+        # Game đóng: tự tắt và báo lý do
+        api.alive_flag = False
+        assert wait(qapp, lambda: not ctrl.window_mode)
+        assert "đã đóng" in statuses[-1]
+        assert not ctrl.overlay.isVisible()
+    finally:
+        ctrl.stop()

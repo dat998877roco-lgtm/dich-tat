@@ -12,6 +12,7 @@ Bấm đúp `Mo Dich Tat.bat`, hoặc chạy `python -m dichtat.app.snip_app`.
 | Ctrl+Alt+R | Đọc lại vùng gần nhất (khi câu thoại trong game đổi) |
 | Ctrl+Alt+H | Ẩn/hiện bản dịch đè lên chữ |
 | Ctrl+Alt+W | Bật/tắt tự đọc lại: chữ trong vùng đổi là tự đọc và dịch lại |
+| Ctrl+Alt+G | Bật/tắt dịch cả cửa sổ game: bấm khi đang ở trong game, không cần khoanh vùng |
 
 Bản dịch được vẽ đè đúng chỗ chữ gốc, nền lấy theo màu quanh chữ. Lớp phủ không chặn chuột
 và không lọt vào ảnh chụp, nên game vẫn bấm được và app không đọc lại chữ của chính nó.
@@ -49,10 +50,17 @@ bộ nhớ, không gọi API.
 | Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | Windows 11: chạy đúng |
 | Game Translator bản thử | `app/game_demo.py` | **Chưa chạy trên Windows** |
 | Chọn vùng, phím tắt, cửa sổ kết quả (S1) | `app/snip_app.py`, `render/selector.py`, `platform/hotkey.py` | Windows 11: --self-test và --e2e đạt, đọc đúng 100% chữ mẫu trên 2 màn hình (1 màn 125%) |
-| Bản dịch đè lên chữ, tự đọc lại khi chữ đổi | `app/overlay_items.py`, `app/snip_app.py` | Có, unit test offscreen. **Chưa chạy trên Windows** |
+| Bản dịch đè lên chữ, tự đọc lại khi chữ đổi | `app/overlay_items.py`, `app/snip_app.py` | Windows 11: --e2e đạt (đè đúng chữ mẫu, đổi chữ là đọc lại) |
+| Dịch cả cửa sổ game (tự quét, giãn nhịp gọi Gemini, lùi lại khi 429) | `app/window_mode.py` | Có, unit test offscreen. **Chưa chạy trên Windows** |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 125 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 99 test + 1 bỏ qua ở commit 1d0f523.
+Kết quả gần nhất: 141 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 128 test + 1 bỏ qua ở commit 6a6a88a.
+
+Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
+giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây
+(`window_min_call_ms` trong settings.json), gom mọi đoạn mới vào một lượt, câu đã dịch lấy
+từ bộ nhớ không tốn lượt. Máy chủ báo 429 thì đợi đúng số giây được đề nghị; hết lượt trong
+ngày thì ngừng gọi, câu đã dịch vẫn hiện.
 
 ## Cài đặt trên Windows
 

@@ -11,9 +11,18 @@ from dichtat.core.models import Segment, TranslationContext
 class TranslationError(Exception):
     """Lỗi dịch có thể báo cho người dùng (mất mạng, sai key, hết hạn mức...)."""
 
-    def __init__(self, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        retry_after_s: float | None = None,
+        daily_quota: bool = False,
+    ) -> None:
         super().__init__(message)
         self.retryable = retryable
+        self.retry_after_s = retry_after_s  # máy chủ báo nên đợi bao lâu (nếu có)
+        self.daily_quota = daily_quota  # hết hạn mức trong ngày: gọi lại vô ích tới hôm sau
 
 
 @runtime_checkable

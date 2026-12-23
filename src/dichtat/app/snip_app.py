@@ -9,6 +9,7 @@ Phím tắt mặc định (đổi trong ~/.dichtat/settings.json):
     Ctrl+Alt+R  đọc lại vùng gần nhất (hữu ích khi hội thoại trong game đổi câu)
     Ctrl+Alt+H  ẩn/hiện bản dịch đè lên chữ
     Ctrl+Alt+W  bật/tắt tự đọc lại vùng khi chữ đổi
+    Ctrl+Alt+G  bật/tắt dịch cả cửa sổ game đang mở (không cần khoanh vùng)
 """
 
 from __future__ import annotations
@@ -40,9 +41,15 @@ from dichtat.app.ocr_worker import (
     TranslateResult,
     WorkerThread,
 )
-from dichtat.app.overlay_items import ChangeWatcher, build_overlay_items, frame_signature
+from dichtat.app.overlay_items import (
+    ChangeWatcher,
+    build_overlay_items,
+    frame_signature,
+    items_for_regions,
+)
 from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
+from dichtat.app.window_mode import FrameGrabber, MssGrabber, WindowApi, WindowScanner
 from dichtat.config import data_dir
 from dichtat.core.models import Rect
 from dichtat.engines.ocr.base import OcrEngine
@@ -168,6 +175,7 @@ class SnipController(QObject):
     status = Signal(str)
     overlay_toggled = Signal(bool)
     watch_toggled = Signal(bool)
+    window_toggled = Signal(bool)
     _ocr_requested = Signal(int, object, str)
 
     def __init__(
@@ -180,6 +188,9 @@ class SnipController(QObject):
         save: Callable[[Settings], None] = save_settings,
         translator_factory: Callable[[str], Translator] | None = None,
         db_factory: Callable[[], Database] = default_db,
+        window_api: WindowApi | None = None,
+        window_grab_factory: Callable[[], FrameGrabber] = MssGrabber,
+        window_countdown_ms: int = 3000,
     ) -> None:
         super().__init__()
         self._app = app
@@ -218,6 +229,26 @@ class SnipController(QObject):
         w.translate_done.connect(self._on_translate_done)
         w.translate_failed.connect(self._on_translate_failed)
 
+        self.window_scanner = WindowScanner(
+            ocr_factory,
+            tr_factory,
+            db_factory,
+            grab_factory=window_grab_factory,
+            window_api=window_api,
+            interval_ms=settings.window_interval_ms,
+            min_call_s=settings.window_min_call_ms / 1000,
+        )
+        ws = self.window_scanner
+        ws.regions_changed.connect(self._render_window)
+        ws.active_changed.connect(self._on_window_active)
+        ws.notice.connect(self._on_window_notice)
+        ws.finished.connect(self._on_window_finished)
+        self._window_on = False
+        self._window_active = False
+        self._window_notice: tuple[str, bool, float] | None = None
+        self._window_countdown_ms = window_countdown_ms
+        self._countdown_token = 0
+
         self.result = ResultWindow(
             pinned=settings.pin_result,
             translator=settings.translator,
@@ -233,6 +264,7 @@ class SnipController(QObject):
     def select_region(self) -> None:
         if self.selector.active:
             return
+        self.stop_window()
         try:
             shot, origin = self._grabber.grab_all()
             maps = self._screen_maps()
@@ -248,6 +280,7 @@ class SnipController(QObject):
         if self._region is None:
             self.status.emit("Chưa có vùng nào. Bấm chọn vùng trước.")
             return
+        self.stop_window()
         try:
             image = self._grabber.grab(self._region)
         except Exception as e:  # noqa: BLE001
@@ -278,6 +311,7 @@ class SnipController(QObject):
                 self.status.emit("Chọn vùng trước rồi mới bật tự đọc lại.")
                 self.watch_toggled.emit(False)
                 return
+            self.stop_window()
             self._watcher.reset()
             self._watch_timer.start()
             self.status.emit("Đang theo dõi vùng: chữ đổi là tự đọc và dịch lại")
@@ -294,7 +328,7 @@ class SnipController(QObject):
             return
         self.settings.show_overlay = on
         self._persist()
-        if on and self.overlay._items:
+        if on and self.overlay._items and (not self._window_on or self._window_active):
             self.overlay.show()
         elif not on:
             self.overlay.hide()
@@ -312,7 +346,126 @@ class SnipController(QObject):
         else:
             self.result.hide()
 
+    # ----- dịch cả cửa sổ -----
+    @property
+    def window_mode(self) -> bool:
+        return self._window_on
+
+    def start_window(self, hwnd: int | None = None) -> bool:
+        """Bắt đầu dịch cả cửa sổ. hwnd=None: lấy cửa sổ đang được chọn (game)."""
+        self._countdown_token += 1
+        api = self.window_scanner.api
+        try:
+            hwnd = hwnd or api.foreground_window()
+            own = bool(hwnd) and api.is_own(hwnd)
+            title = api.title(hwnd) if hwnd else ""
+        except OSError as e:
+            log.exception("Không đọc được cửa sổ đang chọn")
+            self.status.emit(f"Không đọc được cửa sổ game: {e}")
+            self.window_toggled.emit(False)
+            return False
+        if not hwnd or own:
+            self.status.emit(
+                f"Chuyển vào cửa sổ game rồi bấm {format_hotkey(self.settings.hotkey_window)}."
+            )
+            self.window_toggled.emit(False)
+            return False
+        self.set_watch(False)
+        self.selector.cancel()
+        self._clear_overlay()
+        self._window_notice = None
+        self._window_on = True
+        self._window_active = False
+        self.window_scanner.start(hwnd, self.settings.ocr_lang, self.settings.translator)
+        log.info("Bật dịch cả cửa sổ: %r (hwnd=%s)", title, hwnd)
+        self.status.emit(f"Đang dịch cả cửa sổ: {title or hwnd}")
+        self.window_toggled.emit(True)
+        return True
+
+    def stop_window(self, reason: str = "") -> None:
+        self._countdown_token += 1
+        if not self._window_on:
+            return
+        self._window_on = False
+        self._window_active = False
+        self.window_scanner.stop()
+        self._clear_overlay()
+        self.status.emit(reason or "Đã tắt dịch cả cửa sổ")
+        self.window_toggled.emit(False)
+
+    def toggle_window(self) -> None:
+        if self._window_on:
+            self.stop_window()
+        else:
+            self.start_window()
+
+    def set_window(self, on: bool) -> None:
+        """Từ ô đánh dấu trong cửa sổ app: cho người dùng vài giây để chuyển sang game."""
+        if not on:
+            self.stop_window()
+            return
+        if self._window_on:
+            return
+        self._countdown_token += 1
+        token = self._countdown_token
+        secs = max(0, round(self._window_countdown_ms / 1000))
+        self.status.emit(f"Chuyển sang cửa sổ game, {secs} giây nữa bắt đầu dịch...")
+        QTimer.singleShot(
+            self._window_countdown_ms,
+            lambda: token == self._countdown_token and self.start_window(),
+        )
+
+    def _on_window_active(self, active: bool) -> None:
+        if not self._window_on:
+            return
+        self._window_active = active
+        if active:
+            self._render_window()
+        else:
+            self.overlay.hide()  # đang ở cửa sổ khác: không che lên nó
+
+    def _on_window_notice(self, text: str, error: bool) -> None:
+        if not self._window_on:
+            return
+        self.status.emit(text)
+        self._window_notice = (text, error, time.monotonic() + 5.0)
+        self._render_window()
+        QTimer.singleShot(5100, self._render_window)
+
+    def _on_window_finished(self, reason: str) -> None:
+        self.stop_window(reason)
+
+    def _render_window(self) -> None:
+        if not self._window_on:
+            return
+        rect = self.window_scanner.window_rect()
+        if rect is None:
+            return
+        screen = screen_containing(self._screen_maps(), rect)
+        if screen is None:
+            return
+        items = items_for_regions(self.window_scanner.snapshot(), screen)
+        notice = self._window_notice
+        if notice is not None and time.monotonic() < notice[2]:
+            x, y = screen.to_logical(rect.x, rect.y)
+            bg = (150, 30, 30) if notice[1] else (30, 30, 30)
+            items.append(
+                OverlayItem(
+                    x - screen.logical.x + 8, y - screen.logical.y + 8, 420, 44, notice[0],
+                    bg=bg, fg=(255, 255, 255),
+                )
+            )
+        elif notice is not None:
+            self._window_notice = None
+        if not self._window_active:
+            self.overlay.set_items(items)
+            self.overlay.hide()
+            return
+        self._set_overlay_items(items, screen)
+
     def stop(self) -> None:
+        self._countdown_token += 1
+        self.window_scanner.stop(join_s=0.5)
         self._watch_timer.stop()
         self.selector.cancel()
         self._translations.stop()
@@ -523,6 +676,15 @@ class MainWindow(QWidget):
         self.watch_box = QCheckBox(f"Tự đọc lại khi chữ đổi  ({format_hotkey(s.hotkey_watch)})")
         self.watch_box.toggled.connect(controller.set_watch)
         controller.watch_toggled.connect(self._sync(self.watch_box))
+        self.game_box = QCheckBox(
+            f"Tự dịch cả cửa sổ game, không cần khoanh vùng  ({format_hotkey(s.hotkey_window)})"
+        )
+        self.game_box.setToolTip(
+            "Bấm phím tắt khi đang ở trong game. Bấm ô này thì app đợi 3 giây "
+            "để anh chuyển sang cửa sổ game."
+        )
+        self.game_box.toggled.connect(controller.set_window)
+        controller.window_toggled.connect(self._sync(self.game_box))
         self.window_box = QCheckBox("Hiện cửa sổ kết quả (chữ gốc, sao chép)")
         self.window_box.setChecked(s.show_result_window)
         self.window_box.toggled.connect(controller.set_show_result_window)
@@ -562,6 +724,7 @@ class MainWindow(QWidget):
         layout.addWidget(rep_btn)
         layout.addWidget(self.overlay_box)
         layout.addWidget(self.watch_box)
+        layout.addWidget(self.game_box)
         layout.addWidget(self.window_box)
         layout.addLayout(lang_row)
         layout.addLayout(key_row)
@@ -628,6 +791,7 @@ def register_hotkeys(hotkeys: GlobalHotkeys, s: Settings) -> list[str]:
         ("repeat", s.hotkey_repeat),
         ("overlay", s.hotkey_overlay),
         ("watch", s.hotkey_watch),
+        ("window", s.hotkey_window),
     ):
         err = hotkeys.register(name, text)
         if err:
@@ -668,6 +832,7 @@ def main(argv: list[str] | None = None) -> int:
         "repeat": controller.repeat_region,
         "overlay": controller.toggle_overlay,
         "watch": controller.toggle_watch,
+        "window": controller.toggle_window,
     }
     hotkeys.activated.connect(lambda name: actions[name]())
     for e in errors:

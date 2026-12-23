@@ -1,0 +1,517 @@
+"""Chế độ dịch cả cửa sổ game: tự quét, không cần khoanh vùng.
+
+Luồng chạy (hai luồng nền, không chặn giao diện):
+- Luồng quét: mỗi `interval_ms` chụp vùng nội dung cửa sổ game -> so với khung trước
+  -> chỉ OCR chỗ đổi -> gom dòng thành đoạn -> RegionTracker giữ id/version từng đoạn.
+  Chỉ quét khi game đang là cửa sổ được chọn; chuyển sang cửa sổ khác thì tạm dừng
+  và ẩn bản dịch.
+- Luồng dịch: lấy các đoạn chưa có bản dịch, chữ đã đứng yên ít nhất `settle_s`
+  (bỏ qua chữ đang chạy hiệu ứng), tra cache trước (hiện ngay, không tốn lượt), phần còn lại
+  gom vào MỘT lượt gọi model. RateGate giãn nhịp gọi để không vượt giới hạn miễn phí
+  của Gemini, và lùi lại khi máy chủ báo 429.
+
+Giao diện đọc kết quả qua `snapshot()` khi nhận signal `regions_changed`.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+from PySide6.QtCore import QObject, Signal
+
+from dichtat.app.ocr_worker import DEFAULT_GLOSSARY, DEFAULT_GLOSSARY_VERSION, recognize_adaptive
+from dichtat.context.normalize import strip_footnotes
+from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
+from dichtat.core.pipeline import ScreenPipeline
+from dichtat.core.service import TranslationService
+from dichtat.core.tracker import RegionTracker
+from dichtat.engines.ocr.base import OcrEngine
+from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.render.style import border_color, text_color_for
+from dichtat.storage.db import Database
+
+log = logging.getLogger("dichtat.window")
+
+
+# ----------------------------------------------------------------- giãn nhịp gọi model
+
+
+class RateGate:
+    """Quyết định khi nào được gọi model tiếp.
+
+    - Hai lượt gọi cách nhau ít nhất `min_interval_s` (mặc định 4 s, tức tối đa 15 lượt/phút).
+    - Máy chủ báo quá giới hạn (429): đợi theo số giây máy chủ đề nghị, không có thì lùi
+      dần 15 s, 30 s, 60 s... tối đa `backoff_max_s`.
+    - Hết lượt trong ngày hoặc lỗi không thử lại được (sai key): dừng gọi tới khi `reset()`.
+    """
+
+    def __init__(
+        self,
+        min_interval_s: float = 4.0,
+        backoff_start_s: float = 15.0,
+        backoff_max_s: float = 300.0,
+    ) -> None:
+        if min_interval_s < 0 or backoff_start_s <= 0 or backoff_max_s < backoff_start_s:
+            raise ValueError("Thông số RateGate không hợp lệ")
+        self.min_interval_s = min_interval_s
+        self._backoff_start = backoff_start_s
+        self._backoff_max = backoff_max_s
+        self.reset()
+
+    def reset(self) -> None:
+        self._last_call: float | None = None
+        self._not_before = 0.0
+        self._failures = 0
+        self.blocked_reason: str | None = None
+
+    def wait_time(self, now: float) -> float:
+        """Số giây còn phải đợi; 0 là gọi được ngay; vô cực là đang bị chặn."""
+        if self.blocked_reason is not None:
+            return math.inf
+        wait = self._not_before - now
+        if self._last_call is not None:
+            wait = max(wait, self._last_call + self.min_interval_s - now)
+        return max(0.0, wait)
+
+    def on_call(self, now: float) -> None:
+        self._last_call = now
+
+    def on_success(self) -> None:
+        self._failures = 0
+
+    def on_error(self, now: float, error: TranslationError) -> float:
+        """Ghi nhận lỗi, trả về số giây sẽ đợi trước lượt sau (vô cực nếu dừng hẳn)."""
+        if error.daily_quota or not error.retryable:
+            self.blocked_reason = str(error)
+            return math.inf
+        self._failures += 1
+        if error.retry_after_s is not None and error.retry_after_s > 0:
+            delay = min(self._backoff_max, error.retry_after_s + 1.0)
+        else:
+            delay = min(self._backoff_max, self._backoff_start * 2 ** (self._failures - 1))
+        self._not_before = now + delay
+        return delay
+
+
+def worth_translating(text: str, min_letters: int = 2) -> bool:
+    """Bỏ chữ không đáng gọi model: số máu, điểm, giờ, ký hiệu lẻ trên HUD."""
+    return sum(1 for ch in text if ch.isalpha()) >= min_letters
+
+
+class AdaptiveOcr:
+    """OCR có đọc lại ở ảnh 2x cho chữ nhỏ, nhưng chỉ với vùng không quá lớn.
+
+    Vùng lớn (cả cửa sổ lúc mới bật) phóng 2x sẽ chậm và có thể vượt giới hạn
+    kích thước ảnh của Windows OCR, nên đọc một lần.
+    """
+
+    def __init__(self, engine: OcrEngine, max_side_for_upscale: int = 1600) -> None:
+        self._engine = engine
+        self._max_side = max_side_for_upscale
+
+    def recognize(self, image: np.ndarray, lang: str | None = None) -> list[OcrLine]:
+        if max(image.shape[:2]) > self._max_side:
+            return self._engine.recognize(image, lang)
+        lines, _ = recognize_adaptive(self._engine, image, lang)
+        return lines
+
+    def close(self) -> None:
+        close = getattr(self._engine, "close", None)
+        if callable(close):
+            close()
+
+
+# ----------------------------------------------------------------- nền tảng
+
+
+class WindowApi(Protocol):
+    def foreground_window(self) -> int: ...
+    def is_own(self, hwnd: int) -> bool: ...
+    def alive(self, hwnd: int) -> bool: ...
+    def is_foreground(self, hwnd: int) -> bool: ...
+    def rect(self, hwnd: int) -> Rect | None: ...
+    def title(self, hwnd: int) -> str: ...
+
+
+class Win32WindowApi:
+    """Cửa sổ thật qua Win32. Chỉ dùng trên Windows."""
+
+    def __init__(self) -> None:
+        from dichtat.platform import win32
+
+        self._w = win32
+
+    def foreground_window(self) -> int:
+        return self._w.foreground_window()
+
+    def is_own(self, hwnd: int) -> bool:
+        return self._w.window_pid(hwnd) == os.getpid()
+
+    def alive(self, hwnd: int) -> bool:
+        return self._w.is_window(hwnd)
+
+    def is_foreground(self, hwnd: int) -> bool:
+        return self._w.foreground_window() == hwnd
+
+    def rect(self, hwnd: int) -> Rect | None:
+        if self._w.is_minimized(hwnd):
+            return None
+        r = self._w.client_rect(hwnd)
+        return r if r.w > 0 and r.h > 0 else None
+
+    def title(self, hwnd: int) -> str:
+        return self._w.window_title(hwnd)
+
+
+class FrameGrabber(Protocol):
+    def grab(self, rect: Rect) -> tuple[np.ndarray, Rect]: ...
+    def close(self) -> None: ...
+
+
+class MssGrabber:
+    """Chụp một vùng màn hình bằng mss. Tạo và dùng trong cùng một luồng."""
+
+    def __init__(self) -> None:
+        import mss
+
+        self._sct = mss.MSS()
+
+    def grab(self, rect: Rect) -> tuple[np.ndarray, Rect]:
+        """Trả về (ảnh BGRA, vùng thật đã chụp). Phần cửa sổ lòi ra ngoài màn hình bị cắt."""
+        m = self._sct.monitors[0]
+        clip = Rect(m["left"], m["top"], m["width"], m["height"]).intersection(rect)
+        if clip is None:
+            raise ValueError("Cửa sổ game nằm ngoài màn hình")
+        shot = self._sct.grab({"left": clip.x, "top": clip.y, "width": clip.w, "height": clip.h})
+        return np.array(shot, dtype=np.uint8), clip
+
+    def close(self) -> None:
+        self._sct.close()
+
+
+# ----------------------------------------------------------------- bộ quét
+
+
+@dataclass(frozen=True, slots=True)
+class RegionView:
+    """Một đoạn đã dịch để vẽ. rect theo pixel vật lý trên màn hình."""
+
+    region_id: int
+    rect: Rect
+    text: str
+    bg: tuple[int, int, int]
+    fg: tuple[int, int, int]
+
+
+class WindowScanner(QObject):
+    regions_changed = Signal()
+    active_changed = Signal(bool)  # game đang được chọn (đang quét) hay không
+    notice = Signal(str, bool)  # (thông báo, là lỗi)
+    finished = Signal(str)  # tự dừng, kèm lý do
+
+    def __init__(
+        self,
+        ocr_factory: Callable[[str], OcrEngine],
+        translator_factory: Callable[[str], Translator],
+        db_factory: Callable[[], Database],
+        grab_factory: Callable[[], FrameGrabber] = MssGrabber,
+        window_api: WindowApi | None = None,
+        interval_ms: int = 800,
+        min_call_s: float = 4.0,
+        settle_s: float = 0.5,
+        batch_max: int = 40,
+        max_attempts: int = 2,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__()
+        self._ocr_factory = ocr_factory
+        self._translator_factory = translator_factory
+        self._db_factory = db_factory
+        self._grab_factory = grab_factory
+        self._api_given = window_api
+        self._interval = max(0.2, interval_ms / 1000)
+        self._settle_s = settle_s
+        self._batch_max = batch_max
+        self._max_attempts = max_attempts
+        self._clock = clock
+        self.gate = RateGate(min_interval_s=min_call_s)
+        self.stats = {"scans": 0, "model_calls": 0, "model_segments": 0, "cache_hits": 0}
+
+        self._tracker = RegionTracker()
+        self._lock = threading.Lock()
+        self._frame: np.ndarray | None = None
+        self._origin: Rect | None = None
+        self._settle: dict[int, tuple[int, float]] = {}
+        self._attempts: dict[tuple[int, int], int] = {}
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self.hwnd = 0
+
+    # ----- điều khiển (luồng giao diện) -----
+    @property
+    def api(self) -> WindowApi:
+        if self._api_given is None:
+            self._api_given = Win32WindowApi()
+        return self._api_given
+
+    @property
+    def running(self) -> bool:
+        return any(t.is_alive() for t in self._threads) and not self._stop.is_set()
+
+    def start(self, hwnd: int, lang: str, translator: str) -> None:
+        self.stop()
+        self.hwnd = hwnd
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._tracker.clear()
+        self.gate.reset()
+        with self._lock:
+            self._frame, self._origin = None, None
+            self._settle.clear()
+            self._attempts.clear()
+        stop, wake = self._stop, self._wake
+        self._threads = [
+            threading.Thread(
+                target=self._scan_loop, args=(hwnd, lang, stop, wake), name="win-scan", daemon=True
+            ),
+            threading.Thread(
+                target=self._translate_loop,
+                args=(lang, translator, stop, wake),
+                name="win-translate",
+                daemon=True,
+            ),
+        ]
+        for t in self._threads:
+            t.start()
+
+    def stop(self, join_s: float = 2.0) -> None:
+        """Dừng hai luồng. Luồng dịch đang chờ mạng là luồng nền, không giữ app khi thoát."""
+        self._stop.set()
+        self._wake.set()
+        deadline = time.monotonic() + join_s
+        for t in self._threads:
+            if t is not threading.current_thread():
+                t.join(max(0.0, deadline - time.monotonic()))
+        self._threads = []
+        self._tracker.clear()
+
+    def window_rect(self) -> Rect | None:
+        with self._lock:
+            return self._origin
+
+    def snapshot(self) -> list[RegionView]:
+        """Các đoạn đã có bản dịch đúng với chữ hiện tại, kèm màu nền lấy từ ảnh mới nhất."""
+        with self._lock:
+            frame, origin = self._frame, self._origin
+        if frame is None or origin is None:
+            return []
+        out = []
+        for r in self._tracker.regions():
+            if not r.translated_text or r.needs_translation:
+                continue
+            bg = border_color(frame, r.rect.offset(-origin.x, -origin.y))
+            out.append(RegionView(r.region_id, r.rect, r.translated_text, bg, text_color_for(bg)))
+        return out
+
+    # ----- luồng quét -----
+    def _scan_loop(
+        self, hwnd: int, lang: str, stop: threading.Event, wake: threading.Event
+    ) -> None:
+        ocr: AdaptiveOcr | None = None
+        grabber: FrameGrabber | None = None
+        try:
+            ocr = AdaptiveOcr(self._ocr_factory(lang))
+            grabber = self._grab_factory()
+            pipeline = ScreenPipeline(ocr, tracker=self._tracker, ocr_lang=lang or None)
+            active: bool | None = None
+            last_rect: Rect | None = None
+            while not stop.is_set():
+                t0 = self._clock()
+                if not self.api.alive(hwnd):
+                    self._finish(stop, "Cửa sổ game đã đóng, đã tắt dịch cả cửa sổ")
+                    break
+                rect = self.api.rect(hwnd) if self.api.is_foreground(hwnd) else None
+                now_active = rect is not None
+                if now_active != active:
+                    active = now_active
+                    self.active_changed.emit(active)
+                if rect is not None:
+                    self._scan_once(pipeline, grabber, rect, last_rect, wake)
+                    last_rect = rect
+                stop.wait(max(0.05, self._interval - (self._clock() - t0)))
+        except Exception as e:  # noqa: BLE001 - báo lên giao diện thay vì chết lặng
+            log.exception("Luồng quét cửa sổ lỗi")
+            self._finish(stop, f"Lỗi khi quét cửa sổ game: {e}")
+        finally:
+            for res in (ocr, grabber):
+                if res is not None:
+                    try:
+                        res.close()
+                    except Exception:  # noqa: BLE001
+                        log.exception("Đóng tài nguyên quét lỗi")
+
+    def _scan_once(
+        self,
+        pipeline: ScreenPipeline,
+        grabber: FrameGrabber,
+        rect: Rect,
+        last_rect: Rect | None,
+        wake: threading.Event,
+    ) -> None:
+        try:
+            frame, origin = grabber.grab(rect)
+        except (ValueError, OSError) as e:
+            log.warning("Không chụp được cửa sổ game: %s", e)
+            return
+        moved = rect != last_rect
+        dropped: list[int] = []
+        if moved:
+            # Cửa sổ di chuyển/đổi cỡ: toạ độ cũ sai hết, đọc lại từ đầu (câu cũ có trong cache).
+            dropped = pipeline.reset()
+        res = pipeline.scan(frame, origin)
+        now = self._clock()
+        with self._lock:
+            self._frame, self._origin = frame, origin
+            for rid in dropped:
+                self._settle.pop(rid, None)
+            for seg in res.segments:
+                self._settle[seg.region_id] = (seg.version, now)
+            for rid in res.removed:
+                self._settle.pop(rid, None)
+        self.stats["scans"] += 1
+        if res.segments:
+            log.info(
+                "Cửa sổ game: %d đoạn mới/đổi, %s",
+                len(res.segments),
+                {k: round(v) for k, v in res.timings_ms.items()},
+            )
+        if res.segments or res.removed or moved:
+            self.regions_changed.emit()
+            wake.set()
+
+    # ----- luồng dịch -----
+    def _translate_loop(
+        self, lang: str, translator: str, stop: threading.Event, wake: threading.Event
+    ) -> None:
+        try:
+            service = TranslationService(
+                self._translator_factory(translator), self._db_factory(), batch_size=self._batch_max
+            )
+        except Exception as e:  # noqa: BLE001
+            log.exception("Không tạo được bộ dịch")
+            self._finish(stop, f"Không tạo được bộ dịch: {e}")
+            return
+        ctx = TranslationContext(
+            source_lang=lang or None,
+            glossary=DEFAULT_GLOSSARY,
+            glossary_version=DEFAULT_GLOSSARY_VERSION,
+        )
+        timeout = 0.5
+        while not stop.is_set():
+            wake.wait(timeout)
+            wake.clear()
+            if stop.is_set():
+                break
+            try:
+                timeout = self._translate_step(service, ctx, stop)
+            except Exception as e:  # noqa: BLE001
+                log.exception("Dịch cả cửa sổ lỗi")
+                self.notice.emit(f"Lỗi dịch: {e}", True)
+                timeout = 5.0
+
+    def _translate_step(
+        self, service: TranslationService, ctx: TranslationContext, stop: threading.Event
+    ) -> float:
+        """Một vòng dịch. Trả về số giây nên chờ trước vòng sau (nếu không bị đánh thức)."""
+        segments, next_due = self._ready_segments(self._clock())
+        idle = 0.5 if next_due is None else max(0.05, min(0.5, next_due - self._clock()))
+        if not segments:
+            return idle
+        cached, misses = service.lookup(segments, ctx)
+        accepted = [t for t in cached if self._tracker.accept(t)]
+        self.stats["cache_hits"] += len(accepted)
+        if accepted:
+            self.regions_changed.emit()
+        if not misses:
+            return idle
+        wait = self.gate.wait_time(self._clock())
+        if wait > 0:
+            return min(1.0, wait)
+        batch = [s for s in misses if self._is_current(s)][: self._batch_max]
+        if not batch:
+            return idle
+        for seg in batch:
+            key = (seg.region_id, seg.version)
+            self._attempts[key] = self._attempts.get(key, 0) + 1
+        self.gate.on_call(self._clock())
+        self.stats["model_calls"] += 1
+        self.stats["model_segments"] += len(batch)
+        t0 = time.perf_counter()
+        try:
+            results = service.translate(batch, ctx)
+        except TranslationError as e:
+            for seg in batch:  # lỗi tạm thời không tính là một lần thử của đoạn
+                key = (seg.region_id, seg.version)
+                self._attempts[key] = max(0, self._attempts.get(key, 1) - 1)
+            delay = self.gate.on_error(self._clock(), e)
+            log.warning("Dịch cả cửa sổ lỗi: %s (đợi %s s)", e, delay)
+            if not stop.is_set():
+                self.notice.emit(str(e), True)
+            return 1.0
+        self.gate.on_success()
+        ok = [t for t in results if self._tracker.accept(t)]
+        log.info(
+            "Cửa sổ game: gửi %d đoạn, nhận %d, %.0f ms (lượt gọi thứ %d)",
+            len(batch),
+            len(ok),
+            (time.perf_counter() - t0) * 1000,
+            self.stats["model_calls"],
+        )
+        if ok:
+            self.regions_changed.emit()
+        return 0.05 if len(misses) > len(batch) else idle
+
+    def _ready_segments(self, now: float) -> tuple[list[Segment], float | None]:
+        """Đoạn cần dịch và đã đứng yên đủ lâu; kèm thời điểm đoạn kế tiếp sẽ đủ điều kiện."""
+        out: list[Segment] = []
+        next_due: float | None = None
+        with self._lock:
+            settle = dict(self._settle)
+        for r in self._tracker.regions():
+            if not r.needs_translation:
+                continue
+            version, since = settle.get(r.region_id, (r.version, -math.inf))
+            if version == r.version and now - since < self._settle_s:
+                due = since + self._settle_s
+                next_due = due if next_due is None else min(next_due, due)
+                continue
+            if self._attempts.get((r.region_id, r.version), 0) >= self._max_attempts:
+                continue
+            text = strip_footnotes(r.source_text)
+            if not worth_translating(text):
+                continue
+            out.append(Segment(r.region_id, r.version, text, r.kind))
+        # Đoạn dài (hội thoại, nhiệm vụ) trước, chữ HUD ngắn sau.
+        out.sort(key=lambda s: -len(s.text))
+        return out, next_due
+
+    def _is_current(self, seg: Segment) -> bool:
+        region = self._tracker.get(seg.region_id)
+        return region is not None and region.version == seg.version
+
+    def _finish(self, stop: threading.Event, reason: str) -> None:
+        if stop.is_set():
+            return
+        stop.set()
+        self._wake.set()
+        log.info(reason)
+        self.finished.emit(reason)

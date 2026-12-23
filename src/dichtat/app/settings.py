@@ -24,9 +24,12 @@ class Settings:
     hotkey_repeat: str = "Ctrl+Alt+R"
     hotkey_overlay: str = "Ctrl+Alt+H"  # ẩn/hiện bản dịch đè lên chữ
     hotkey_watch: str = "Ctrl+Alt+W"  # bật/tắt tự đọc lại khi chữ đổi
+    hotkey_window: str = "Ctrl+Alt+G"  # bật/tắt dịch cả cửa sổ game đang mở
     show_overlay: bool = True
     show_result_window: bool = False
     watch_interval_ms: int = 700
+    window_interval_ms: int = 800  # nhịp quét cửa sổ game
+    window_min_call_ms: int = 4000  # khoảng cách tối thiểu giữa hai lượt gọi model
     pin_result: bool = True
     translator: str = "gemini"  # "gemini" | "mock"
     gemini_model: str = "gemini-3.5-flash-lite"

@@ -216,6 +216,96 @@ def _mouse_drag(app: QApplication, a: tuple[int, int], b: tuple[int, int], steps
     wait_until(app, lambda: False, 100)
 
 
+def _e2e_window_mode(app: QApplication, controller, r: _Report) -> None:  # noqa: ANN001
+    """Dịch cả cửa sổ: một cửa sổ "game" mẫu có hai đoạn chữ, không khoanh vùng."""
+    import ctypes
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+    quest = "Quest: find the lost key in the old mill."
+    dialog1 = "The blacksmith says your sword needs repair."
+    dialog2 = "Come back tomorrow, the forge is still cold."
+    game = QWidget()
+    game.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)  # đóng là huỷ hẳn, như game thoát
+    game.setWindowTitle("Dich Tat e2e game")
+    game.setStyleSheet("background: #1e2a36; color: #f0f0f0;")
+    top, bottom = QLabel(quest), QLabel(dialog1)
+    for lb in (top, bottom):
+        lb.setFont(QFont("Segoe UI", 16))
+    lay = QVBoxLayout(game)
+    lay.setContentsMargins(40, 30, 40, 30)
+    lay.addWidget(top)
+    lay.addStretch(1)
+    lay.addWidget(bottom)
+    game.resize(900, 420)
+    scr = app.primaryScreen().availableGeometry()
+    game.move(scr.x() + (scr.width() - 900) // 2, scr.y() + (scr.height() - 420) // 2)
+    game.show()
+    game.raise_()
+    game.activateWindow()
+    wait_until(app, lambda: False, 400)
+    # Bấm vào cửa sổ mẫu để nó thành cửa sổ được chọn (như người chơi bấm vào game)
+    g = game.frameGeometry()
+    screen = app.screenAt(g.center()) or app.primaryScreen()
+    dpr = screen.devicePixelRatio()
+    sg = screen.geometry()
+    cx = round(sg.x() + (g.center().x() - sg.x()) * dpr)
+    cy = round(sg.y() + (g.center().y() - sg.y()) * dpr)
+    user32 = ctypes.windll.user32
+    user32.SetCursorPos(cx, cy)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)
+    wait_until(app, lambda: False, 400)
+    hwnd = int(game.winId())
+    api = controller.window_scanner.api
+    if not r.check("[cả cửa sổ] Cửa sổ mẫu được chọn", api.is_foreground(hwnd)):
+        game.close()
+        return
+    t0 = time.perf_counter()
+    started = controller.start_window(hwnd)
+    r.check("[cả cửa sổ] Bật chế độ dịch cả cửa sổ", started)
+
+    def items() -> list:
+        return [it for it in controller.overlay._items if not it.text.startswith("Lỗi")]
+
+    got = wait_until(app, lambda: len(items()) >= 2, 20000)
+    first_ms = (time.perf_counter() - t0) * 1000
+    og = controller.overlay.geometry()
+    inside = all(
+        g.x() <= og.x() + it.x + 4
+        and og.x() + it.x + it.w <= g.x() + g.width() + 4
+        and g.y() <= og.y() + it.y + 4
+        and og.y() + it.y + it.h <= g.y() + g.height() + 4
+        for it in items()
+    )
+    r.check(
+        "[cả cửa sổ] Tự tìm và dịch cả hai đoạn, đè đúng trong cửa sổ",
+        got and inside and controller.overlay.isVisible(),
+        f"{first_ms:.0f} ms; " + " | ".join(it.text for it in items()),
+    )
+    before = {it.text for it in items()}
+    bottom.setText(dialog2)
+    t1 = time.perf_counter()
+    changed = wait_until(
+        app, lambda: len(items()) >= 2 and {it.text for it in items()} != before, 20000
+    )
+    r.check(
+        "[cả cửa sổ] Câu thoại đổi thì tự dịch lại",
+        changed,
+        f"{(time.perf_counter() - t1) * 1000:.0f} ms; " + " | ".join(it.text for it in items()),
+    )
+    stats = controller.window_scanner.stats
+    r.info(
+        f"[cả cửa sổ] {stats['scans']} lần quét, {stats['model_calls']} lượt gọi model, "
+        f"{stats['model_segments']} đoạn gửi, {stats['cache_hits']} đoạn lấy từ bộ nhớ"
+    )
+    game.close()
+    stopped = wait_until(app, lambda: not controller.window_mode, 5000)
+    r.check("[cả cửa sổ] Đóng game thì tự tắt", stopped)
+
+
 def run_e2e(app: QApplication, settings: Settings) -> int:
     """Thử như người dùng thật: hiện chữ mẫu trên từng màn hình, giả lập phím tắt và kéo chuột,
     so chữ đọc được với chữ mẫu. Dùng phím tắt riêng, không ghi đè cài đặt của người dùng.
@@ -384,6 +474,7 @@ def run_e2e(app: QApplication, settings: Settings) -> int:
             controller._clear_overlay()
             small.close()
             wait_until(app, lambda: False, 200)
+        _e2e_window_mode(app, controller, r)
     finally:
         hotkeys.unregister_all()
         controller.stop()
