@@ -969,6 +969,8 @@ def run_clip_test(app: QApplication, settings: Settings) -> int:
 RENDER_VI = ("ẶNG ỖNG ỮA ẪY ẬY", "Quyết định của Nguyễn Văn Ẩn: “Ồ, thế à?”", "ặ ẵ ễ ộ ữ ỹ đ ơ ư")
 RENDER_CJK = ("お前は誰だ？ここで何をしている！", "你在这里做什么？", "여기서 뭐 하는 거야?")
 SMALL_CAPS_VI = "ỖNG ẪY ỮA ỄNH ẴN"
+# Mục menu game thường gặp, dịch ra dài hơn chữ gốc tiếng Anh (Quest Log, Skills, Audio...).
+RENDER_MENU = ("Nhật ký nhiệm vụ", "Túi đồ", "Kỹ năng đặc biệt", "Cài đặt âm thanh", "Thoát")
 
 
 def run_render_test(app: QApplication, settings: Settings) -> int:
@@ -982,7 +984,14 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
 
     from dichtat.config import data_dir
     from dichtat.render.font_check import clipped_px, color_fringe, missing_glyphs
-    from dichtat.render.overlay import PADDING, fit_font
+    from dichtat.render.overlay import (
+        PADDING,
+        DisplayMode,
+        OverlayItem,
+        OverlayWindow,
+        fit_font,
+        widen_for_overflow,
+    )
     from dichtat.render.subtitle import SubtitleWindow
     from dichtat.render.text_style import (
         DEFAULT_FONT,
@@ -1057,6 +1066,35 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         f"lệch màu lớn nhất {fringe}/255",
     )
 
+    # Menu dọc: nhãn dịch ra dài hơn khung gốc thì nới sang phải, không đè xuống mục dưới.
+    menu_bg = (40, 40, 90)
+    menu = [
+        OverlayItem(20, 20 + 24 * i, 64, 22, text, menu_bg) for i, text in enumerate(RENDER_MENU)
+    ]
+    menu_font = make_font(settings.overlay_font, 20, settings.overlay_bold)
+    not_wide = []
+    for item in menu:
+        need = fit_font(menu_font, item.text, item.w, item.h, 48, settings.overlay_font_min_px)[1]
+        if need <= item.h + 0.5:
+            continue  # vừa sẵn khung gốc
+        wide = widen_for_overflow(
+            item, item.text, menu_font, 48, settings.overlay_font_min_px, menu, 1920
+        )
+        if wide is None or wide[2] > item.h + 0.5:
+            not_wide.append(item.text)
+    r.check(
+        "Nhãn menu dài ra được nới sang phải, không đè mục dưới",
+        not not_wide,
+        f"{len(menu)} nhãn, khung 64x22" + (f"; vẫn tràn: {not_wide}" if not_wide else ""),
+    )
+    menu_win = OverlayWindow(DisplayMode.REPLACE)
+    menu_win.resize(260, 30 + 24 * len(menu))
+    menu_win.set_font(settings.overlay_font, settings.overlay_bold)
+    menu_win.min_font_px = float(settings.overlay_font_min_px)
+    menu_win.set_items(menu)
+    menu_img = menu_win.grab().toImage()
+    menu_win.close()
+
     sub = SubtitleWindow(font_px=settings.voice_font_px, show_original=True)
     sub.apply_style(
         settings.voice_font_px,
@@ -1085,7 +1123,9 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
     ]
     row_h = 150
     sheet = QImage(
-        1500, 40 + row_h * len(sample_fonts) + sub_img.height() + 20, QImage.Format.Format_RGB32
+        1500,
+        40 + row_h * len(sample_fonts) + sub_img.height() + menu_img.height() + 30,
+        QImage.Format.Format_RGB32,
     )
     sheet.fill(QColor(70, 90, 110))
     p = QPainter(sheet)
@@ -1120,6 +1160,7 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         p.setFont(make_font(fam, 22))
         draw_text(p, QRectF(1140, y + 20, 350, row_h - 24), wrap, "\n".join(RENDER_CJK), white)
     p.drawImage(10, 40 + row_h * len(sample_fonts) + 10, sub_img)
+    p.drawImage(10, 40 + row_h * len(sample_fonts) + sub_img.height() + 20, menu_img)
     p.end()
     out = data_dir() / "render-test.png"
     data_dir().mkdir(parents=True, exist_ok=True)
