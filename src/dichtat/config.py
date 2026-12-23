@@ -17,6 +17,8 @@ from pathlib import Path
 
 ENV_API_KEY = "DICHTAT_ANTHROPIC_API_KEY"
 KEY_FILE_NAME = "anthropic_api_key"
+KEY_PREFIX = "sk-ant-"
+MAX_KEY_LEN = 400  # key Anthropic hiện khoảng 100 ký tự
 
 
 def data_dir() -> Path:
@@ -38,6 +40,11 @@ def resolve_api_key() -> str | None:
         return None
     except OSError as e:
         raise RuntimeError(f"Không đọc được tệp API key {path}: {e.strerror}") from None
+    if value.count(KEY_PREFIX) > 1 or len(value) > MAX_KEY_LEN:
+        raise RuntimeError(
+            f"Tệp API key {path} chứa nhiều key dán liền nhau. "
+            "Chạy lại tools/set_api_key.py và chỉ dán một lần"
+        )
     return value or None
 
 
@@ -47,6 +54,10 @@ def save_api_key(key: str) -> Path:
         raise ValueError("API key rỗng")
     if any(c.isspace() for c in key):
         raise ValueError("API key không được chứa khoảng trắng")
+    if key.count(KEY_PREFIX) > 1:
+        raise ValueError(f"Có {key.count(KEY_PREFIX)} key dán liền nhau. Chỉ dán một lần rồi Enter")
+    if len(key) > MAX_KEY_LEN:
+        raise ValueError(f"API key dài bất thường ({len(key)} ký tự), có thể dán nhiều lần")
     path = api_key_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")

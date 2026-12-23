@@ -34,7 +34,7 @@ def test_blank_env_and_file_ignored(home, monkeypatch):
     assert config.resolve_api_key() is None
 
 
-@pytest.mark.parametrize("bad", ["", "   ", "sk-ant a"])
+@pytest.mark.parametrize("bad", ["", "   ", "sk-ant a", "sk-ant-aaa" * 2, "sk-ant-" + "x" * 500])
 def test_save_rejects_bad(home, bad):
     with pytest.raises(ValueError):
         config.save_api_key(bad)
@@ -62,3 +62,11 @@ def test_translator_uses_resolved_key(home, monkeypatch):
     assert seen["api_key"] == "sk-ant-from-file"
     claude.ClaudeTranslator(api_key="sk-ant-explicit")
     assert seen["api_key"] == "sk-ant-explicit"
+
+
+def test_resolve_rejects_concatenated_file(home):
+    (home / ".dichtat").mkdir()
+    config.api_key_file().write_text("sk-ant-aaa" * 25, encoding="utf-8")
+    with pytest.raises(RuntimeError) as e:
+        config.resolve_api_key()
+    assert "sk-ant-aaa" not in str(e.value)

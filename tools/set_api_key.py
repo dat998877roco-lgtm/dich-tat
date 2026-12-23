@@ -14,7 +14,14 @@ import argparse
 import getpass
 import sys
 
-from dichtat.config import ENV_API_KEY, api_key_file, delete_api_key, resolve_api_key, save_api_key
+from dichtat.config import (
+    ENV_API_KEY,
+    KEY_PREFIX,
+    api_key_file,
+    delete_api_key,
+    resolve_api_key,
+    save_api_key,
+)
 
 
 def _masked(key: str) -> str:
@@ -29,7 +36,11 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.check:
-        key = resolve_api_key()
+        try:
+            key = resolve_api_key()
+        except RuntimeError as e:
+            print(e)
+            return 1
         if key:
             print(f"Đã có key: {_masked(key)}")
             return 0
@@ -40,11 +51,12 @@ def main() -> int:
         print("Đã xoá key." if delete_api_key() else "Không có tệp key để xoá.")
         return 0
 
-    key = getpass.getpass("Dán API key (không hiện khi gõ), rồi Enter: ").strip()
+    print("Dán key MỘT lần (chuột phải hoặc Ctrl+V). Ô nhập không hiện gì là bình thường.")
+    key = getpass.getpass("Dán xong bấm Enter: ").strip()
     if not key:
         print("Không nhập gì, giữ nguyên.")
         return 1
-    if not key.startswith("sk-ant-"):
+    if not key.startswith(KEY_PREFIX):
         print("Cảnh báo: key Anthropic thường bắt đầu bằng 'sk-ant-'. Vẫn lưu.")
     try:
         path = save_api_key(key)
