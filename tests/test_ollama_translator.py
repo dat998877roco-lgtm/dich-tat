@@ -125,9 +125,9 @@ def test_timeout(ollama):
 def test_not_running():
     srv = FakeOllama()
     url = srv.url
-    srv.close()  # cổng không còn ai nghe: giống Ollama chưa mở
+    srv.close()  # cổng không còn ai nghe: giống Ollama chưa mở (Windows mất ~2 s để từ chối)
     with pytest.raises(TranslationError, match="Chưa mở Ollama") as e:
-        OllamaTranslator(base_url=url, timeout_s=2).translate(SEGS, CTX)
+        OllamaTranslator(base_url=url, timeout_s=10).translate(SEGS, CTX)
     assert e.value.retryable
 
 
