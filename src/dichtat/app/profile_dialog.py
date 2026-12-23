@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QMenu,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -170,11 +171,14 @@ class ProfileDialog(QDialog):
         # --- thông tin chung ---
         self.name = QLineEdit()
         self.name.setMaxLength(MAX_NAME_LEN)
+        self.name.textEdited.connect(self._rename_item)
         self.exes = QLineEdit()
         self.exes.setPlaceholderText("vd: GenshinImpact.exe, cách nhau bằng dấu phẩy")
-        self.pick_exe = QComboBox()
-        self.pick_exe.addItem("Lấy từ cửa sổ đang mở...", "")
-        self.pick_exe.activated.connect(self._pick_window)
+        # Nút có menu: menu đọc danh sách cửa sổ ngay lúc bấm và tự rộng theo tên dài nhất.
+        self.pick_exe = QPushButton("Lấy từ cửa sổ đang mở")
+        self.pick_menu = QMenu(self.pick_exe)
+        self.pick_menu.aboutToShow.connect(self._fill_window_menu)
+        self.pick_exe.setMenu(self.pick_menu)
         exe_row = QHBoxLayout()
         exe_row.addWidget(self.exes, 1)
         exe_row.addWidget(self.pick_exe)
@@ -329,23 +333,29 @@ class ProfileDialog(QDialog):
         if item is not None:
             item.setText(self._profiles[row].name or "(chưa đặt tên)")
 
-    def _pick_window(self, index: int) -> None:
-        if index == 0:  # dòng đầu: đọc lại danh sách cửa sổ đang mở
-            self.pick_exe.clear()
-            self.pick_exe.addItem("Lấy từ cửa sổ đang mở...", "")
-            windows = self._list_windows()
-            for title, exe in windows:
-                self.pick_exe.addItem(f"{exe}  ({title[:40]})", exe)
-            if not windows:
-                self.error.setText("Không đọc được danh sách cửa sổ. Gõ tên file .exe bằng tay.")
-            else:
-                self.pick_exe.showPopup()
+    def _rename_item(self, text: str) -> None:
+        item = self.list.item(self._row) if self._row >= 0 else None
+        if item is not None:
+            item.setText(text.strip() or "(chưa đặt tên)")
+
+    def _fill_window_menu(self) -> None:
+        self.pick_menu.clear()
+        windows = self._list_windows()
+        if not windows:
+            action = self.pick_menu.addAction(
+                "Không đọc được cửa sổ nào, gõ tên file .exe bằng tay"
+            )
+            action.setEnabled(False)
             return
-        exe = self.pick_exe.itemData(index)
+        for title, exe in windows:
+            short = title if len(title) <= 60 else title[:57] + "..."
+            action = self.pick_menu.addAction(f"{exe}   -   {short}")
+            action.triggered.connect(lambda _=False, e=exe: self.add_exe(e))
+
+    def add_exe(self, exe: str) -> None:
         current = [e.strip() for e in self.exes.text().split(",") if e.strip()]
         if exe and normalize_exe(exe) not in {normalize_exe(e) for e in current}:
-            self.exes.setText(", ".join([*current, exe]))
-        self.pick_exe.setCurrentIndex(0)
+            self.exes.setText(", ".join([*current, normalize_exe(exe)]))
 
     # ----- lưu -----
     def validate(self) -> str | None:

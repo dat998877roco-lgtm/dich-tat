@@ -224,9 +224,34 @@ def process_exe_name(pid: int) -> str:
         kernel32.CloseHandle(handle)
 
 
+_UWP_HOST = "applicationframehost.exe"
+
+
 def window_exe_name(hwnd: int) -> str:
-    """Tên file .exe của chương trình sở hữu cửa sổ, vd 'genshinimpact.exe'."""
-    return process_exe_name(window_pid(hwnd))
+    """Tên file .exe của chương trình sở hữu cửa sổ, vd 'genshinimpact.exe'.
+
+    App/game tải từ Microsoft Store chạy trong khung của applicationframehost.exe: khi đó lấy
+    tên file của cửa sổ con thuộc tiến trình khác (chính là app/game).
+    """
+    host_pid = window_pid(hwnd)
+    exe = process_exe_name(host_pid)
+    if exe != _UWP_HOST:
+        return exe
+    user32 = _user32()
+    found: list[str] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _cb(child, _lparam):  # noqa: ANN001
+        pid = window_pid(int(child))
+        if pid and pid != host_pid:
+            name = process_exe_name(pid)
+            if name:
+                found.append(name)
+                return False  # dừng duyệt
+        return True
+
+    user32.EnumChildWindows(wintypes.HWND(hwnd), _cb, 0)
+    return found[0] if found else exe
 
 
 def client_rect(hwnd: int) -> Rect:

@@ -11,6 +11,7 @@ vài trăm dòng mỗi khung hình.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -31,6 +32,15 @@ def _is_cjk_char(ch: str) -> bool:
     )
 
 
+# OCR hay tách dấu câu khỏi chữ ("traveler ."): nối lại. Chỉ khi sau dấu là hết câu/khoảng trắng
+# để không đụng tới số thập phân, giờ (1.5, 10:30) hay dấu ba chấm đầu câu.
+_SPACE_BEFORE_PUNCT = re.compile(r"(?<=[^\s\d]) +([.,!?;:]+)(?=\s|$)")
+
+
+def tidy_punctuation(text: str) -> str:
+    return _SPACE_BEFORE_PUNCT.sub(r"\1", text)
+
+
 def join_lines(lines: Sequence[str], lang: str | None = None) -> str:
     """Nối các dòng thành một đoạn. Tiếng Trung/Nhật nối liền, còn lại nối bằng dấu cách."""
     parts = [line.strip() for line in lines if line and line.strip()]
@@ -48,7 +58,46 @@ def join_lines(lines: Sequence[str], lang: str | None = None) -> str:
             out = out + part
         else:
             out += " " + part
-    return out
+    return tidy_punctuation(out)
+
+
+def merge_row_fragments(lines: Sequence[OcrLine], max_gap_ratio: float = 1.5) -> list[OcrLine]:
+    """Gộp các mẩu nằm cùng một hàng, sát nhau thành một dòng.
+
+    OCR đôi khi cắt một dòng thành nhiều mẩu khi chữ thưa (font đều nét như Notepad,
+    giãn chữ trong game): "Hello there," | "traveler.". Hai mẩu được gộp khi chồng nhau
+    theo chiều dọc ít nhất một nửa chiều cao, cao gần bằng nhau và cách nhau theo chiều
+    ngang không quá max_gap_ratio lần chiều cao chữ (các cột giao diện cách xa hơn thế).
+    """
+    rows = sorted(lines, key=lambda ln: (ln.rect.x, ln.rect.y))
+    merged: list[OcrLine] = []
+    for line in rows:
+        cur = line.rect
+        target = None
+        for i, prev_line in enumerate(merged):
+            prev = prev_line.rect
+            ref_h = max(1, min(prev.h, cur.h))
+            v_overlap = min(prev.bottom, cur.bottom) - max(prev.y, cur.y)
+            h_gap = cur.x - prev.right
+            if (
+                v_overlap >= 0.5 * ref_h
+                and max(prev.h, cur.h) <= 1.6 * ref_h
+                and -0.5 * ref_h <= h_gap <= max_gap_ratio * ref_h
+            ):
+                target = i
+                break
+        if target is None:
+            merged.append(line)
+        else:
+            prev_line = merged[target]
+            joined = join_lines([prev_line.text, line.text], prev_line.lang or line.lang)
+            merged[target] = OcrLine(
+                joined,
+                prev_line.rect.union(cur),
+                confidence=min(prev_line.confidence, line.confidence),
+                lang=prev_line.lang or line.lang,
+            )
+    return merged
 
 
 @dataclass(slots=True)
@@ -85,7 +134,7 @@ def group_lines(
 ) -> list[TextBlock]:
     """Gom dòng thành khối, trả về theo thứ tự đọc (trên xuống, trái sang phải)."""
     sorted_lines = sorted(
-        (ln for ln in lines if ln.text.strip()),
+        merge_row_fragments([ln for ln in lines if ln.text.strip()]),
         key=lambda ln: (ln.rect.y, ln.rect.x),
     )
     blocks: list[_OpenBlock] = []

@@ -49,6 +49,11 @@ def build_system_prompt(ctx: TranslationContext) -> str:
         parts.append(
             "XƯNG HÔ: dùng cách xưng hô sau cho lời thoại giữa các nhân vật, giữ thống nhất: "
             + ctx.address.strip()
+            + "\nTừ dùng để GỌI người nghe cho biết vai vế của người nghe: gọi người nghe là "
+            '"Brother", "哥", "형" thì người nghe là bậc anh (huynh/anh), người nói là em '
+            '(đệ/em); gọi "Sister", "姐" thì người nghe là tỷ/chị. Ví dụ với "huynh - đệ": '
+            '"Brother, I will protect you." là "Huynh, đệ sẽ bảo vệ huynh.", không phải '
+            '"Đệ, ta sẽ bảo vệ đệ."'
         )
     if ctx.glossary:
         lines = [f"- {src} => {dst}" for src, dst in sorted(ctx.glossary.items())]

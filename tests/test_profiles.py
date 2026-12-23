@@ -205,7 +205,6 @@ def test_dialog_add_edit_save(dialogs, tmp_path):
     dlg2.glossary.table.selectRow(0)
     dlg2.glossary.remove_selected()
     dlg2.name.setText("Tiên Kiếm Kỳ Hiệp")
-    assert dlg2.list.item(0).text() == "Tiên Kiếm"  # danh sách đổi khi rời form
     dlg2._save()
     (p,) = store.load_all()
     assert p.name == "Tiên Kiếm Kỳ Hiệp" and p.glossary == {}
@@ -248,25 +247,30 @@ def test_dialog_pick_running_window(dialogs, tmp_path):
     dlg = make_dialog(
         dialogs,
         ProfileStore(tmp_path),
-        list_windows=lambda: [("Genshin Impact", "genshinimpact.exe"), ("Pal", "pal.exe")],
+        list_windows=lambda: [("Genshin Impact", "genshinimpact.exe"), ("Pal " * 30, "pal.exe")],
     )
     dlg.add_profile()
-    dlg.pick_exe.hidePopup()
-    dlg._pick_window(0)  # đọc danh sách cửa sổ
-    dlg.pick_exe.hidePopup()
-    assert dlg.pick_exe.count() == 3
-    dlg._pick_window(2)
-    dlg._pick_window(0)
-    dlg.pick_exe.hidePopup()
-    dlg._pick_window(2)  # chọn lại: không thêm trùng
-    dlg._pick_window(0)
-    dlg.pick_exe.hidePopup()
-    dlg._pick_window(1)
+    dlg._fill_window_menu()  # bấm nút: menu đọc danh sách ngay, không phải bấm hai lần
+    actions = dlg.pick_menu.actions()
+    assert len(actions) == 2 and actions[1].text().endswith("...")  # tiêu đề dài được rút gọn
+    actions[1].trigger()
+    actions[1].trigger()  # chọn lại: không thêm trùng
+    actions[0].trigger()
     assert dlg.exes.text() == "pal.exe, genshinimpact.exe"
     empty = make_dialog(dialogs, ProfileStore(tmp_path), list_windows=lambda: [])
     empty.add_profile()
-    empty._pick_window(0)
-    assert "Gõ tên file .exe" in empty.error.text()
+    empty._fill_window_menu()
+    (only,) = empty.pick_menu.actions()
+    assert not only.isEnabled() and "gõ tên file .exe" in only.text()
+
+
+def test_dialog_list_follows_name_while_typing(dialogs, tmp_path):
+    dlg = make_dialog(dialogs, ProfileStore(tmp_path))
+    dlg.add_profile()
+    dlg.name.textEdited.emit("Notepad thử")
+    assert dlg.list.item(0).text() == "Notepad thử"
+    dlg.name.textEdited.emit("  ")
+    assert dlg.list.item(0).text() == "(chưa đặt tên)"
 
 
 class ExeApi:

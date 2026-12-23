@@ -39,3 +39,29 @@ def test_join_cjk_without_spaces_and_keep_line_end_hyphen():
 
 def test_empty_lines_ignored():
     assert group_lines([line("   ", 0, 0)]) == []
+
+
+def test_merge_row_fragments_joins_wide_spaced_line():
+    from dichtat.core.grouping import merge_row_fragments
+
+    # Notepad, font đều nét: OCR cắt "Hello there, traveler." làm hai mẩu cùng hàng
+    a = OcrLine("Hello there,", Rect(10, 10, 130, 20))
+    b = OcrLine("traveler .", Rect(160, 11, 100, 20))
+    far = OcrLine("HP 100", Rect(400, 10, 60, 20))  # cột khác, cách xa: giữ riêng
+    below = OcrLine("Quest accepted", Rect(10, 40, 150, 20))
+    out = merge_row_fragments([b, far, below, a])
+    texts = sorted(ln.text for ln in out)
+    assert texts == ["HP 100", "Hello there, traveler.", "Quest accepted"]
+    merged = next(ln for ln in out if ln.text.startswith("Hello"))
+    assert merged.rect == Rect(10, 10, 250, 21)
+    blocks = group_lines([b, a, below])
+    assert blocks[0].text == "Hello there, traveler. Quest accepted"
+
+
+def test_tidy_punctuation():
+    from dichtat.core.grouping import tidy_punctuation
+
+    assert tidy_punctuation("traveler . Next , please !") == "traveler. Next, please!"
+    assert tidy_punctuation("Wait ... what ?") == "Wait... what?"
+    assert tidy_punctuation("x 1.5 and 10 : 30") == "x 1.5 and 10 : 30"  # số giữ nguyên
+    assert tidy_punctuation(".start") == ".start"
