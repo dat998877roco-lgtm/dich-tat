@@ -157,7 +157,9 @@ def build_translator(name: str, settings: Settings) -> Translator:
     if name == "gemini":
         from dichtat.engines.translate.gemini import GeminiTranslator
 
-        return GeminiTranslator(model=settings.gemini_model)
+        return GeminiTranslator(
+            model=settings.gemini_model, fallback_model=settings.gemini_fallback_model
+        )
     raise TranslationError(f"Bộ dịch không hỗ trợ: {name}")
 
 
@@ -352,12 +354,17 @@ class SnipController(QObject):
         return self._window_on
 
     def start_window(self, hwnd: int | None = None) -> bool:
-        """Bắt đầu dịch cả cửa sổ. hwnd=None: lấy cửa sổ đang được chọn (game)."""
+        """Bắt đầu dịch cả cửa sổ.
+
+        hwnd=None: lấy cửa sổ đang được chọn (game), trừ cửa sổ của chính app.
+        hwnd cho sẵn (bài thử e2e): dùng đúng cửa sổ đó.
+        """
         self._countdown_token += 1
         api = self.window_scanner.api
         try:
+            picked = hwnd is None
             hwnd = hwnd or api.foreground_window()
-            own = bool(hwnd) and api.is_own(hwnd)
+            own = picked and bool(hwnd) and api.is_own(hwnd)
             title = api.title(hwnd) if hwnd else ""
         except OSError as e:
             log.exception("Không đọc được cửa sổ đang chọn")
@@ -365,6 +372,7 @@ class SnipController(QObject):
             self.window_toggled.emit(False)
             return False
         if not hwnd or own:
+            log.info("Không bật dịch cả cửa sổ: cửa sổ đang chọn %s", "của app" if own else "trống")
             self.status.emit(
                 f"Chuyển vào cửa sổ game rồi bấm {format_hotkey(self.settings.hotkey_window)}."
             )
@@ -424,11 +432,17 @@ class SnipController(QObject):
         else:
             self.overlay.hide()  # đang ở cửa sổ khác: không che lên nó
 
-    def _on_window_notice(self, text: str, error: bool) -> None:
+    def window_notice_text(self) -> str | None:
+        notice = self._window_notice
+        return notice[0] if notice is not None else None
+
+    def _on_window_notice(self, text: str, show_on_game: bool) -> None:
         if not self._window_on:
             return
         self.status.emit(text)
-        self._window_notice = (text, error, time.monotonic() + 5.0)
+        if not show_on_game:
+            return
+        self._window_notice = (text, True, time.monotonic() + 5.0)
         self._render_window()
         QTimer.singleShot(5100, self._render_window)
 

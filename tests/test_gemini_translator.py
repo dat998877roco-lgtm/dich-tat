@@ -148,3 +148,68 @@ def test_missing_key(tmp_path, monkeypatch):
         GeminiTranslator()
     with pytest.raises(ValueError):
         GeminiTranslator(client=client_with(), thinking_level="huge")
+
+
+class SequenceModels:
+    """Lần lượt trả lỗi hoặc phản hồi theo danh sách, ghi lại model được gọi."""
+
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.models = []
+
+    def generate_content(self, model, contents, config):
+        self.models.append(model)
+        out = self.outcomes.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+
+def _busy():
+    return errors.ServerError(
+        503, {"error": {"code": 503, "message": "x", "status": "UNAVAILABLE"}}
+    )
+
+
+def test_fallback_model_on_server_busy():
+    ok = ok_response({"translations": [{"id": 0, "text": "Xin chào"}, {"id": 1, "text": "Nhận"}]})
+    m = SequenceModels([_busy(), ok])
+    tr = GeminiTranslator(client=SimpleNamespace(models=m), model="a", fallback_model="b")
+    assert tr.translate(SEGS, CTX) == {0: "Xin chào", 1: "Nhận"}
+    assert m.models == ["a", "b"]
+    assert tr.model_id == "gemini:a"  # cache vẫn theo model chính
+
+    # Cả hai đều bận: báo lỗi bận, thử lại được
+    m2 = SequenceModels([_busy(), _busy()])
+    tr2 = GeminiTranslator(client=SimpleNamespace(models=m2), model="a", fallback_model="b")
+    with pytest.raises(TranslationError) as e:
+        tr2.translate(SEGS, CTX)
+    assert e.value.server_busy and e.value.retryable and m2.models == ["a", "b"]
+
+
+def test_no_fallback_on_quota_or_timeout():
+    quota = errors.ClientError(
+        429,
+        {"error": {"code": 429, "message": "Please retry in 9s.", "status": "RESOURCE_EXHAUSTED"}},
+    )
+    m = SequenceModels([quota])
+    tr = GeminiTranslator(client=SimpleNamespace(models=m), model="a", fallback_model="b")
+    with pytest.raises(TranslationError) as e:
+        tr.translate(SEGS, CTX)
+    assert m.models == ["a"] and e.value.retry_after_s == 9.0
+
+    class ReadTimeout(Exception):
+        pass
+
+    m2 = SequenceModels([ReadTimeout()])
+    tr2 = GeminiTranslator(client=SimpleNamespace(models=m2), model="a", fallback_model="b")
+    with pytest.raises(TranslationError, match="thời gian"):
+        tr2.translate(SEGS, CTX)
+    assert m2.models == ["a"]
+    # Không đặt model dự phòng, hoặc trùng model chính: không thử lại
+    m3 = SequenceModels([_busy()])
+    with pytest.raises(TranslationError):
+        GeminiTranslator(
+            client=SimpleNamespace(models=m3), model="a", fallback_model="a"
+        ).translate(SEGS, CTX)
+    assert m3.models == ["a"]

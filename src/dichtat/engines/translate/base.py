@@ -18,11 +18,13 @@ class TranslationError(Exception):
         retryable: bool = False,
         retry_after_s: float | None = None,
         daily_quota: bool = False,
+        server_busy: bool = False,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.retry_after_s = retry_after_s  # máy chủ báo nên đợi bao lâu (nếu có)
         self.daily_quota = daily_quota  # hết hạn mức trong ngày: gọi lại vô ích tới hôm sau
+        self.server_busy = server_busy  # máy chủ quá tải/lỗi tạm (5xx): thử lại sớm được
 
 
 @runtime_checkable

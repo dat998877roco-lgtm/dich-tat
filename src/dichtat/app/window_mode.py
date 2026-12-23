@@ -50,6 +50,8 @@ class RateGate:
     - Hai lượt gọi cách nhau ít nhất `min_interval_s` (mặc định 4 s, tức tối đa 15 lượt/phút).
     - Máy chủ báo quá giới hạn (429): đợi theo số giây máy chủ đề nghị, không có thì lùi
       dần 15 s, 30 s, 60 s... tối đa `backoff_max_s`.
+    - Máy chủ bận (503) hoặc mất mạng: lùi ngắn hơn, 3 s, 6 s, 12 s... (bộ dịch đã thử
+      model dự phòng trước khi báo lỗi).
     - Hết lượt trong ngày hoặc lỗi không thử lại được (sai key): dừng gọi tới khi `reset()`.
     """
 
@@ -58,12 +60,14 @@ class RateGate:
         min_interval_s: float = 4.0,
         backoff_start_s: float = 15.0,
         backoff_max_s: float = 300.0,
+        busy_backoff_start_s: float = 3.0,
     ) -> None:
         if min_interval_s < 0 or backoff_start_s <= 0 or backoff_max_s < backoff_start_s:
             raise ValueError("Thông số RateGate không hợp lệ")
         self.min_interval_s = min_interval_s
         self._backoff_start = backoff_start_s
         self._backoff_max = backoff_max_s
+        self._busy_start = busy_backoff_start_s
         self.reset()
 
     def reset(self) -> None:
@@ -87,6 +91,10 @@ class RateGate:
     def on_success(self) -> None:
         self._failures = 0
 
+    @property
+    def failures(self) -> int:
+        return self._failures
+
     def on_error(self, now: float, error: TranslationError) -> float:
         """Ghi nhận lỗi, trả về số giây sẽ đợi trước lượt sau (vô cực nếu dừng hẳn)."""
         if error.daily_quota or not error.retryable:
@@ -96,7 +104,8 @@ class RateGate:
         if error.retry_after_s is not None and error.retry_after_s > 0:
             delay = min(self._backoff_max, error.retry_after_s + 1.0)
         else:
-            delay = min(self._backoff_max, self._backoff_start * 2 ** (self._failures - 1))
+            start = self._busy_start if error.server_busy else self._backoff_start
+            delay = min(self._backoff_max, start * 2 ** (self._failures - 1))
         self._not_before = now + delay
         return delay
 
@@ -214,7 +223,9 @@ class RegionView:
 class WindowScanner(QObject):
     regions_changed = Signal()
     active_changed = Signal(bool)  # game đang được chọn (đang quét) hay không
-    notice = Signal(str, bool)  # (thông báo, là lỗi)
+    # (thông báo, có nên hiện đè lên game). Lỗi tạm thời (máy chủ bận một lần) chỉ báo ở
+    # cửa sổ app; chỉ hiện lên game khi dừng hẳn hoặc lỗi lặp lại nhiều lần.
+    notice = Signal(str, bool)
     finished = Signal(str)  # tự dừng, kèm lý do
 
     def __init__(
@@ -425,7 +436,7 @@ class WindowScanner(QObject):
                 timeout = self._translate_step(service, ctx, stop)
             except Exception as e:  # noqa: BLE001
                 log.exception("Dịch cả cửa sổ lỗi")
-                self.notice.emit(f"Lỗi dịch: {e}", True)
+                self.notice.emit(f"Lỗi dịch: {e}", False)
                 timeout = 5.0
 
     def _translate_step(
@@ -465,7 +476,8 @@ class WindowScanner(QObject):
             delay = self.gate.on_error(self._clock(), e)
             log.warning("Dịch cả cửa sổ lỗi: %s (đợi %s s)", e, delay)
             if not stop.is_set():
-                self.notice.emit(str(e), True)
+                serious = math.isinf(delay) or self.gate.failures >= 3
+                self.notice.emit(str(e), serious)
             return 1.0
         self.gate.on_success()
         ok = [t for t in results if self._tracker.accept(t)]

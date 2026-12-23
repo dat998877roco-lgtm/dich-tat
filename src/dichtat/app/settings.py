@@ -33,6 +33,7 @@ class Settings:
     pin_result: bool = True
     translator: str = "gemini"  # "gemini" | "mock"
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_model: str = "gemini-3.1-flash-lite"  # dùng khi model chính báo bận
     auto_translate: bool = True
     last_region: Rect | None = field(default=None)
 

@@ -192,6 +192,11 @@ def test_rate_gate_spacing_backoff_and_block():
     g2 = RateGate(min_interval_s=0, backoff_start_s=15.0, backoff_max_s=60.0)
     delays = [g2.on_error(0.0, TranslationError("x", retryable=True)) for _ in range(4)]
     assert delays == [15.0, 30.0, 60.0, 60.0]
+    # Máy chủ bận (503): lùi ngắn 3, 6, 12
+    g4 = RateGate(min_interval_s=0)
+    busy = TranslationError("bận", retryable=True, server_busy=True)
+    assert [g4.on_error(0.0, busy) for _ in range(3)] == [3.0, 6.0, 12.0]
+    assert g4.failures == 3
     g2.on_success()
     assert g2.on_error(0.0, TranslationError("x", retryable=True)) == 15.0
 
@@ -354,7 +359,8 @@ def test_scanner_backs_off_on_429_without_losing_text(qapp):
     try:
         assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
         assert len(tr.calls) == 2  # lần 429 không tính là đã thử, lần sau dịch được
-        assert notices and notices[0] == ("quá nhanh", True)
+        # Lỗi tạm thời lần đầu: chỉ báo ở cửa sổ app, không hiện đè lên game
+        assert notices and notices[0] == ("quá nhanh", False)
     finally:
         scanner.stop()
 
@@ -435,6 +441,13 @@ def test_controller_window_mode(qapp):
         assert wait(qapp, lambda: not ctrl.overlay.isVisible())
         api.fg = api.hwnd
         assert wait(qapp, lambda: ctrl.overlay.isVisible() and shown())
+
+        # hwnd cho sẵn (bài thử e2e dựng cửa sổ mẫu trong chính app): được bật
+        ctrl.stop_window()
+        assert ctrl.start_window(api.own) and ctrl.window_mode
+        ctrl.stop_window()
+        ctrl.toggle_window()
+        assert wait(qapp, shown)
 
         # Chọn vùng thủ công thì tắt chế độ cả cửa sổ
         ctrl.select_region()

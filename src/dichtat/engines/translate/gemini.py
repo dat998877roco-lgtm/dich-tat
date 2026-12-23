@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 # Theo trang "Latest Gemini models" (aistudio.google.com/docs/latest-model, đọc 23/12/2026):
 # gemini-3.5-flash-lite là lựa chọn nhanh nhất, chi phí thấp. Đã chạy được với key miễn phí (23/12).
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+# Model dự phòng khi model chính báo bận (503). Đã chạy được với key miễn phí (23/12).
+DEFAULT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
 THINKING_LEVELS = ("minimal", "low", "medium", "high")
 
 
@@ -86,7 +88,9 @@ def map_api_error(
             f"Không tìm thấy model {model}. Chạy tools/check_gemini.py để xem model dùng được."
         )
     if code >= 500:
-        return TranslationError(f"Máy chủ Gemini lỗi ({code}), thử lại sau.", retryable=True)
+        return TranslationError(
+            f"Máy chủ Gemini lỗi ({code}), thử lại sau.", retryable=True, server_busy=True
+        )
     detail = (message or status or "").strip()
     return TranslationError(f"Lỗi Gemini ({code}){': ' + detail if detail else ''}.")
 
@@ -99,10 +103,12 @@ class GeminiTranslator:
         timeout_s: float = 20.0,
         thinking_level: str | None = None,
         client: Any = None,
+        fallback_model: str | None = None,
     ) -> None:
         if thinking_level is not None and thinking_level not in THINKING_LEVELS:
             raise ValueError(f"thinking_level không hợp lệ: {thinking_level}")
         self._model = model
+        self._fallback = fallback_model if fallback_model and fallback_model != model else None
         self._thinking_level = thinking_level
         self.last_usage: dict[str, int] = {}
         if client is None:
@@ -137,26 +143,52 @@ class GeminiTranslator:
         )
 
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
+        """Dịch bằng model chính; model chính báo bận (5xx) thì thử ngay model dự phòng.
+
+        Bản dịch của model dự phòng vẫn ghi cache dưới tên model chính: cùng prompt,
+        chất lượng gần nhau, và người dùng không phải dịch lại khi model chính hết bận.
+        """
         if not segments:
             return {}
+        try:
+            return self._translate_with(self._model, segments, ctx)
+        except TranslationError as e:
+            from google.genai import errors
+
+            # Chỉ khi máy chủ trả 5xx; mất mạng/quá giờ thì model khác cũng không cứu được.
+            if not (e.server_busy and self._fallback and isinstance(e.__cause__, errors.APIError)):
+                raise
+            log.warning("%s báo bận, thử model dự phòng %s", self._model, self._fallback)
+            try:
+                return self._translate_with(self._fallback, segments, ctx)
+            except TranslationError as e2:
+                raise e2 from e
+
+    def _translate_with(
+        self, model: str, segments: Sequence[Segment], ctx: TranslationContext
+    ) -> dict[int, str]:
         from google.genai import errors
 
         try:
             response = self._client.models.generate_content(
-                model=self._model,
+                model=model,
                 contents=build_user_message(segments, ctx),
                 config=self._config(ctx),
             )
         except errors.APIError as e:
             raise map_api_error(
-                int(e.code or 0), e.status, e.message, self._model, getattr(e, "details", None)
+                int(e.code or 0), e.status, e.message, model, getattr(e, "details", None)
             ) from e
         except Exception as e:  # lỗi mạng của httpx/requests: không phụ thuộc thư viện cụ thể
             name = type(e).__name__.lower()
             if "timeout" in name:
-                raise TranslationError("Dịch quá thời gian chờ.", retryable=True) from e
+                raise TranslationError(
+                    "Dịch quá thời gian chờ.", retryable=True, server_busy=True
+                ) from e
             if any(s in name for s in ("connect", "network", "transport", "protocol")):
-                raise TranslationError("Không kết nối được máy chủ Gemini.", retryable=True) from e
+                raise TranslationError(
+                    "Không kết nối được máy chủ Gemini.", retryable=True, server_busy=True
+                ) from e
             raise
 
         text = _response_text(response)

@@ -268,7 +268,13 @@ def _e2e_window_mode(app: QApplication, controller, r: _Report) -> None:  # noqa
     r.check("[cả cửa sổ] Bật chế độ dịch cả cửa sổ", started)
 
     def items() -> list:
-        return [it for it in controller.overlay._items if not it.text.startswith("Lỗi")]
+        """Khung bản dịch thật, bỏ khung thông báo lỗi (nếu có)."""
+        notice = controller.window_notice_text()
+        return [
+            it
+            for it in controller.overlay._items
+            if it.text != notice and not it.text.startswith(("Lỗi", "Máy chủ", "Hết lượt"))
+        ]
 
     got = wait_until(app, lambda: len(items()) >= 2, 20000)
     first_ms = (time.perf_counter() - t0) * 1000

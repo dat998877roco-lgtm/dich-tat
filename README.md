@@ -54,7 +54,7 @@ bộ nhớ, không gọi API.
 | Dịch cả cửa sổ game (tự quét, giãn nhịp gọi Gemini, lùi lại khi 429) | `app/window_mode.py` | Có, unit test offscreen. **Chưa chạy trên Windows** |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 141 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 128 test + 1 bỏ qua ở commit 6a6a88a.
+Kết quả gần nhất: 143 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 128 test + 1 bỏ qua ở commit 6a6a88a.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây
