@@ -33,7 +33,13 @@ from PySide6.QtWidgets import (
 )
 
 from dichtat.app.key_dialog import KeyDialog, key_status
-from dichtat.app.ocr_worker import OcrResult, OcrWorker, TranslateResult, WorkerThread
+from dichtat.app.ocr_worker import (
+    OcrResult,
+    OcrWorker,
+    TranslateQueue,
+    TranslateResult,
+    WorkerThread,
+)
 from dichtat.app.overlay_items import ChangeWatcher, build_overlay_items, frame_signature
 from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
@@ -163,8 +169,6 @@ class SnipController(QObject):
     overlay_toggled = Signal(bool)
     watch_toggled = Signal(bool)
     _ocr_requested = Signal(int, object, str)
-    _translate_requested = Signal(int, str, str, str)
-    _reset_requested = Signal()
 
     def __init__(
         self,
@@ -207,8 +211,7 @@ class SnipController(QObject):
         self._workers = WorkerThread(OcrWorker(ocr_factory, tr_factory, db_factory))
         w = self._workers.worker
         self._ocr_requested.connect(w.recognize)
-        self._translate_requested.connect(w.translate)
-        self._reset_requested.connect(w.reset_translators)
+        self._translations = TranslateQueue(w)
         w.ocr_done.connect(self._on_ocr_done)
         w.ocr_failed.connect(self._on_ocr_failed)
         w.translate_done.connect(self._on_translate_done)
@@ -259,7 +262,7 @@ class SnipController(QObject):
 
     def reset_translators(self) -> None:
         """Sau khi nhập key mới hoặc đổi model."""
-        self._reset_requested.emit()
+        self._translations.reset()
 
     @property
     def watching(self) -> bool:
@@ -310,6 +313,7 @@ class SnipController(QObject):
     def stop(self) -> None:
         self._watch_timer.stop()
         self.selector.cancel()
+        self._translations.stop()
         self._workers.stop()
         self.result.close()
         self.overlay.close()
@@ -375,7 +379,7 @@ class SnipController(QObject):
         self._tr_source = source
         self._tr_id += 1
         self.result.show_translating()
-        self._translate_requested.emit(
+        self._translations.submit(
             self._tr_id, text, self.settings.ocr_lang, self.settings.translator
         )
 

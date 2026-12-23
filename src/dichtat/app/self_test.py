@@ -350,6 +350,39 @@ def run_e2e(app: QApplication, settings: Settings) -> int:
             r.check(f"[{m.name}] Tự đọc lại khi chữ đổi", got)
             controller._clear_overlay()
             label.close()
+
+            # Chữ nhỏ, sáng trên nền tối như hộp thoại game (đi qua nhánh phóng to 2x)
+            small_text = "Press E to talk to the blacksmith. Your sword needs repair."
+            small = QLabel(small_text)
+            small.setWindowFlags(label.windowFlags())
+            small.setStyleSheet("background: #202830; color: #e8e8e8; padding: 10px;")
+            small.setFont(QFont("Segoe UI", 9))
+            small.adjustSize()
+            small.move(
+                m.logical.x + (m.logical.w - small.width()) // 2,
+                m.logical.y + (m.logical.h - small.height()) // 2,
+            )
+            small.show()
+            small.raise_()
+            wait_until(app, lambda: False, 400)
+            sg = small.geometry()
+            a = m.to_physical(sg.x() + 3, sg.y() + 3)
+            b = m.to_physical(sg.x() + sg.width() - 3, sg.y() + sg.height() - 3)
+            controller.result.source.clear()
+            send_hotkey(E2E_HOTKEY_SELECT)
+            if wait_until(app, lambda: controller.selector.active, 2000):
+                wait_until(app, lambda: False, 300)
+                _mouse_drag(app, (round(a[0]), round(a[1])), (round(b[0]), round(b[1])))
+                wait_until(app, lambda: bool(controller.result.source.toPlainText().strip()), 8000)
+            got = controller.result.source.toPlainText()
+            err3 = cer(got.replace("\n", " "), small_text)
+            r.check(
+                f"[{m.name}] Đọc chữ nhỏ 9pt sáng trên nền tối",
+                err3 <= 0.10,
+                f"sai {err3:.1%} ký tự; đọc được: {got!r}",
+            )
+            controller._clear_overlay()
+            small.close()
             wait_until(app, lambda: False, 200)
     finally:
         hotkeys.unregister_all()

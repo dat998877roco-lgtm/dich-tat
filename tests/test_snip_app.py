@@ -427,3 +427,100 @@ def test_watch_needs_region(qapp):
         assert toggles == [False] and not c.watching
     finally:
         c.stop()
+
+
+class SizeAwareOcr:
+    """Ảnh nhỏ: đọc thiếu chữ; ảnh phóng to 2x: đọc đủ (giống chữ game cỡ nhỏ)."""
+
+    name = "size"
+
+    def __init__(self):
+        self.shapes = []
+
+    def recognize(self, image, lang=None):
+        self.shapes.append(image.shape[:2])
+        if image.shape[0] < 100:
+            return [OcrLine("Qu3st", Rect(4, 4, 40, 12))]
+        return [OcrLine("Quest accepted", Rect(8, 8, 120, 24))]
+
+
+def test_recognize_adaptive_upscales_small_text():
+    from dichtat.app.ocr_worker import recognize_adaptive
+
+    ocr = SizeAwareOcr()
+    img = np.zeros((60, 200, 4), dtype=np.uint8)
+    lines = recognize_adaptive(ocr, img, "en")
+    assert ocr.shapes == [(60, 200), (120, 400)]
+    assert [ln.text for ln in lines] == ["Quest accepted"]
+    assert lines[0].rect == Rect(4, 4, 60, 12)  # toạ độ chia lại theo ảnh gốc
+
+    big = StaticOcr()  # dòng cao 20 px: không đọc lại
+    recognize_adaptive(big, img, "en")
+    assert len(big.images) == 1
+
+
+def test_translate_queue_latest_only_and_fast_stop(qapp):
+    import threading
+
+    from dichtat.app.ocr_worker import TranslateQueue
+
+    gate = threading.Event()
+    seen = []
+
+    class SlowWorker:
+        def translate(self, req_id, text, lang, translator):
+            seen.append(req_id)
+            gate.wait(5)
+
+        def reset_translators(self):
+            seen.append("reset")
+
+    q = TranslateQueue(SlowWorker())
+    q.submit(1, "a", "en", "mock")
+    assert wait(qapp, lambda: seen == [1])
+    q.submit(2, "b", "en", "mock")
+    q.reset()
+    q.submit(3, "c", "en", "mock")
+    gate.set()
+    assert wait(qapp, lambda: seen == [1, "reset", 3])  # bỏ yêu cầu 2 đã cũ
+    gate.clear()
+    q.submit(4, "d", "en", "mock")
+    assert wait(qapp, lambda: seen[-1] == 4)
+    t0 = time.perf_counter()
+    q.stop()  # không chờ lời gọi đang chạy
+    assert time.perf_counter() - t0 < 0.1
+    gate.set()
+
+
+def test_controller_stop_does_not_wait_for_slow_translation(qapp):
+    import threading
+
+    from dichtat.app.snip_app import SnipController
+
+    started, release = threading.Event(), threading.Event()
+
+    class Slow:
+        model_id = "slow"
+
+        def translate(self, segments, ctx):
+            started.set()
+            release.wait(10)
+            return {s.region_id: "x" for s in segments}
+
+    m = screen_map(qapp)
+    c = SnipController(
+        qapp,
+        Settings(translator="mock", last_region=Rect(m.physical.x, m.physical.y, 50, 40)),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: StaticOcr(),
+        screen_maps=lambda: [m],
+        save=lambda _s: None,
+        translator_factory=lambda name: Slow(),
+        db_factory=lambda: Database(":memory:"),
+    )
+    c.repeat_region()
+    assert wait(qapp, started.is_set)
+    t0 = time.perf_counter()
+    c.stop()
+    assert time.perf_counter() - t0 < 1.0
+    release.set()

@@ -9,6 +9,8 @@ từ bộ nhớ, không gọi API (đỡ tốn lượt miễn phí).
 from __future__ import annotations
 
 import logging
+import queue
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,7 +19,7 @@ import numpy as np
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from dichtat.core.grouping import group_lines
-from dichtat.core.models import Rect, Segment, TranslationContext
+from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
@@ -74,6 +76,39 @@ def lines_to_result(
     )
 
 
+SMALL_LINE_PX = 18  # dòng thấp hơn mức này: đọc lại ở ảnh phóng to 2 lần
+
+
+def _char_count(lines: list[OcrLine]) -> int:
+    return sum(len(ln.text.strip()) for ln in lines)
+
+
+def recognize_adaptive(engine: OcrEngine, image: np.ndarray, lang: str | None) -> list[OcrLine]:
+    """OCR một lần; nếu chữ nhỏ (chữ game thường 12-16 px) thì đọc lại ở ảnh phóng to 2x.
+
+    Giữ kết quả đọc được nhiều ký tự hơn. Toạ độ luôn theo ảnh gốc.
+    """
+    lines = engine.recognize(image, lang)
+    heights = sorted(ln.rect.h for ln in lines)
+    small = not heights or heights[len(heights) // 2] < SMALL_LINE_PX
+    if not small or max(image.shape[:2]) * 2 > 8000:
+        return lines
+    big = np.repeat(np.repeat(image, 2, axis=0), 2, axis=1)
+    try:
+        big_lines = engine.recognize(big, lang)
+    except Exception:  # noqa: BLE001 - lần đọc thêm lỗi thì giữ kết quả lần đầu
+        log.exception("OCR ảnh phóng to lỗi")
+        return lines
+    if _char_count(big_lines) <= _char_count(lines):
+        return lines
+    out = []
+    for ln in big_lines:
+        r = ln.rect
+        rect = Rect(r.x // 2, r.y // 2, max(1, r.w // 2), max(1, r.h // 2))
+        out.append(OcrLine(ln.text, rect, ln.confidence, ln.lang))
+    return out
+
+
 def split_paragraphs(text: str) -> list[str]:
     return [p.strip() for p in text.replace("\r\n", "\n").split("\n\n") if p.strip()]
 
@@ -107,7 +142,7 @@ class OcrWorker(QObject):
                 self._engine = self._ocr_factory(lang)
                 self._engine_lang = lang
             t0 = time.perf_counter()
-            lines = self._engine.recognize(image, lang)
+            lines = recognize_adaptive(self._engine, image, lang)
             ms = (time.perf_counter() - t0) * 1000
             self.ocr_done.emit(req_id, lines_to_result(lines, lang, ms, image))
         except Exception as e:  # noqa: BLE001 - báo mọi lỗi lên giao diện
@@ -178,6 +213,55 @@ class OcrWorker(QObject):
     def shutdown(self) -> None:
         """Gọi sau khi luồng đã dừng."""
         self._close_engine()
+
+
+class TranslateQueue:
+    """Chạy worker.translate trên một luồng nền riêng (daemon).
+
+    Tách khỏi luồng OCR để lời gọi API chậm (tới vài chục giây) không chặn OCR và
+    không giữ app lại khi thoát: luồng daemon dừng cùng tiến trình. SQLite ở chế độ
+    WAL nên tắt ngang lúc đang ghi cũng không hỏng dữ liệu.
+    """
+
+    _STOP = object()
+    _RESET = object()
+
+    def __init__(self, worker: OcrWorker) -> None:
+        self.worker = worker
+        self._q: queue.Queue = queue.Queue()
+        self._thread = threading.Thread(target=self._loop, name="translate", daemon=True)
+        self._thread.start()
+
+    def submit(self, req_id: int, text: str, lang: str, translator: str) -> None:
+        self._q.put((req_id, text, lang, translator))
+
+    def reset(self) -> None:
+        self._q.put(self._RESET)
+
+    def stop(self) -> None:
+        self._q.put(self._STOP)
+
+    def _loop(self) -> None:
+        while True:
+            job = self._q.get()
+            if job is self._STOP:
+                return
+            if job is self._RESET:
+                self.worker.reset_translators()
+                continue
+            # Chỉ dịch yêu cầu mới nhất: bỏ các yêu cầu cũ còn trong hàng đợi.
+            while True:
+                try:
+                    nxt = self._q.get_nowait()
+                except queue.Empty:
+                    break
+                if nxt is self._STOP:
+                    return
+                if nxt is self._RESET:
+                    self.worker.reset_translators()
+                    continue
+                job = nxt
+            self.worker.translate(*job)
 
 
 class WorkerThread:
