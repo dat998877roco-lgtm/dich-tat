@@ -224,6 +224,7 @@ def main() -> int:
     ap.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     ap.add_argument("--cuda", action="store_true", help="thử thêm faster-whisper trên card NVIDIA")
     args = ap.parse_args()
+    cuda_broken = False
 
     print("Giọng đọc Windows có sẵn:", list_voices())
     tmp = Path(tempfile.mkdtemp(prefix="dichtat-voice-"))
@@ -252,6 +253,8 @@ def main() -> int:
         for size in args.models:
             for device in ["cpu", *(["cuda"] if args.cuda else [])]:
                 for name, audio in (("loopback", x16), ("file gốc", to_16k(*read_wav(src)))):
+                    if device == "cuda" and cuda_broken:
+                        continue
                     try:
                         text, load_s, run_s = whisper(audio, size, None, device)
                         print(
@@ -260,6 +263,11 @@ def main() -> int:
                         )
                     except Exception as e:  # noqa: BLE001
                         print(f"  whisper {size}/{device} ({name}) lỗi: {type(e).__name__}: {e}")
+                        if device == "cuda":
+                            # Laptop 23/12: sau lỗi thiếu cublas64_12.dll, lần gọi CUDA tiếp theo
+                            # trong cùng tiến trình treo vĩnh viễn. Lỗi một lần là bỏ hẳn CUDA.
+                            cuda_broken = True
+                            print("  Bỏ qua các lần thử CUDA còn lại")
         if args.ollama_model:
             try:
                 text, s = ollama_transcribe(x16, args.ollama_model, args.ollama_url)

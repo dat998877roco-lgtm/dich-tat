@@ -107,7 +107,8 @@ class UtteranceSegmenter:
     """Gom khung có tiếng nói thành câu.
 
     - Bắt đầu câu khi xác suất >= `threshold`.
-    - Kết thúc khi im lặng (xác suất < `threshold - 0.15`) liên tục `silence_ms`.
+    - Kết thúc khi im lặng (xác suất < `threshold - 0.15`) liên tục `silence_ms`. 500 ms từng
+      cắt giữa câu (mất "last night" khi giọng đọc ngắt hơi), nên mặc định 700 ms.
     - Câu dài quá `max_s` thì cắt ép (người nói liền mạch, nhạc có lời...).
     - Bỏ câu ngắn hơn `min_speech_ms` (tiếng click, tiếng súng ngắn bị nhận nhầm).
     - Giữ `pad_ms` âm thanh trước khi bắt đầu để không mất âm đầu.
@@ -117,7 +118,7 @@ class UtteranceSegmenter:
         self,
         vad: FrameVad | None = None,
         threshold: float = 0.5,
-        silence_ms: int = 500,
+        silence_ms: int = 700,
         max_s: float = 8.0,
         min_speech_ms: int = 250,
         pad_ms: int = 200,

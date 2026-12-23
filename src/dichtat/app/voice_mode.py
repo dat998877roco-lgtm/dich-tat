@@ -237,7 +237,13 @@ class VoiceTranslator(QObject):
             ms = (time.perf_counter() - t0) * 1000
             if is_hallucination(tr):
                 self.stats["filtered"] += 1
-                log.debug("Bỏ câu nghi bịa: %r (%.0f ms)", tr.text, ms)
+                log.info(
+                    "Bỏ câu nghi bịa: %r (%.1f s, no_speech %.2f, logprob %.2f)",
+                    tr.text,
+                    tr.duration_s,
+                    tr.no_speech_prob,
+                    tr.avg_logprob,
+                )
                 continue
             log.info("Nghe %.1f s -> %r (%s, %.0f ms)", tr.duration_s, tr.text, tr.language, ms)
             line = VoiceLine(self._next_id, tr.text.strip(), tr.language, self._clock())

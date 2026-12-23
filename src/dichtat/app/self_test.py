@@ -752,11 +752,16 @@ def run_voice_test(app: QApplication, settings: Settings) -> int:
             length_s = w.getnframes() / w.getframerate()
         play_end = play_start + length_s
         r.info(f"Đang phát câu mẫu ({length_s:.1f} s)...")
-        wait_until(
-            app,
-            lambda: time.perf_counter() > play_end and len(translated) >= len(VOICE_SAMPLES),
-            int((length_s + 25) * 1000),
-        )
+
+        def settled() -> bool:
+            # VAD có thể cắt câu mẫu thành nhiều câu hơn VOICE_SAMPLES: chờ tới khi hết tiếng
+            # ít nhất 3 s (câu cuối đã nghe xong) và mọi câu đã nghe đều có bản dịch.
+            now = time.perf_counter()
+            last_heard = max((t for _, t in heard.values()), default=play_end)
+            quiet = now > play_end + 3.0 and now > last_heard + 1.0
+            return quiet and bool(heard) and all(i in translated for i in list(heard))
+
+        wait_until(app, settled, int((length_s + 30) * 1000))
     finally:
         winsound.PlaySound(None, 0)
         voice.stop()
@@ -768,6 +773,10 @@ def run_voice_test(app: QApplication, settings: Settings) -> int:
             r.info(f"Dịch: {translated[i][0]}")
     for t in notices:
         r.info(f"Thông báo: {t}")
+    r.info(
+        f"Số câu VAD cắt ra: {voice.stats['utterances']}, bỏ vì nghi bịa: "
+        f"{voice.stats['filtered']}, bỏ vì máy chậm: {voice.stats['dropped_audio']}"
+    )
     if not lines:
         r.check(
             "Nghe được câu nói",
