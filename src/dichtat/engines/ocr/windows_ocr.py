@@ -30,6 +30,14 @@ _CJK_SPACE = re.compile(rf"(?<={_CJK})\s+(?={_CJK})")
 LANG_TAGS = {"en": "en-US", "zh": "zh-Hans-CN", "zh-tw": "zh-Hant-TW", "ja": "ja", "ko": "ko"}
 
 
+def app_lang_from_tag(tag: str) -> str:
+    """Thẻ ngôn ngữ Windows -> mã của app: en-US -> en, zh-Hans-CN -> zh, zh-Hant-TW -> zh-tw."""
+    low = tag.lower()
+    if low.startswith("zh-hant") or low in ("zh-tw", "zh-hk", "zh-mo"):
+        return "zh-tw"
+    return low.split("-")[0]
+
+
 def install_hint(tag: str) -> str:
     return (
         "Chạy PowerShell với quyền Administrator: "

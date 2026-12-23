@@ -1,0 +1,431 @@
+"""Dịch Tất - bản chạy thử S1: phím tắt chọn vùng, chụp, OCR, cửa sổ kết quả.
+
+Chạy:
+    python -m dichtat.app.snip_app               # mở app
+    python -m dichtat.app.snip_app --self-test   # tự kiểm tra rồi thoát (in báo cáo)
+
+Phím tắt mặc định (đổi trong ~/.dichtat/settings.json):
+    Ctrl+Alt+D  chọn vùng mới để đọc chữ
+    Ctrl+Alt+R  đọc lại vùng gần nhất (hữu ích khi hội thoại trong game đổi câu)
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+from collections.abc import Callable
+
+import numpy as np
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from dichtat.app.ocr_worker import OcrResult, OcrWorker, WorkerThread
+from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
+from dichtat.app.settings import Settings, load_settings, save_settings
+from dichtat.config import data_dir
+from dichtat.core.models import Rect
+from dichtat.engines.ocr.base import OcrEngine
+from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey
+from dichtat.render.screens import (
+    QtScreen,
+    ScreenMap,
+    build_screen_maps,
+    crop,
+    physical_rect_to_logical,
+    place_near,
+    screen_containing,
+)
+from dichtat.render.selector import RegionSelector
+
+log = logging.getLogger("dichtat.snip")
+
+# Tên hiển thị cho các thẻ ngôn ngữ OCR thường gặp
+LANG_NAMES = {
+    "en": "Tiếng Anh",
+    "ja": "Tiếng Nhật",
+    "zh": "Tiếng Trung giản thể",
+    "zh-tw": "Tiếng Trung phồn thể",
+    "ko": "Tiếng Hàn",
+    "vi": "Tiếng Việt",
+}
+
+
+# ----------------------------------------------------------------- nền tảng
+
+
+class ScreenGrabber:
+    """Chụp màn hình bằng mss. Chỉ dùng từ luồng giao diện (mss gắn với luồng tạo ra nó)."""
+
+    def __init__(self) -> None:
+        import mss
+
+        self._sct = mss.MSS()
+
+    def virtual_rect(self) -> Rect:
+        m = self._sct.monitors[0]
+        return Rect(m["left"], m["top"], m["width"], m["height"])
+
+    def grab_all(self) -> tuple[np.ndarray, Rect]:
+        rect = self.virtual_rect()
+        return self.grab(rect), rect
+
+    def grab(self, rect: Rect) -> np.ndarray:
+        clip = self.virtual_rect().intersection(rect)
+        if clip is None:
+            raise ValueError("Vùng đã chọn nằm ngoài màn hình (màn hình có thể đã bị rút ra)")
+        shot = self._sct.grab({"left": clip.x, "top": clip.y, "width": clip.w, "height": clip.h})
+        return np.array(shot, dtype=np.uint8)
+
+    def close(self) -> None:
+        self._sct.close()
+
+
+def current_screen_maps(app: QApplication) -> list[ScreenMap]:
+    qt = []
+    for s in app.screens():
+        g = s.geometry()
+        qt.append(
+            QtScreen(s.name(), Rect(g.x(), g.y(), g.width(), g.height()), s.devicePixelRatio())
+        )
+    monitors: list[tuple[str, Rect]] = []
+    if sys.platform == "win32":
+        from dichtat.platform.win32 import list_monitors
+
+        try:
+            monitors = [(m.name, m.rect) for m in list_monitors()]
+        except OSError:
+            log.exception("Không liệt kê được màn hình qua Win32")
+    return build_screen_maps(qt, monitors)
+
+
+def default_ocr_factory(lang: str) -> OcrEngine:
+    from dichtat.engines.ocr.windows_ocr import WindowsOcr
+
+    return WindowsOcr(lang)
+
+
+def available_ocr_langs() -> list[str]:
+    """Mã ngôn ngữ app (en, ja, zh...) mà Windows OCR đang có gói."""
+    if sys.platform != "win32":
+        return ["en"]
+    from dichtat.engines.ocr.windows_ocr import WindowsOcr, app_lang_from_tag
+
+    try:
+        langs = [app_lang_from_tag(t) for t in WindowsOcr.available_languages()]
+    except Exception:  # noqa: BLE001
+        log.exception("Không đọc được danh sách ngôn ngữ OCR")
+        return ["en"]
+    return list(dict.fromkeys(langs)) or ["en"]
+
+
+# ----------------------------------------------------------------- điều khiển
+
+
+class SnipController(QObject):
+    """Nối phím tắt, màn chọn vùng, luồng OCR và cửa sổ kết quả."""
+
+    status = Signal(str)
+    _ocr_requested = Signal(int, object, str)
+    _translate_requested = Signal(int, str, str)
+
+    def __init__(
+        self,
+        app: QApplication,
+        settings: Settings,
+        grabber: ScreenGrabber,
+        ocr_factory: Callable[[str], OcrEngine] = default_ocr_factory,
+        screen_maps: Callable[[], list[ScreenMap]] | None = None,
+        save: Callable[[Settings], None] = save_settings,
+    ) -> None:
+        super().__init__()
+        from dichtat.engines.translate.mock import MockTranslator
+
+        self._app = app
+        self.settings = settings
+        self._grabber = grabber
+        self._screen_maps = screen_maps or (lambda: current_screen_maps(app))
+        self._save = save
+        self._req_id = 0
+        self._tr_id = 0
+        self._region: Rect | None = settings.last_region
+        self._pending_shot: tuple[np.ndarray, Rect] | None = None
+        self._shown_region: Rect = settings.last_region or Rect(0, 0, 0, 0)
+
+        self.selector = RegionSelector(self)
+        self.selector.selected.connect(self._on_selected)
+        self.selector.cancelled.connect(lambda: self.status.emit("Đã huỷ chọn vùng"))
+
+        # Chưa có bộ dịch AI ở bước này: dùng bộ dịch giả để thử luồng.
+        self._workers = WorkerThread(OcrWorker(ocr_factory, MockTranslator))
+        w = self._workers.worker
+        self._ocr_requested.connect(w.recognize)
+        self._translate_requested.connect(w.translate)
+        w.ocr_done.connect(self._on_ocr_done)
+        w.ocr_failed.connect(self._on_ocr_failed)
+        w.translate_done.connect(self._on_translate_done)
+        w.translate_failed.connect(self._on_translate_failed)
+
+        self.result = ResultWindow(pinned=settings.pin_result, translate_label="Dịch thử (giả lập)")
+        self.result.reread_requested.connect(self.repeat_region)
+        self.result.translate_requested.connect(self._translate)
+        self.result.pin_changed.connect(self._on_pin_changed)
+
+    # ----- hành động -----
+    def select_region(self) -> None:
+        if self.selector.active:
+            return
+        try:
+            shot, origin = self._grabber.grab_all()
+            maps = self._screen_maps()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Chụp màn hình lỗi")
+            self.status.emit(f"Không chụp được màn hình: {e}")
+            return
+        self._pending_shot = (shot, origin)
+        self.selector.start(shot, origin, maps)
+        self.status.emit("Kéo chuột để chọn vùng chữ")
+
+    def repeat_region(self) -> None:
+        if self._region is None:
+            self.status.emit("Chưa có vùng nào. Bấm chọn vùng trước.")
+            return
+        try:
+            image = self._grabber.grab(self._region)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Chụp vùng lỗi")
+            self.status.emit(f"Không chụp được vùng cũ: {e}")
+            return
+        self._run_ocr(self._region, image)
+
+    def set_lang(self, lang: str) -> None:
+        if lang and lang != self.settings.ocr_lang:
+            self.settings.ocr_lang = lang
+            self._persist()
+
+    def stop(self) -> None:
+        self.selector.cancel()
+        self._workers.stop()
+        self.result.close()
+
+    # ----- xử lý kết quả -----
+    def _on_selected(self, region: Rect) -> None:
+        shot, origin = self._pending_shot or (None, None)
+        self._pending_shot = None
+        image = crop(shot, origin, region) if shot is not None else None
+        if image is None:
+            self.status.emit("Vùng chọn không hợp lệ")
+            return
+        self._region = region
+        self.settings.last_region = region
+        self._persist()
+        self._run_ocr(region, np.ascontiguousarray(image))
+
+    def _run_ocr(self, region: Rect, image: np.ndarray) -> None:
+        self._req_id += 1
+        self._shown_region = region
+        self.result.show_pending(region)
+        self._show_result_window(region)
+        self.status.emit("Đang đọc chữ...")
+        self._ocr_requested.emit(self._req_id, image, self.settings.ocr_lang)
+
+    def _on_ocr_done(self, req_id: int, result: OcrResult) -> None:
+        if req_id != self._req_id:
+            return  # kết quả cũ, đã có yêu cầu mới hơn
+        self.result.show_result(self._shown_region, result)
+        self.status.emit(f"Đọc xong {result.line_count} dòng trong {result.ms:.0f} ms")
+
+    def _on_ocr_failed(self, req_id: int, message: str) -> None:
+        if req_id != self._req_id:
+            return
+        self.result.show_error(message)
+        self.status.emit(f"OCR lỗi: {message}")
+
+    def _translate(self, text: str) -> None:
+        if not text.strip():
+            self.result.show_translation_error("Không có chữ để dịch")
+            return
+        self._tr_id += 1
+        self.result.show_translating()
+        self._translate_requested.emit(self._tr_id, text, self.settings.ocr_lang)
+
+    def _on_translate_done(self, tr_id: int, text: str) -> None:
+        if tr_id == self._tr_id:
+            self.result.show_translation(text)
+
+    def _on_translate_failed(self, tr_id: int, message: str) -> None:
+        if tr_id == self._tr_id:
+            self.result.show_translation_error(message)
+
+    def _on_pin_changed(self, pinned: bool) -> None:
+        self.settings.pin_result = pinned
+        self._persist()
+
+    def _show_result_window(self, region: Rect) -> None:
+        win = self.result
+        if not win.isVisible():
+            maps = self._screen_maps()
+            logical = physical_rect_to_logical(maps, region)
+            target = screen_containing(maps, region)
+            qscreen = next(
+                (s for s in self._app.screens() if target and s.name() == target.name),
+                self._app.primaryScreen(),
+            )
+            if logical is not None and qscreen is not None:
+                a = qscreen.availableGeometry()
+                avail = Rect(a.x(), a.y(), a.width(), a.height())
+                x, y = place_near(logical, (win.width(), win.height()), avail)
+                win.move(x, y)
+        win.show()
+        win.raise_()
+
+    def _persist(self) -> None:
+        try:
+            self._save(self.settings)
+        except OSError:
+            log.exception("Không lưu được cài đặt")
+
+
+# ----------------------------------------------------------------- cửa sổ chính
+
+
+class MainWindow(QWidget):
+    def __init__(self, controller: SnipController, hotkey_errors: list[str], langs: list[str]):
+        super().__init__()
+        self.setWindowTitle("Dịch Tất (bản chạy thử)")
+        s = controller.settings
+        self._controller = controller
+
+        sel_btn = QPushButton(f"Chọn vùng  ({format_hotkey(s.hotkey_select)})")
+        rep_btn = QPushButton(f"Đọc lại vùng cũ  ({format_hotkey(s.hotkey_repeat)})")
+        sel_btn.clicked.connect(controller.select_region)
+        rep_btn.clicked.connect(controller.repeat_region)
+
+        self.lang_box = QComboBox()
+        if s.ocr_lang not in langs:
+            langs = [*langs, s.ocr_lang]
+        for code in langs:
+            self.lang_box.addItem(f"{LANG_NAMES.get(code, code)} ({code})", code)
+        self.lang_box.setCurrentIndex(langs.index(s.ocr_lang))
+        self.lang_box.currentIndexChanged.connect(
+            lambda i: controller.set_lang(self.lang_box.itemData(i))
+        )
+
+        lang_row = QHBoxLayout()
+        lang_row.addWidget(QLabel("Ngôn ngữ chữ cần đọc:"))
+        lang_row.addWidget(self.lang_box, 1)
+
+        self.status = QLabel("Sẵn sàng. Mở game hoặc trang cần đọc rồi bấm phím tắt.")
+        self.status.setWordWrap(True)
+        controller.status.connect(self.status.setText)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(sel_btn)
+        layout.addWidget(rep_btn)
+        layout.addLayout(lang_row)
+        for err in hotkey_errors:
+            warn = QLabel(err)
+            warn.setWordWrap(True)
+            warn.setStyleSheet("color: #c0392b")
+            layout.addWidget(warn)
+        hint = QLabel(
+            "Game cần chạy ở chế độ cửa sổ hoặc cửa sổ không viền. "
+            "Chế độ toàn màn hình độc quyền sẽ che màn chọn vùng."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: gray")
+        layout.addWidget(hint)
+        layout.addWidget(self.status)
+        self.resize(380, 0)
+
+    def showEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().showEvent(event)
+        exclude_widget_from_capture(self)
+
+    def closeEvent(self, event) -> None:  # noqa: ANN001, N802
+        QApplication.instance().quit()
+        super().closeEvent(event)
+
+
+# ----------------------------------------------------------------- khởi động
+
+
+def _setup_logging() -> None:
+    log_dir = data_dir()
+    log_dir.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[
+            logging.StreamHandler(),
+            logging.FileHandler(log_dir / "dichtat.log", encoding="utf-8"),
+        ],
+    )
+
+
+def register_hotkeys(hotkeys: GlobalHotkeys, s: Settings) -> list[str]:
+    errors = []
+    for name, text in (("select", s.hotkey_select), ("repeat", s.hotkey_repeat)):
+        err = hotkeys.register(name, text)
+        if err:
+            errors.append(err)
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Dịch Tất - chọn vùng, đọc chữ")
+    ap.add_argument("--self-test", action="store_true", help="tự kiểm tra rồi thoát")
+    args = ap.parse_args(argv)
+    _setup_logging()
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName("Dịch Tất")
+    settings = load_settings()
+
+    if args.self_test:
+        from dichtat.app.self_test import run_self_test
+
+        return run_self_test(app, settings)
+
+    grabber = ScreenGrabber()
+    controller = SnipController(app, settings, grabber)
+    hotkeys = GlobalHotkeys()
+    errors = register_hotkeys(hotkeys, settings)
+    hotkeys.activated.connect(
+        lambda name: controller.select_region() if name == "select" else controller.repeat_region()
+    )
+    for e in errors:
+        log.warning(e)
+
+    win = MainWindow(controller, errors, available_ocr_langs())
+    win.show()
+
+    def _cleanup() -> None:
+        hotkeys.unregister_all()
+        controller.stop()
+        grabber.close()
+
+    app.aboutToQuit.connect(_cleanup)
+    QTimer.singleShot(
+        0,
+        lambda: log.info(
+            "Dịch Tất đã mở, phím tắt: %s / %s", settings.hotkey_select, settings.hotkey_repeat
+        ),
+    )
+    t0 = time.perf_counter()
+    code = app.exec()
+    log.info("Thoát sau %.0f s", time.perf_counter() - t0)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

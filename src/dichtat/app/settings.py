@@ -1,0 +1,78 @@
+"""Cài đặt của app, lưu ở ~/.dichtat/settings.json.
+
+Tệp hỏng hoặc sai kiểu dữ liệu không làm app dừng: trường sai dùng giá trị mặc định.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+from dichtat.config import data_dir
+from dichtat.core.models import Rect
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class Settings:
+    ocr_lang: str = "en"
+    hotkey_select: str = "Ctrl+Alt+D"
+    hotkey_repeat: str = "Ctrl+Alt+R"
+    pin_result: bool = True
+    last_region: Rect | None = field(default=None)
+
+
+def settings_path() -> Path:
+    return data_dir() / "settings.json"
+
+
+def load_settings(path: Path | None = None) -> Settings:
+    path = path or settings_path()
+    s = Settings()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return s
+    except (OSError, ValueError) as e:
+        log.warning("Không đọc được %s (%s), dùng cài đặt mặc định", path, e)
+        return s
+    if not isinstance(raw, dict):
+        log.warning("%s không phải object JSON, dùng cài đặt mặc định", path)
+        return s
+    for f in fields(Settings):
+        if f.name not in raw or f.name == "last_region":
+            continue
+        value = raw[f.name]
+        default = getattr(s, f.name)
+        if isinstance(value, type(default)) and (value or isinstance(value, bool)):
+            setattr(s, f.name, value)
+    s.last_region = _parse_rect(raw.get("last_region"))
+    return s
+
+
+def _parse_rect(value: object) -> Rect | None:
+    if not isinstance(value, dict):
+        return None
+    try:
+        nums = [value[k] for k in ("x", "y", "w", "h")]
+    except KeyError:
+        return None
+    if not all(isinstance(n, int) and not isinstance(n, bool) for n in nums):
+        return None
+    if nums[2] <= 0 or nums[3] <= 0:
+        return None
+    return Rect(*nums)
+
+
+def save_settings(s: Settings, path: Path | None = None) -> None:
+    path = path or settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = asdict(s)
+    data["last_region"] = asdict(s.last_region) if s.last_region else None
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)

@@ -12,6 +12,9 @@ dependencies = [
     "numpy>=1.26",
 ]
 
+[project.scripts]
+dichtat = "dichtat.app.snip_app:main"
+
 [project.optional-dependencies]
 # Các gói chỉ dùng được trên Windows: capture, Windows OCR, giao diện.
 windows = [

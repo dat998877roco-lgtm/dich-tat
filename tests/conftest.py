@@ -1,8 +1,19 @@
+import os
+
 import numpy as np
 import pytest
 
 from dichtat.core.models import OcrLine, Rect
 from dichtat.storage.db import Database
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture

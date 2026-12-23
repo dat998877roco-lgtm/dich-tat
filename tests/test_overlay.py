@@ -1,4 +1,3 @@
-import os
 
 import pytest
 
@@ -18,12 +17,6 @@ def test_physical_to_logical_two_screens():
     assert (lr1.x, lr1.w) == (100.0, 50.0)
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
 
 
 def test_fit_font_shrinks_long_text(qapp):

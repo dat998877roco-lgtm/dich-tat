@@ -1,7 +1,23 @@
-# Dịch Tất - Sprint 0
+# Dịch Tất
 
-Khung code và công cụ đo của sprint 0 (S0) theo kế hoạch.
-Mục tiêu S0 là qua cổng G0: dịch được 1 hộp thoại dưới 2 giây, và overlay không bị chụp lại.
+App Windows đọc chữ trên màn hình (OCR) và dịch sang tiếng Việt.
+
+## Bản chạy thử hiện tại (S1): chọn vùng, đọc chữ
+
+Bấm đúp `Mo Dich Tat.bat`, hoặc chạy `python -m dichtat.app.snip_app`.
+
+| Phím tắt | Việc |
+| --- | --- |
+| Ctrl+Alt+D | Chọn vùng mới: màn hình đứng hình, kéo chuột quanh chữ. Esc hoặc chuột phải để huỷ |
+| Ctrl+Alt+R | Đọc lại vùng gần nhất (khi câu thoại trong game đổi) |
+
+Cửa sổ kết quả hiện chữ đọc được (sửa được), nút sao chép, đọc lại và "Dịch thử (giả lập)".
+Nút dịch hiện chỉ thêm `[vi]` để thử luồng; dịch AI thật làm ở bước sau.
+
+- Game phải chạy ở chế độ cửa sổ hoặc cửa sổ không viền; toàn màn hình độc quyền sẽ che màn chọn.
+- Đổi phím tắt, ngôn ngữ: sửa `%USERPROFILE%\.dichtat\settings.json` rồi mở lại app.
+- Nhật ký lỗi: `%USERPROFILE%\.dichtat\dichtat.log`.
+- Tự kiểm tra trên máy (không cần thao tác tay): `python -m dichtat.app.snip_app --self-test`.
 
 ## Trạng thái kiểm thử
 
@@ -18,8 +34,9 @@ Mục tiêu S0 là qua cổng G0: dịch được 1 hộp thoại dưới 2 giâ
 | Chụp cửa sổ WGC, mss | `engines/capture/` | Windows 11: WGC 16,5 ms, mss 20,6 ms, đa màn hình đúng |
 | Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | Windows 11: chạy đúng |
 | Game Translator bản thử | `app/game_demo.py` | **Chưa chạy trên Windows** |
+| Chọn vùng, phím tắt, cửa sổ kết quả (S1) | `app/snip_app.py`, `render/selector.py`, `platform/hotkey.py` | Có, unit test offscreen (Linux). **Chưa chạy trên Windows** |
 
-Kết quả gần nhất: 55 test đạt trên Linux (Python 3.13) và trên laptop Windows 11 (Python 3.12.10).
+Kết quả gần nhất: 100 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 64 test ở commit 38ccfab.
 
 ## Cài đặt trên Windows
 
@@ -82,10 +99,10 @@ src/dichtat/
   core/        models, grouping, tracker, frame_diff, pipeline, service, metrics
   context/     chuẩn hóa văn bản, khóa cache, prompt
   engines/     capture (wgc, mss), ocr (windows), translate (claude, mock)
-  render/      overlay, toạ độ DPI, màu nền
+  render/      overlay, màn chọn vùng, toạ độ DPI, màu nền
   storage/     SQLite
-  platform/    Win32 qua ctypes
-  app/         game_demo (Game Translator bản thử)
+  platform/    Win32 qua ctypes, phím tắt toàn cục
+  app/         snip_app (chọn vùng, đọc chữ), game_demo (Game Translator bản thử)
 tools/         script đo S0
 samples/       câu thoại mẫu, thư mục ảnh OCR
 tests/         unit test

@@ -31,6 +31,13 @@ def _require_windows() -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class MonitorInfo:
+    name: str  # ví dụ \\.\DISPLAY1, trùng QScreen.name() trên Windows
+    rect: Rect  # pixel vật lý
+    primary: bool
+
+
+@dataclass(frozen=True, slots=True)
 class WindowInfo:
     hwnd: int
     title: str
@@ -98,3 +105,43 @@ def exclude_from_capture(hwnd: int) -> bool:
     _require_windows()
     user32 = ctypes.windll.user32
     return bool(user32.SetWindowDisplayAffinity(wintypes.HWND(hwnd), WDA_EXCLUDEFROMCAPTURE))
+
+
+class _MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+        ("szDevice", wintypes.WCHAR * 32),
+    ]
+
+
+_MONITORINFOF_PRIMARY = 0x1
+
+
+def list_monitors() -> list[MonitorInfo]:
+    """Các màn hình theo pixel vật lý (process phải DPI-aware, Qt 6 đã bật sẵn)."""
+    _require_windows()
+    user32 = ctypes.windll.user32
+    found: list[MonitorInfo] = []
+
+    @ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HANDLE, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM
+    )
+    def _cb(hmon, _hdc, _rect, _lparam):  # noqa: ANN001
+        info = _MONITORINFOEXW()
+        info.cbSize = ctypes.sizeof(info)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+            r = info.rcMonitor
+            found.append(
+                MonitorInfo(
+                    name=info.szDevice,
+                    rect=Rect(r.left, r.top, r.right - r.left, r.bottom - r.top),
+                    primary=bool(info.dwFlags & _MONITORINFOF_PRIMARY),
+                )
+            )
+        return True
+
+    user32.EnumDisplayMonitors(None, None, _cb, 0)
+    return found
