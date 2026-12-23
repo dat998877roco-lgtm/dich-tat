@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 from dichtat.app.settings import load_settings
 from dichtat.context import prompt as prompt_mod
-from dichtat.context.normalize import clean_display_text, fix_vi_spelling
+from dichtat.context.normalize import clean_display_text, fix_sentence_case, fix_vi_spelling
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError
 
@@ -442,7 +442,8 @@ def run_variant(
                 ms = (time.perf_counter() - t0) * 1000
                 for i, ln in enumerate(group):
                     raw = out.get(i + 1, "")
-                    got = fix_vi_spelling(clean_display_text(raw))  # như app hiện ra
+                    # như app hiện ra (core.service làm cùng các bước này)
+                    got = fix_sentence_case(ln.text, fix_vi_spelling(clean_display_text(raw)))
                     print(f"  {ln.text}\n    -> {got}", flush=True)
                     if got != raw.strip():
                         print(f"    (model viết: {raw.strip()})", flush=True)

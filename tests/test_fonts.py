@@ -278,3 +278,63 @@ def test_service_fixes_spelling_in_model_output_and_old_cache(db):
     db.cache_put(svc._key("老兄", ctx), "老兄", "Suy nghỉ đi", "fixed")  # bản dịch cũ đã lưu
     hits, _ = svc.lookup([Segment(2, 1, "老兄")], ctx)
     assert hits[0].text == "Suy nghĩ đi"
+
+
+@pytest.mark.parametrize(
+    ("src", "out", "fixed"),
+    [
+        (
+            "你这么做简直是对牛弹琴。",
+            "cậu làm vậy đúng là đàn gảy tai trâu.",
+            "Cậu làm vậy đúng là đàn gảy tai trâu.",
+        ),
+        ("Follow me.", "“đi theo ta.”", "“Đi theo ta.”"),
+        ("iPhone", "iPhone", "iPhone"),  # chữ gốc viết thường: giữ
+        ("km/h", "km/h", "km/h"),
+        ("2x damage", "gấp 2 sát thương", "gấp 2 sát thương"),
+        ("Press [E]", "[e] để mở", "[e] để mở"),  # ngoặc vuông là phím: không đụng
+        ("형, 같이 가자!", "anh ơi, đi cùng em!", "Anh ơi, đi cùng em!"),
+        ("Hello", "", ""),
+    ],
+)
+def test_fix_sentence_case(src, out, fixed):
+    from dichtat.context.normalize import fix_sentence_case
+
+    assert fix_sentence_case(src, out) == fixed
+
+
+def test_service_retries_line_dropped_from_batch_and_ignores_empty_cache(db):
+    from dichtat.core.models import Segment, TranslationContext
+    from dichtat.core.service import TranslationService
+
+    class DropsSecond:
+        model_id = "drops"
+
+        def __init__(self):
+            self.calls = []
+
+        def translate(self, segments, ctx):
+            self.calls.append([s.text for s in segments])
+            if len(segments) > 1:  # lô nhiều dòng: dòng thứ hai trả rỗng, dòng thứ ba mất hẳn
+                return {segments[0].region_id: "Khiên Tử Sĩ", segments[1].region_id: ""}
+            return {segments[0].region_id: f"dịch riêng: {segments[0].text}"}
+
+    tr = DropsSecond()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext()
+    segs = [
+        Segment(1, 1, "Shield of the Fallen"),
+        Segment(2, 1, "Tome of Wisdom"),
+        Segment(3, 1, "Old Map"),
+    ]
+    out = {t.region_id: t.text for t in svc.translate(segs, ctx)}
+    assert out == {1: "Khiên Tử Sĩ", 2: "Dịch riêng: Tome of Wisdom", 3: "Dịch riêng: Old Map"}
+    assert tr.calls[1:] == [["Tome of Wisdom"], ["Old Map"]]
+    assert svc.stats["retried"] == 2 and svc.stats["missing"] == 0
+
+    db.cache_put(svc._key("Broken Sword", ctx), "Broken Sword", "", "old")  # bản rỗng còn lưu
+    hits, misses = svc.lookup([Segment(4, 1, "Broken Sword"), Segment(5, 1, "★★")], ctx)
+    assert not hits and [s.text for s in misses] == ["Broken Sword", "★★"]
+    db.cache_put(svc._key("★★", ctx), "★★", "", "old")  # ký hiệu: bản rỗng hợp lệ
+    hits, _ = svc.lookup([Segment(5, 1, "★★")], ctx)
+    assert hits[0].text == ""

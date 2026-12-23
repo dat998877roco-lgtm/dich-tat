@@ -82,6 +82,33 @@ def fix_vi_spelling(text: str) -> str:
     return _VI_SPELLING_RE.sub(repl, text)
 
 
+def _starts_sentence(source: str) -> bool:
+    """Chữ gốc mở đầu như một câu: chữ hoa (Latinh), hoặc chữ Trung/Nhật/Hàn (không có hoa)."""
+    for ch in source.strip():
+        if ch.isalpha():
+            return ch.isupper() or not (ch.islower() or ch.isupper())
+        if ch.isdigit():
+            return False
+    return False
+
+
+def fix_sentence_case(source: str, text: str) -> str:
+    """Viết hoa chữ đầu bản dịch khi chữ gốc mở đầu như một câu mà model viết thường.
+
+    Model nhỏ (Ollama) đôi khi trả "cậu làm vậy..." cho câu gốc tiếng Trung. Không đụng tới chữ
+    gốc mở đầu bằng chữ thường hay số ("iPhone", "km/h", "x2").
+    """
+    if not text or not _starts_sentence(source):
+        return text
+    for i, ch in enumerate(text):
+        if ch.isalpha():
+            return text[:i] + ch.upper() + text[i + 1 :] if ch.islower() else text
+        # Chỉ bỏ qua ngoặc kép, mở ngoặc tròn, gạch đầu dòng; ngoặc vuông thường là phím/nhãn.
+        if not (ch.isspace() or ch in "\"'“‘«(「『-—–…"):
+            return text
+    return text
+
+
 # Số chú thích kiểu Wikipedia "[1]", "[12]" và dạng OCR đọc nhầm "[l", "[I]".
 # Không đụng tới "[E]", "[Space]"... vì game dùng để chỉ phím bấm.
 # Số chú thích kiểu Wikipedia: [1], [12], OCR đọc sai thành [l / [I], ngoặc toàn

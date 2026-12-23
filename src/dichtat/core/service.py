@@ -14,13 +14,30 @@ import logging
 from collections.abc import Sequence
 
 from dichtat.context.cache_key import make_cache_key
-from dichtat.context.normalize import clean_display_text, fix_vi_spelling, normalize_text
+from dichtat.context.normalize import (
+    clean_display_text,
+    fix_sentence_case,
+    fix_vi_spelling,
+    normalize_text,
+)
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.core.models import Segment, Translation, TranslationContext
-from dichtat.engines.translate.base import Translator
+from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
 
 log = logging.getLogger(__name__)
+
+
+def _display(source: str, raw: str) -> str | None:
+    """Bản dịch như sẽ hiện: làm sạch, sửa chính tả chắc chắn sai, viết hoa đầu câu.
+
+    None khi bản dịch rỗng mà chữ gốc có chữ cái (model làm rơi dòng, hoặc bộ nhớ dịch cũ còn
+    lưu bản rỗng): coi như chưa dịch. Chữ gốc chỉ có ký hiệu/số thì bản rỗng vẫn hợp lệ.
+    """
+    text = fix_sentence_case(source, fix_vi_spelling(clean_display_text(raw)))
+    if not text and sum(ch.isalpha() for ch in source) >= 2:
+        return None
+    return text
 
 
 class TranslationService:
@@ -37,7 +54,13 @@ class TranslationService:
         self._db = db
         self._batch_size = batch_size
         self._record_history = record_history
-        self.stats = {"corrections": 0, "cache_hits": 0, "model_segments": 0, "missing": 0}
+        self.stats = {
+            "corrections": 0,
+            "cache_hits": 0,
+            "model_segments": 0,
+            "missing": 0,
+            "retried": 0,
+        }
 
     def _key(self, text: str, ctx: TranslationContext) -> str:
         return make_cache_key(
@@ -73,16 +96,10 @@ class TranslationService:
                 )
                 continue
             cached = self._db.cache_get(self._key(seg.text, ctx))
-            if cached is not None:
+            text = None if cached is None else _display(seg.text, cached)
+            if text is not None:
                 self.stats["cache_hits"] += 1
-                results.append(
-                    Translation(
-                        seg.region_id,
-                        seg.version,
-                        fix_vi_spelling(clean_display_text(cached)),
-                        from_cache=True,
-                    )
-                )
+                results.append(Translation(seg.region_id, seg.version, text, from_cache=True))
                 continue
             pending.append(seg)
         return results, pending
@@ -104,26 +121,60 @@ class TranslationService:
             # Bản dịch của bộ dịch dự phòng (chất lượng thấp hơn) không ghi bộ nhớ:
             # lần sau bộ dịch chính dịch lại.
             cacheable = getattr(self._translator, "last_cacheable", True)
-            for seg in batch:
-                raw = out.get(seg.region_id)
-                if raw is None:
-                    self.stats["missing"] += 1
-                    log.warning("Model bỏ sót đoạn region_id=%s", seg.region_id)
-                    continue
-                text = fix_vi_spelling(clean_display_text(raw))
-                translated_by_norm[normalize_text(seg.text)] = text
-                if not cacheable:
-                    continue
-                key = self._key(seg.text, ctx)
-                self._db.cache_put(key, seg.text, text, self._translator.model_id)
-                if self._record_history:
-                    self._db.history_add(ctx.profile_name, seg.text, text)
+            done = self._accept(batch, out, cacheable, ctx, translated_by_norm)
+            dropped = [s for s in batch if s.region_id not in done]
+            if dropped and len(batch) > 1:
+                # Model (nhất là model nhỏ trên máy) đôi khi bỏ sót một dòng trong lô: dịch lại
+                # riêng từng dòng đó một lần, thay vì để khung trống.
+                for seg in dropped:
+                    try:
+                        again = self._translator.translate([seg], ctx)
+                    except TranslationError as e:
+                        log.warning("Dịch lại đoạn bị bỏ sót lỗi: %s", e)
+                        break
+                    self.stats["model_segments"] += 1
+                    cacheable = getattr(self._translator, "last_cacheable", True)
+                    if self._accept([seg], again, cacheable, ctx, translated_by_norm):
+                        self.stats["retried"] += 1
+                        dropped = [s for s in dropped if s is not seg]
+            for seg in dropped:
+                self.stats["missing"] += 1
+                log.warning("Model bỏ sót đoạn region_id=%s", seg.region_id)
 
         for seg in pending:
             text = translated_by_norm.get(normalize_text(seg.text))
             if text is not None:
                 results.append(Translation(seg.region_id, seg.version, text))
         return results
+
+    def _accept(
+        self,
+        batch: Sequence[Segment],
+        out: dict[int, str],
+        cacheable: bool,
+        ctx: TranslationContext,
+        translated_by_norm: dict[str, str],
+    ) -> set[int]:
+        """Nhận bản dịch của một lô: làm sạch, ghi bộ nhớ. Trả về region_id đã có bản dịch.
+
+        Bản dịch rỗng cho chữ gốc có chữ cái (model làm rơi dòng) không được nhận, không ghi
+        bộ nhớ; chữ gốc không có chữ (ký hiệu, số) thì bản dịch rỗng là hợp lệ.
+        """
+        done: set[int] = set()
+        for seg in batch:
+            raw = out.get(seg.region_id)
+            text = None if raw is None else _display(seg.text, raw)
+            if text is None:
+                continue
+            done.add(seg.region_id)
+            translated_by_norm[normalize_text(seg.text)] = text
+            if not cacheable:
+                continue
+            key = self._key(seg.text, ctx)
+            self._db.cache_put(key, seg.text, text, self._translator.model_id)
+            if self._record_history:
+                self._db.history_add(ctx.profile_name, seg.text, text)
+        return done
 
     def save_correction(self, source_text: str, corrected: str, ctx: TranslationContext) -> None:
         """Người dùng sửa bản dịch: lần sau luôn dùng bản này (TR-04)."""
