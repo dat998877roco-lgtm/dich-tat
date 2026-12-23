@@ -43,6 +43,7 @@ class TrayIcon(QObject):
         show_main: Callable[[], None],
         open_settings: Callable[[], None],
         quit_app: Callable[[], None],
+        open_history: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._controller = controller
@@ -67,6 +68,10 @@ class TrayIcon(QObject):
         controller.overlay_toggled.connect(self._sync(self.overlay_action))
         settings_action = QAction("Cài đặt...", menu)
         settings_action.triggered.connect(open_settings)
+        self.history_action = QAction("Lịch sử dịch...", menu)
+        self.history_action.setEnabled(open_history is not None)
+        if open_history is not None:
+            self.history_action.triggered.connect(open_history)
         show_action = QAction("Mở cửa sổ Dịch Tất", menu)
         show_action.triggered.connect(show_main)
         quit_action = QAction("Thoát", menu)
@@ -75,6 +80,7 @@ class TrayIcon(QObject):
             menu.addAction(a)
         menu.addSeparator()
         menu.addAction(settings_action)
+        menu.addAction(self.history_action)
         menu.addAction(show_action)
         menu.addSeparator()
         menu.addAction(quit_action)

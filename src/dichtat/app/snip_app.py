@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from dichtat.app.history_dialog import HistoryDialog
 from dichtat.app.key_dialog import KeyDialog, key_status
 from dichtat.app.ocr_worker import (
     OcrResult,
@@ -323,6 +324,8 @@ class SnipController(QObject):
         self._window_countdown_ms = window_countdown_ms
         self._countdown_token = 0
 
+        self._db_factory = db_factory
+        self._history_db: Database | None = None
         self._stt = None  # bộ nhận giọng, giữ lại giữa các lần bật để khỏi nạp model lại
         self.voice = voice or VoiceTranslator(
             source_factory=default_audio_source,
@@ -624,6 +627,12 @@ class SnipController(QObject):
             self._window_countdown_ms,
             lambda: token == self._countdown_token and self.start_window(),
         )
+
+    def history_db(self) -> Database:
+        """CSDL cho cửa sổ lịch sử (luồng giao diện)."""
+        if self._history_db is None:
+            self._history_db = self._db_factory()
+        return self._history_db
 
     # ----- dịch giọng nói -----
     def voice_mode(self) -> bool:
@@ -1039,6 +1048,7 @@ class MainWindow(QWidget):
         self._quitting = False
         self._tray_hint_shown = False
         self._settings_dlg: SettingsDialog | None = None
+        self._history_dlg: HistoryDialog | None = None
 
         self.overlay_box = QCheckBox()
         self.overlay_box.setChecked(s.show_overlay)
@@ -1089,6 +1099,12 @@ class MainWindow(QWidget):
         settings_btn = QPushButton("Cài đặt...")
         settings_btn.setToolTip("Bộ dịch, model, phím tắt, cỡ chữ, độ trong của bản dịch")
         settings_btn.clicked.connect(self.open_settings)
+        history_btn = QPushButton("Lịch sử dịch...")
+        history_btn.setToolTip("Tìm, sao chép, sửa các câu đã dịch")
+        history_btn.clicked.connect(self.open_history)
+        tools_row = QHBoxLayout()
+        tools_row.addWidget(settings_btn)
+        tools_row.addWidget(history_btn)
 
         lang_row = QHBoxLayout()
         lang_row.addWidget(QLabel("Ngôn ngữ chữ cần đọc:"))
@@ -1124,7 +1140,7 @@ class MainWindow(QWidget):
         layout.addLayout(lang_row)
         layout.addLayout(profile_row)
         layout.addLayout(key_row)
-        layout.addWidget(settings_btn)
+        layout.addLayout(tools_row)
         self.hotkey_warn = QLabel()
         self.hotkey_warn.setWordWrap(True)
         self.hotkey_warn.setStyleSheet("color: #c0392b")
@@ -1187,6 +1203,26 @@ class MainWindow(QWidget):
                 self._controller.profiles_changed()
                 self._controller.status.emit("Đã lưu hồ sơ game")
         finally:
+            dlg.deleteLater()
+
+    # ----- lịch sử dịch -----
+    def open_history(self) -> None:
+        if self._history_dlg is not None:
+            self._history_dlg.raise_()
+            self._history_dlg.activateWindow()
+            return
+        try:
+            db = self._controller.history_db()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Mở CSDL lịch sử lỗi")
+            self._controller.status.emit(f"Không mở được lịch sử: {e}")
+            return
+        dlg = HistoryDialog(db, self)
+        self._history_dlg = dlg
+        try:
+            dlg.exec()
+        finally:
+            self._history_dlg = None
             dlg.deleteLater()
 
     # ----- cài đặt -----
@@ -1417,6 +1453,7 @@ def main(argv: list[str] | None = None) -> int:
             controller,
             show_main=win.show_main,
             open_settings=win.open_settings,
+            open_history=win.open_history,
             quit_app=win.quit_app,
         )
         win.attach_tray(tray)

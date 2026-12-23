@@ -33,6 +33,18 @@ bật sẽ tải model Whisper về `%USERPROFILE%\.dichtat\models` (mặc đị
 Đổi model, ngôn ngữ nói, cỡ chữ phụ đề trong Cài đặt. Thử nhanh: `--voice-test` (Windows tự đọc
 câu mẫu tiếng Anh qua loa, app nghe và dịch).
 
+Cách nghe (Cài đặt > Giọng nói): **Whisper** chạy trên máy như trên, hoặc **Live Captions của
+Windows 11** (Win+Ctrl+L): Windows tự nhận giọng trên máy (Anh, Nhật, Hàn, Trung...), app đọc chữ
+của nó để dịch, gần như không tốn CPU và không phải tải model. Lần đầu cần mở Live Captions một lần
+để đồng ý và tải gói ngôn ngữ. Câu thoại được dịch kèm vài câu trước đó để giữ xưng hô.
+
+Hiển thị (Cài đặt > Hiển thị): nền bản dịch "hoà theo ảnh gốc" (dựng lại nền dưới chữ, khung thoại
+chuyển màu trông như chữ in sẵn) hoặc màu trơn; chọn phông có đủ dấu tiếng Việt, in đậm; kiểu song
+ngữ và phụ đề có thể dùng chữ viền không nền; phụ đề đặt trên hoặc dưới màn hình.
+
+Lịch sử dịch (nút ở cửa sổ chính hoặc khay): tìm câu đã dịch, sao chép, bấm đúp để sửa bản dịch.
+Bản sửa được dùng cho đúng câu đó trong cùng hồ sơ game ở các lần sau.
+
 Câu đã dịch được lưu trong `%USERPROFILE%\.dichtat\dichtat.sqlite3`; gặp lại câu cũ thì lấy từ
 bộ nhớ, không gọi API.
 
@@ -68,7 +80,7 @@ bộ nhớ, không gọi API.
 | Dịch giọng nói thành phụ đề (thu tiếng loa, Silero VAD cắt câu, Whisper trên máy, lọc câu bịa) | `app/voice_mode.py`, `engines/audio/`, `engines/stt/`, `render/subtitle.py` | Windows 11 (i5-11300H, CPU): `--voice-test` đạt cả bản dev và bản đóng gói, nghe đúng 100% từ câu mẫu tiếng Anh, Whisper small 1,6-1,7 s mỗi câu, câu đầu hiện sau ~5,7 s. Chưa thử trong game thật và tiếng Nhật/Trung/Hàn (máy chỉ có giọng đọc tiếng Anh) |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 242 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 241 test + 1 bỏ qua ở commit f5ac560.
+Kết quả gần nhất: 267 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 241 test + 1 bỏ qua ở commit f5ac560.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây
@@ -148,6 +160,18 @@ python -m dichtat.app.game_demo --pick 3 --lang en --translator claude --hint "g
 ```
 
 Dừng bằng Ctrl+C.
+
+## Mã nguồn mở tham khảo
+
+Chỉ lấy ý tưởng và cách làm từ dự án có giấy phép cho phép dùng lại; code trong repo này viết lại
+bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTranslation...).
+
+| Dự án | Giấy phép | Dùng vào |
+| --- | --- | --- |
+| [MORT](https://github.com/kmonkeyhead/MORT) | MIT | Ý tưởng nền "phục hồi" dưới chữ: `render/style.py` (`background_patch`) |
+| [LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator) | Apache-2.0 | Cách đọc cửa sổ Live Captions (tên lớp, AutomationId, ẩn cửa sổ), cách tách câu: `engines/stt/live_captions.py` |
+| [whisper_streaming](https://github.com/ufal/whisper_streaming) | MIT | Tham khảo cho hướng phụ đề hiện dần từng chữ (chưa làm) |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper), Silero VAD | MIT | Thư viện dùng trực tiếp |
 
 ## Cấu trúc
 

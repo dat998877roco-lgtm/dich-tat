@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -42,6 +43,15 @@ CREATE TABLE IF NOT EXISTS history (
 );
 CREATE INDEX IF NOT EXISTS idx_history_created ON history(created_at DESC);
 """
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryEntry:
+    entry_id: int
+    profile_name: str
+    source_text: str
+    translated: str
+    created_at: float
 
 
 class Database:
@@ -154,6 +164,33 @@ class Database:
                 (limit,),
             ).fetchall()
             return [(str(a), str(b), str(c)) for a, b, c in rows]
+
+    def history_search(self, query: str = "", limit: int = 200) -> list[HistoryEntry]:
+        """Lịch sử mới nhất trước; query tìm trong chữ gốc và bản dịch, không phân biệt hoa thường.
+
+        Lọc bằng Python (casefold) vì LIKE của SQLite chỉ bỏ qua hoa thường với chữ ASCII,
+        không đúng với tiếng Việt ("CẦU" phải khớp "cầu"). Lịch sử đã được dọn còn tối đa
+        vài chục nghìn dòng nên vẫn nhanh.
+        """
+        q = query.strip().casefold()
+        limit = max(1, limit)
+        out: list[HistoryEntry] = []
+        with self._tx() as conn:
+            cur = conn.execute(
+                "SELECT id, profile_name, source_text, translated, created_at FROM history"
+                " ORDER BY id DESC"
+            )
+            for a, b, c, d, e in cur:
+                if q and q not in str(c).casefold() and q not in str(d).casefold():
+                    continue
+                out.append(HistoryEntry(int(a), str(b), str(c), str(d), float(e)))
+                if len(out) >= limit:
+                    break
+        return out
+
+    def history_update(self, entry_id: int, translated: str) -> None:
+        with self._tx() as conn:
+            conn.execute("UPDATE history SET translated = ? WHERE id = ?", (translated, entry_id))
 
     def history_prune(self, keep: int) -> int:
         """Xoá lịch sử cũ, giữ `keep` dòng mới nhất. Trả về số dòng đã xoá."""
