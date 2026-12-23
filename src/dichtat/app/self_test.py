@@ -184,3 +184,143 @@ def run_self_test(app: QApplication, settings: Settings) -> int:
     for name in r.failed:
         print(f"   - {name}", flush=True)
     return 0 if not r.failed else 1
+
+
+# ----------------------------------------------------------------- thử trọn luồng
+
+E2E_HOTKEY_SELECT = "Ctrl+Alt+Shift+F9"  # khác phím thật để không đụng app đang mở
+E2E_HOTKEY_REPEAT = "Ctrl+Alt+Shift+F10"
+E2E_TEXTS = [
+    "The quick brown fox jumps over the lazy dog.\nQuest accepted: find the old guild master.",
+    "Your party has gained 120 experience points.\nThe merchant will return at sunrise.",
+]
+
+
+def _mouse_drag(app: QApplication, a: tuple[int, int], b: tuple[int, int], steps: int = 12) -> None:
+    """Giả lập kéo chuột trái theo pixel vật lý (Windows). Xử lý sự kiện Qt giữa các bước."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    down, up, move = 0x0002, 0x0004, 0x0001
+    user32.SetCursorPos(*a)
+    wait_until(app, lambda: False, 120)
+    user32.mouse_event(down, 0, 0, 0, 0)
+    wait_until(app, lambda: False, 80)
+    for i in range(1, steps + 1):
+        x = round(a[0] + (b[0] - a[0]) * i / steps)
+        y = round(a[1] + (b[1] - a[1]) * i / steps)
+        user32.SetCursorPos(x, y)
+        user32.mouse_event(move, 0, 0, 0, 0)
+        wait_until(app, lambda: False, 20)
+    user32.mouse_event(up, 0, 0, 0, 0)
+    wait_until(app, lambda: False, 100)
+
+
+def run_e2e(app: QApplication, settings: Settings) -> int:
+    """Thử như người dùng thật: hiện chữ mẫu trên từng màn hình, giả lập phím tắt và kéo chuột,
+    so chữ đọc được với chữ mẫu. Dùng phím tắt riêng, không ghi đè cài đặt của người dùng.
+    Trong lúc chạy (vài giây/màn hình) không chạm chuột.
+    """
+    import ctypes
+    from dataclasses import replace
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QLabel
+
+    from dichtat.app.snip_app import ScreenGrabber, SnipController, current_screen_maps
+    from dichtat.core.metrics import cer
+    from dichtat.platform.hotkey import GlobalHotkeys, send_hotkey
+
+    r = _Report()
+    print("== Dịch Tất: thử trọn luồng (giả lập phím tắt và kéo chuột) ==", flush=True)
+    if sys.platform != "win32":
+        r.check("Chạy trên Windows", False, "thử trọn luồng cần Windows")
+        return 1
+
+    class _Point(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    saved_pos = _Point()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(saved_pos))
+
+    test_settings = replace(
+        settings, hotkey_select=E2E_HOTKEY_SELECT, hotkey_repeat=E2E_HOTKEY_REPEAT
+    )
+    grabber = ScreenGrabber()
+    controller = SnipController(app, test_settings, grabber, save=lambda _s: None)
+    hotkeys = GlobalHotkeys()
+    for name, text in (("select", E2E_HOTKEY_SELECT), ("repeat", E2E_HOTKEY_REPEAT)):
+        err = hotkeys.register(name, text)
+        r.check(f"Đăng ký phím tắt thử {text}", err is None, err or "")
+    hotkeys.activated.connect(
+        lambda n: controller.select_region() if n == "select" else controller.repeat_region()
+    )
+
+    maps = current_screen_maps(app)
+    try:
+        for i, m in enumerate(maps):
+            expected = E2E_TEXTS[i % len(E2E_TEXTS)]
+            label = QLabel(expected)
+            label.setWindowFlags(
+                Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowStaysOnTopHint
+                | Qt.WindowType.Tool
+            )
+            label.setStyleSheet("background: white; color: black; padding: 24px;")
+            label.setFont(QFont("Segoe UI", 20))
+            label.adjustSize()
+            lw, lh = label.width(), label.height()
+            label.move(m.logical.x + (m.logical.w - lw) // 2, m.logical.y + (m.logical.h - lh) // 2)
+            label.show()
+            label.raise_()
+            wait_until(app, lambda: False, 500)
+
+            g = label.geometry()
+            a = m.to_physical(g.x() + 6, g.y() + 6)
+            b = m.to_physical(g.x() + g.width() - 6, g.y() + g.height() - 6)
+            controller.result.source.clear()
+            send_hotkey(E2E_HOTKEY_SELECT)
+            if not r.check(
+                f"[{m.name}] Phím tắt mở màn chọn vùng",
+                wait_until(app, lambda: controller.selector.active, 2000),
+            ):
+                label.close()
+                continue
+            wait_until(app, lambda: False, 300)
+            _mouse_drag(app, (round(a[0]), round(a[1])), (round(b[0]), round(b[1])))
+            got_text = wait_until(
+                app, lambda: bool(controller.result.source.toPlainText().strip()), 8000
+            )
+            text = controller.result.source.toPlainText()
+            err_rate = cer(text.replace("\n", " "), expected.replace("\n", " "))
+            r.check(
+                f"[{m.name}] Kéo chọn vùng rồi đọc đúng chữ mẫu",
+                got_text and err_rate <= 0.05,
+                f"vùng {controller.settings.last_region}, sai {err_rate:.1%} ký tự; "
+                f"đọc được: {text!r}",
+            )
+            controller.result.source.clear()
+            send_hotkey(E2E_HOTKEY_REPEAT)
+            wait_until(app, lambda: bool(controller.result.source.toPlainText().strip()), 8000)
+            err2 = cer(
+                controller.result.source.toPlainText().replace("\n", " "),
+                expected.replace("\n", " "),
+            )
+            r.check(f"[{m.name}] Phím đọc lại vùng cũ", err2 <= 0.05, f"sai {err2:.1%} ký tự")
+            label.close()
+            wait_until(app, lambda: False, 200)
+    finally:
+        hotkeys.unregister_all()
+        controller.stop()
+        grabber.close()
+        ctypes.windll.user32.SetCursorPos(saved_pos.x, saved_pos.y)
+
+    print(
+        "== Kết quả:",
+        "TẤT CẢ ĐẠT ==" if not r.failed else f"{len(r.failed)} mục lỗi ==",
+        flush=True,
+    )
+    for name in r.failed:
+        print(f"   - {name}", flush=True)
+    return 0 if not r.failed else 1

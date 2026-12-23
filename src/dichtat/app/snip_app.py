@@ -384,6 +384,11 @@ def register_hotkeys(hotkeys: GlobalHotkeys, s: Settings) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Dịch Tất - chọn vùng, đọc chữ")
     ap.add_argument("--self-test", action="store_true", help="tự kiểm tra rồi thoát")
+    ap.add_argument(
+        "--e2e",
+        action="store_true",
+        help="thử trọn luồng: giả lập phím tắt và kéo chuột trên chữ mẫu (không chạm chuột)",
+    )
     args = ap.parse_args(argv)
     _setup_logging()
 
@@ -391,6 +396,10 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Dịch Tất")
     settings = load_settings()
 
+    if args.e2e:
+        from dichtat.app.self_test import run_e2e
+
+        return run_e2e(app, settings)
     if args.self_test:
         from dichtat.app.self_test import run_self_test
 
