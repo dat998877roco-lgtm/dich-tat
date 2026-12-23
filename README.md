@@ -99,8 +99,11 @@ chép thư mục `.dichtat` cũ sang đó rồi mở lại app. Bộ cài cho ch
 | Dịch giọng nói thành phụ đề (thu tiếng loa, Silero VAD cắt câu, Whisper trên máy, lọc câu bịa) | `app/voice_mode.py`, `engines/audio/`, `engines/stt/`, `render/subtitle.py` | Windows 11 (i5-11300H, CPU): `--voice-test` đạt cả bản dev và bản đóng gói, nghe đúng 100% từ câu mẫu tiếng Anh, Whisper small 1,6-1,7 s mỗi câu, câu đầu hiện sau ~5,7 s. Chưa thử trong game thật và tiếng Nhật/Trung/Hàn (máy chỉ có giọng đọc tiếng Anh) |
 | Dịch chữ được chép (clipboard, công cụ móc chữ) | `app/clipboard_mode.py`, `app/voice_mode.py` (nguồn chữ) | Windows 11: `--clip-test` đạt cả bản dev và bản đóng gói (bỏ qua chữ app tự chép, làm sạch câu lặp ký tự, dịch Anh/Nhật đúng, trả lại clipboard cũ). Chưa thử với Textractor trong game thật |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
+| Model chính hết lượt ngày thì dùng model Gemini dự phòng (hạn mức riêng), mỗi giờ thử lại | `engines/translate/gemini.py` | Windows 11: thử thật lúc gemini-3.5-flash-lite hết lượt, chuyển sang gemini-3.1-flash-lite và dịch đúng |
+| Chữ bản dịch: không viền màu ClearType, không mất dấu, cỡ tối thiểu, nhãn ngắn nới sang phải | `render/text_style.py`, `render/overlay.py` | Windows 11: `--render-test` đạt (61 phông đủ chữ Việt, viền màu 0/255, menu 64x22 gọn một dòng cỡ 13 px) |
+| Ngữ cảnh gửi kèm: câu trước, tiêu đề cửa sổ, tên người nói, thành ngữ, thuật ngữ kiếm hiệp | `context/prompt.py`, `context/idioms.py`, `context/terms.py` | Windows 11, `tools/eval_translation.py`: Gemini 174/174 (3 lần), gemma4:e2b 60/63 |
 
-Kết quả gần nhất: 286 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 241 test + 1 bỏ qua ở commit f5ac560.
+Kết quả gần nhất: 350 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 349 test + 1 bỏ qua ở commit 7ddca2a; bản đóng gói --self-test, --render-test, --e2e đạt.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây
