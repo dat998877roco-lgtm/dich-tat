@@ -27,6 +27,27 @@ HOTKEYS = {
 }
 
 
+@pytest.fixture
+def make_dialog(qapp):
+    """Tạo SettingsDialog và luôn đóng, xoá nó khi xong bài.
+
+    Để dialog không cha sống tới lúc thoát làm Python trên Windows đổ khi tắt (0xC0000409).
+    """
+    made = []
+
+    def make(*args, **kwargs):
+        dlg = SettingsDialog(*args, **kwargs)
+        made.append(dlg)
+        return dlg
+
+    yield make
+    for dlg in made:
+        dlg.close()
+        dlg.deleteLater()
+    qapp.sendPostedEvents(None, 0)  # QEvent.DeferredDelete: xoá ngay, không đợi lúc thoát
+    qapp.processEvents()
+
+
 def test_validate_hotkeys():
     assert validate_hotkeys(HOTKEYS) is None
     err = validate_hotkeys({**HOTKEYS, "hotkey_window": "ctrl+alt+d"})  # trùng, khác hoa thường
@@ -41,9 +62,9 @@ def test_hotkey_label_never_raises():
     assert hotkey_label("sai") == "sai"
 
 
-def test_dialog_collect_and_save(qapp):
+def test_dialog_collect_and_save(make_dialog):
     s = Settings(translator="gemini", overlay_opacity_pct=92, window_min_call_ms=4000)
-    dlg = SettingsDialog(s)
+    dlg = make_dialog(s)
     assert dlg.collect() == s  # không sửa gì thì không đổi gì
     dlg.translator.setCurrentIndex(dlg.translator.findData("ollama"))
     dlg.gemini_model.setCurrentText("  ")  # để trống: giữ model cũ
@@ -69,21 +90,21 @@ def test_dialog_collect_and_save(qapp):
     assert dlg.result_settings() == new and dlg.result() == SettingsDialog.DialogCode.Accepted
 
 
-def test_dialog_rejects_duplicate_hotkey(qapp):
-    dlg = SettingsDialog(Settings())
+def test_dialog_rejects_duplicate_hotkey(make_dialog):
+    dlg = make_dialog(Settings())
     dlg.hotkeys["hotkey_repeat"].setKeySequence(QKeySequence("Ctrl+Alt+D"))
     dlg._save()
     assert dlg.result_settings() is None
     assert "trùng" in dlg.error.text()
 
 
-def test_dialog_keeps_unknown_translator(qapp):
-    dlg = SettingsDialog(Settings(translator="mock"))
+def test_dialog_keeps_unknown_translator(make_dialog):
+    dlg = make_dialog(Settings(translator="mock"))
     assert dlg.collect().translator == "mock"
 
 
-def test_dialog_refresh_models(qapp):
-    dlg = SettingsDialog(
+def test_dialog_refresh_models(make_dialog):
+    dlg = make_dialog(
         Settings(ollama_model="gemma4:e2b"),
         list_local_models=lambda: ["qwen3.5:4b", "gemma4:e2b"],
     )
@@ -94,7 +115,7 @@ def test_dialog_refresh_models(qapp):
     def fail():
         raise TranslationError("Chưa mở Ollama (bộ dịch trên máy).")
 
-    dlg2 = SettingsDialog(Settings(), list_local_models=fail)
+    dlg2 = make_dialog(Settings(), list_local_models=fail)
     dlg2._refresh_models()
     assert "Chưa mở Ollama" in dlg2.model_note.text()
     assert dlg2.ollama_model.currentText() == Settings().ollama_model  # giữ nguyên
@@ -189,6 +210,7 @@ def test_main_window_apply_settings_reregisters_hotkeys(qapp):
     finally:
         win.deleteLater()
         c.stop()
+        qapp.sendPostedEvents(None, 0)
 
 
 def test_tray_menu_and_close_to_tray(qapp):
@@ -226,4 +248,6 @@ def test_tray_menu_and_close_to_tray(qapp):
         win.hide()
         win.deleteLater()
         tray.hide()
+        tray.icon.deleteLater()
         c.stop()
+        qapp.sendPostedEvents(None, 0)
