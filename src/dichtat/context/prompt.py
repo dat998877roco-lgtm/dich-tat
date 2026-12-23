@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
+from dichtat.context.idioms import find_idioms
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 
 LANG_NAMES = {
@@ -21,7 +22,7 @@ LANG_NAMES = {
 }
 
 # Tăng mỗi khi sửa lời dặn dịch: khóa cache đổi, bản dịch cũ (có thể sai) không dùng lại.
-PROMPT_VERSION = 5
+PROMPT_VERSION = 6
 
 _BASE_INSTRUCTIONS = """Bạn là bộ dịch của ứng dụng dịch màn hình. Dịch từng đoạn văn bản được \
 nhận diện bằng OCR từ màn hình sang {target}.
@@ -36,11 +37,11 @@ Việt viết, ví dụ "a defining feature" là "yếu tố đặc trưng", kh�
 - Tên riêng không có trong từ điển: tên Trung Quốc đọc theo âm Hán-Việt (李逍遥 là \
 Lý Tiêu Dao, 林月如 là Lâm Nguyệt Như); tên Nhật, Hàn viết bằng chữ Latinh (田中 là \
 Tanaka, 김민준 là Kim Min-jun); tên phương Tây giữ nguyên.
-- Lời thoại giữa nhân vật: chọn xưng hô theo vai vế, quan hệ và bối cảnh (cổ trang, kiếm hiệp, \
-giả tưởng: ta/ngươi, huynh/đệ, tỷ/muội, sư phụ/đồ nhi, tiền bối/vãn bối; hiện đại: tôi/cậu, \
-anh/em, chị/em, tao/mày khi suồng sã; trang trọng: tôi/ngài). Chỉ dùng xưng hô cổ trang khi bối \
-cảnh hoặc câu gốc rõ là cổ trang, kiếm hiệp, giả tưởng; không rõ thì dùng xưng hô hiện đại. \
-Không dùng "bạn" trong lời thoại giữa nhân vật; câu hệ thống nói với người chơi thì dùng "bạn".
+- Lời thoại giữa nhân vật: chọn xưng hô theo vai vế, quan hệ và bối cảnh. Mặc định dùng xưng \
+hô hiện đại (tôi/cậu, anh/em, chị/em, tao/mày khi suồng sã, tôi/ngài khi trang trọng). Chỉ khi \
+bối cảnh hoặc câu gốc rõ là cổ trang, kiếm hiệp, giả tưởng mới dùng ta/ngươi, huynh/đệ, \
+tỷ/muội, sư phụ/đồ nhi, tiền bối/vãn bối. Không dùng "bạn" trong lời thoại giữa nhân vật; câu \
+hệ thống nói với người chơi thì dùng "bạn".
 - Giữ giọng điệu của câu gốc. Câu chửi, khinh miệt phải thô như gốc (tao/mày, thằng kia, \
 đồ..., cút, hả), không làm nhẹ thành câu trung tính: "Get lost, you worm!" là "Cút đi, đồ sâu \
 bọ!". Câu lễ phép vẫn lễ phép.
@@ -93,6 +94,9 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
         body["recent_context"] = ctx.recent_lines[-10:]
     if ctx.screen_lines:
         body["on_screen"] = ctx.screen_lines[:6]
+    idioms = find_idioms(s.text for s in segments)
+    if idioms:
+        body["idioms"] = idioms
     intro = (
         "Dịch các đoạn trong trường segments. recent_context (nếu có) là các câu ngay trước, "
         'cũ đến mới; câu đã dịch có dạng "câu gốc => bản dịch". Chỉ dùng để hiểu ngữ cảnh và '
@@ -102,6 +106,11 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
         intro += (
             " on_screen là chữ ngắn khác đang hiện gần đó (tên người nói, tiêu đề, nút), dạng "
             '"chữ gốc => bản dịch": dùng để biết ai đang nói, ở đâu; không dịch lại.'
+        )
+    if idioms:
+        intro += (
+            " idioms là thành ngữ có trong đoạn cần dịch, kèm câu tiếng Việt tương đương quen "
+            "dùng: dịch thành ngữ bằng đúng câu đó, chỉ đổi chút cho xuôi câu."
         )
     if any(s.kind is ContentKind.DIALOGUE for s in segments):
         intro += (

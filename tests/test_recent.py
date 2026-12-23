@@ -137,3 +137,20 @@ def test_user_message_mentions_on_screen_only_when_present():
     assert "on_screen" not in plain
     msg = build_user_message(seg, TranslationContext(screen_lines=["Aria => Aria"]))
     assert '"on_screen": ["Aria => Aria"]' in msg and "ai đang nói" in msg
+
+
+def test_user_message_carries_known_idioms():
+    from dichtat.context.idioms import IDIOMS_ZH, find_idioms
+    from dichtat.context.prompt import build_user_message
+
+    assert all(v and k for k, v in IDIOMS_ZH.items())
+    assert find_idioms(["你这么做简直是对牛弹琴。"]) == ["对牛弹琴 => đàn gảy tai trâu"]
+    assert find_idioms(["這招真是一石二鳥，也是錦上添花"]) == [
+        "一石二鳥 => một mũi tên trúng hai đích",
+        "錦上添花 => thêu hoa trên gấm",
+    ]
+    assert find_idioms(["Hello there", "你好"]) == []
+    msg = build_user_message([Segment(1, 1, "简直是对牛弹琴")], TranslationContext())
+    assert '"idioms": ["对牛弹琴 => đàn gảy tai trâu"]' in msg and "thành ngữ" in msg
+    plain = build_user_message([Segment(1, 1, "你好")], TranslationContext())
+    assert "idioms" not in plain
