@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from dichtat.app.clipboard_mode import ClipboardWatcher
 from dichtat.app.history_dialog import HistoryDialog
 from dichtat.app.key_dialog import KeyDialog, key_status
 from dichtat.app.ocr_worker import (
@@ -58,7 +59,7 @@ from dichtat.app.settings import Settings, load_settings, save_settings
 from dichtat.app.settings_dialog import SettingsDialog
 from dichtat.app.single_instance import SingleInstance
 from dichtat.app.tray import TrayIcon, app_icon
-from dichtat.app.voice_mode import VoiceTranslator
+from dichtat.app.voice_mode import SOURCE_TEXT, VoiceTranslator
 from dichtat.app.window_mode import FrameGrabber, MssGrabber, WindowApi, WindowScanner
 from dichtat.config import data_dir
 from dichtat.context.profiles import (
@@ -245,6 +246,7 @@ class SnipController(QObject):
     watch_toggled = Signal(bool)
     window_toggled = Signal(bool)
     voice_toggled = Signal(bool)
+    clip_toggled = Signal(bool)
     _ocr_requested = Signal(int, object, str)
 
     def __init__(
@@ -262,6 +264,7 @@ class SnipController(QObject):
         window_countdown_ms: int = 3000,
         profile_store: ProfileStore | None = None,
         voice: VoiceTranslator | None = None,
+        clip: VoiceTranslator | None = None,
     ) -> None:
         super().__init__()
         self._app = app
@@ -342,6 +345,23 @@ class SnipController(QObject):
         self._voice_on = False
         self.subtitles = SubtitleWindow(settings.voice_font_px, settings.voice_show_original)
         self._apply_subtitle_style(settings)
+
+        # Dịch clipboard: cùng hàng dịch và khung phụ đề với giọng nói, nguồn là chữ được chép.
+        self.clip = clip or VoiceTranslator(
+            source_factory=default_audio_source,
+            engine_factory=self._voice_engine,
+            translator_factory=tr_factory,
+            db_factory=db_factory,
+            min_call_s=self._clip_min_call_s(settings),
+        )
+        self.clip.line_heard.connect(self._on_clip_heard)
+        self.clip.line_translated.connect(self._on_clip_translated)
+        self.clip.notice.connect(self._on_clip_notice)
+        self.clip.finished.connect(self._on_clip_finished)
+        self.clip_watcher = ClipboardWatcher(app.clipboard(), parent=self)
+        self.clip_watcher.text_copied.connect(self._on_clip_text)
+        self.clip_watcher.skipped.connect(self.status.emit)
+        self._clip_on = False
 
         self.result = ResultWindow(
             pinned=settings.pin_result,
@@ -431,6 +451,8 @@ class SnipController(QObject):
             self._restart_window()
         if self._voice_on:
             self.voice.set_context(self._voice_context())
+        if self._clip_on:
+            self.clip.set_context(self.current_profile().context(None))
 
     def _restart_window(self) -> None:
         hwnd = self.window_scanner.hwnd
@@ -483,6 +505,7 @@ class SnipController(QObject):
         self._apply_view(new)
         self.window_scanner.gate.min_interval_s = new.window_min_call_ms / 1000
         self.voice.gate.min_interval_s = new.window_min_call_ms / 1000
+        self.clip.gate.min_interval_s = self._clip_min_call_s(new)
         self._persist()
         if tr_changed:
             self.result.set_translator(new.translator)
@@ -496,6 +519,9 @@ class SnipController(QObject):
         if self._voice_on and voice_changed:
             self.stop_voice()
             self.start_voice()
+        if self._clip_on and tr_changed:
+            self.stop_clipboard()
+            self.start_clipboard()
         self.status.emit("Đã lưu và áp dụng cài đặt")
 
     def reset_translators(self) -> None:
@@ -686,6 +712,8 @@ class SnipController(QObject):
     def start_voice(self) -> bool:
         if self._voice_on:
             return True
+        if self._clip_on:  # dùng chung khung phụ đề: chỉ bật một trong hai
+            self.stop_clipboard("Đã tắt dịch clipboard để dịch giọng nói")
         self._remember_game_window()
         self._voice_on = True
         self._apply_subtitle_style(self.settings)
@@ -762,6 +790,83 @@ class SnipController(QObject):
     def _on_voice_finished(self, reason: str) -> None:
         self.stop_voice(reason)
 
+    # ----- dịch chữ chép vào clipboard (công cụ móc chữ, Ctrl+C) -----
+    @staticmethod
+    def _clip_min_call_s(s: Settings) -> float:
+        # Người đọc bấm qua từng câu thoại: chờ 4 s như chế độ cả cửa sổ thì phụ đề trễ thấy rõ.
+        # 2 s/lượt vẫn dưới giới hạn mỗi phút của bản miễn phí; vượt thì RateGate tự lùi theo
+        # retryDelay của Gemini. Ai đặt thấp hơn trong Cài đặt thì theo Cài đặt.
+        return min(s.window_min_call_ms / 1000, 2.0)
+
+    def clipboard_mode(self) -> bool:
+        return self._clip_on
+
+    def start_clipboard(self) -> bool:
+        if self._clip_on:
+            return True
+        if self._voice_on:
+            self.stop_voice("Đã tắt dịch giọng nói để dịch clipboard")
+        self._remember_game_window()
+        self._clip_on = True
+        self._apply_subtitle_style(self.settings)
+        self.subtitles.clear()
+        self.subtitles.set_area(self._subtitle_area())
+        self.subtitles.show()
+        self.clip.start(
+            self.settings.translator, self.current_profile().context(None), None, SOURCE_TEXT
+        )
+        self.clip_watcher.start()
+        key = hotkey_label(self.settings.hotkey_clipboard)
+        self.status.emit(
+            "Đang dịch chữ được chép vào clipboard (Ctrl+C, Textractor, LunaHook...) "
+            f"thành phụ đề ({key} để tắt)"
+        )
+        log.info("Bật dịch clipboard")
+        self.clip_toggled.emit(True)
+        return True
+
+    def stop_clipboard(self, reason: str = "") -> None:
+        if not self._clip_on:
+            return
+        self._clip_on = False
+        self.clip_watcher.stop()
+        self.clip.stop(join_s=0.5)
+        self.subtitles.clear()
+        self.subtitles.hide()
+        self.status.emit(reason or "Đã tắt dịch clipboard")
+        self.clip_toggled.emit(False)
+
+    def toggle_clipboard(self) -> None:
+        if self._clip_on:
+            self.stop_clipboard()
+        else:
+            self.start_clipboard()
+
+    def set_clipboard(self, on: bool) -> None:
+        if on:
+            self.start_clipboard()
+        else:
+            self.stop_clipboard()
+
+    def _on_clip_text(self, text: str) -> None:
+        if self._clip_on and not self.clip.add_text(text):
+            log.warning("Hàng dịch clipboard đã dừng, bỏ câu %r", text)
+
+    def _on_clip_heard(self, line_id: int, text: str) -> None:
+        if self._clip_on:
+            self.subtitles.on_heard(line_id, text)
+
+    def _on_clip_translated(self, line_id: int, text: str) -> None:
+        if self._clip_on:
+            self.subtitles.on_translated(line_id, text)
+
+    def _on_clip_notice(self, text: str, serious: bool) -> None:
+        if self._clip_on:
+            self.status.emit(f"Dịch clipboard: {text}" if serious else text)
+
+    def _on_clip_finished(self, reason: str) -> None:
+        self.stop_clipboard(reason)
+
     def _on_window_active(self, active: bool) -> None:
         if not self._window_on:
             return
@@ -825,6 +930,8 @@ class SnipController(QObject):
         self._countdown_token += 1
         self.window_scanner.stop(join_s=0.5)
         self.voice.stop(join_s=0.5)
+        self.clip_watcher.stop()
+        self.clip.stop(join_s=0.5)
         self.subtitles.close()
         self._watch_timer.stop()
         self.selector.cancel()
@@ -1027,6 +1134,7 @@ HOTKEY_FIELDS = (
     "hotkey_watch",
     "hotkey_window",
     "hotkey_voice",
+    "hotkey_clipboard",
 )
 
 
@@ -1071,6 +1179,13 @@ class MainWindow(QWidget):
         )
         self.voice_box.toggled.connect(controller.set_voice)
         controller.voice_toggled.connect(self._sync(self.voice_box))
+        self.clip_box = QCheckBox()
+        self.clip_box.setToolTip(
+            "Câu nào được chép vào clipboard (Ctrl+C, hoặc công cụ móc chữ như Textractor, "
+            "LunaHook tự chép câu thoại của game) thì dịch và hiện phụ đề tiếng Việt"
+        )
+        self.clip_box.toggled.connect(controller.set_clipboard)
+        controller.clip_toggled.connect(self._sync(self.clip_box))
         self.window_box = QCheckBox("Hiện cửa sổ kết quả (chữ gốc, sao chép)")
         self.window_box.setChecked(s.show_result_window)
         self.window_box.toggled.connect(controller.set_show_result_window)
@@ -1136,6 +1251,7 @@ class MainWindow(QWidget):
         layout.addWidget(self.watch_box)
         layout.addWidget(self.game_box)
         layout.addWidget(self.voice_box)
+        layout.addWidget(self.clip_box)
         layout.addWidget(self.window_box)
         layout.addLayout(lang_row)
         layout.addLayout(profile_row)
@@ -1169,6 +1285,9 @@ class MainWindow(QWidget):
         )
         self.voice_box.setText(
             f"Dịch giọng nói thành phụ đề tiếng Việt  ({hotkey_label(s.hotkey_voice)})"
+        )
+        self.clip_box.setText(
+            f"Dịch chữ được chép (Ctrl+C, công cụ móc chữ)  ({hotkey_label(s.hotkey_clipboard)})"
         )
         if self.tray is not None:
             self.tray.refresh_labels()
@@ -1364,6 +1483,7 @@ def register_hotkeys(hotkeys: GlobalHotkeys, s: Settings) -> list[str]:
         ("watch", s.hotkey_watch),
         ("window", s.hotkey_window),
         ("voice", s.hotkey_voice),
+        ("clipboard", s.hotkey_clipboard),
     ):
         err = hotkeys.register(name, text)
         if err:
@@ -1383,6 +1503,11 @@ def main(argv: list[str] | None = None) -> int:
         "--voice-test",
         action="store_true",
         help="thử dịch giọng nói: Windows đọc câu mẫu qua loa, app nghe và dịch",
+    )
+    ap.add_argument(
+        "--clip-test",
+        action="store_true",
+        help="thử dịch clipboard: một tiến trình khác chép câu mẫu vào clipboard, app dịch",
     )
     ap.add_argument(
         "--voice-source",
@@ -1415,6 +1540,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.voice_source:
             settings = replace(settings, voice_source=args.voice_source)
         return run_voice_test(app, settings)
+    if args.clip_test:
+        from dichtat.app.self_test import run_clip_test
+
+        return run_clip_test(app, settings)
     if args.self_test:
         from dichtat.app.self_test import run_self_test
 
@@ -1439,6 +1568,7 @@ def main(argv: list[str] | None = None) -> int:
         "watch": controller.toggle_watch,
         "window": controller.toggle_window,
         "voice": controller.toggle_voice,
+        "clipboard": controller.toggle_clipboard,
     }
     hotkeys.activated.connect(lambda name: actions[name]())
     for e in errors:

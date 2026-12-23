@@ -6,6 +6,9 @@ Ba luồng nền, nối với nhau bằng hàng đợi:
 - Luồng dịch: tra cache trước, phần còn lại gom nhiều câu vào MỘT lượt gọi model, giãn nhịp
   bằng RateGate như chế độ dịch cả cửa sổ (không vượt giới hạn miễn phí của Gemini).
 
+Nguồn chữ (SOURCE_TEXT, chế độ dịch clipboard): không có luồng nghe, chữ được đưa vào bằng
+`add_text()` từ luồng giao diện, phần dịch và phụ đề dùng chung.
+
 Phụ đề chỉ có ích khi kịp lúc: câu nào chờ quá `stale_s` mà chưa dịch được thì bỏ, còn
 hàng đợi nhận giọng bị dồn (máy chậm) thì bỏ câu cũ, giữ câu mới.
 """
@@ -36,6 +39,7 @@ from dichtat.storage.db import Database
 
 SOURCE_WHISPER = "whisper"  # thu tiếng loa + Whisper chạy trên máy
 SOURCE_CAPTIONS = "livecaptions"  # đọc chữ từ Live Captions của Windows 11
+SOURCE_TEXT = "text"  # chữ đưa vào bằng add_text() (chép từ game, công cụ móc chữ)
 
 
 class CaptionReader(Protocol):
@@ -146,7 +150,10 @@ class VoiceTranslator(QObject):
             self._pending = []
         self.state_changed.emit("loading")
         engine_ready = threading.Event()
-        if source == SOURCE_CAPTIONS:
+        hearing: list[threading.Thread]
+        if source == SOURCE_TEXT:
+            hearing = []
+        elif source == SOURCE_CAPTIONS:
             try:
                 from dichtat.engines.stt.live_captions import prepare_com
 
@@ -184,6 +191,15 @@ class VoiceTranslator(QObject):
         ]
         for t in self._threads:
             t.start()
+        if source == SOURCE_TEXT:
+            self.state_changed.emit("listening")
+
+    def add_text(self, text: str, language: str | None = None) -> bool:
+        """Đưa một câu chữ vào hàng dịch (nguồn SOURCE_TEXT). False nếu đang tắt hoặc rỗng."""
+        if not text.strip() or not self.running or self._stop.is_set():
+            return False
+        self._add_line(text, language)
+        return True
 
     def set_context(self, ctx: TranslationContext) -> None:
         """Đổi hồ sơ game khi đang nghe (luồng dịch đọc ctx mỗi vòng)."""
@@ -304,7 +320,8 @@ class VoiceTranslator(QObject):
         """Câu vừa nghe được: hiện chữ gốc ngay, xếp hàng chờ dịch."""
         line = VoiceLine(self._next_id, text.strip(), language, self._clock())
         self._next_id += 1
-        self._recent.append((line.line_id, line.text))
+        with self._pending_lock:
+            self._recent.append((line.line_id, line.text))
         self.stats["lines"] += 1
         self.line_heard.emit(line.line_id, line.text)
         if language == "vi":  # đã là tiếng Việt thì không cần dịch
@@ -381,7 +398,9 @@ class VoiceTranslator(QObject):
             return 0.5
         segments = [Segment(ln.line_id, 1, ln.text, ContentKind.DIALOGUE) for ln in lines]
         first = min(ln.line_id for ln in lines)
-        before = [t for i, t in list(self._recent) if i < first][-4:]
+        with self._pending_lock:
+            recent = list(self._recent)
+        before = [t for i, t in recent if i < first][-4:]
         ctx = replace(self.ctx, recent_lines=before) if before else self.ctx
         cached, misses = service.lookup(segments, ctx)
         for t in cached:

@@ -47,6 +47,7 @@ HOTKEY_FIELDS = (
     ("hotkey_watch", "Tự đọc lại khi chữ đổi"),
     ("hotkey_window", "Dịch cả cửa sổ game"),
     ("hotkey_voice", "Dịch giọng nói"),
+    ("hotkey_clipboard", "Dịch chữ được chép"),
 )
 VOICE_SOURCE_CHOICES = (
     ("whisper", "Whisper chạy trên máy (tải model lần đầu, tốn CPU)"),

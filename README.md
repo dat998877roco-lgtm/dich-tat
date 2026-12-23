@@ -38,6 +38,16 @@ Windows 11** (Win+Ctrl+L): Windows tự nhận giọng trên máy (Anh, Nhật, 
 của nó để dịch, gần như không tốn CPU và không phải tải model. Lần đầu cần mở Live Captions một lần
 để đồng ý và tải gói ngôn ngữ. Câu thoại được dịch kèm vài câu trước đó để giữ xưng hô.
 
+Dịch chữ được chép (Ctrl+Alt+C): câu nào được chép vào clipboard thì dịch và hiện phụ đề, dùng
+chung khung phụ đề với dịch giọng nói (bật cái này thì cái kia tắt). Hợp nhất với visual novel và
+game nhiều chữ khi dùng kèm công cụ móc chữ: công cụ đọc thẳng câu thoại trong game nên chữ đúng
+100%, không phụ thuộc OCR. Với [Textractor](https://github.com/Artikash/Textractor): mở bản x86
+hoặc x64 đúng với game, gắn vào tiến trình game, chọn dòng chữ đang chạy theo lời thoại, bật tiện
+ích "Copy to Clipboard" (có sẵn trong danh sách Extensions). Công cụ khác có tùy chọn tự chép câu
+vào clipboard cũng dùng được, hoặc tự bôi đen rồi Ctrl+C. App tự gỡ lỗi chữ hay gặp khi móc chữ
+(mỗi ký tự lặp vài lần, cả câu lặp hai lần, câu bị ngắt dòng), bỏ qua chữ do chính app chép và
+đoạn dài quá 500 ký tự. Thử nhanh: `--clip-test`.
+
 Hiển thị (Cài đặt > Hiển thị): nền bản dịch "hoà theo ảnh gốc" (dựng lại nền dưới chữ, khung thoại
 chuyển màu trông như chữ in sẵn) hoặc màu trơn; chọn phông có đủ dấu tiếng Việt, in đậm; kiểu song
 ngữ và phụ đề có thể dùng chữ viền không nền; phụ đề đặt trên hoặc dưới màn hình.
@@ -78,9 +88,10 @@ bộ nhớ, không gọi API.
 | Hồ sơ theo từng game: từ điển, tên riêng, xưng hô, tự chọn theo file .exe | `context/profiles.py`, `app/profile_dialog.py` | Windows 11: nhận đúng game (cả app Microsoft Store), Gemini dùng đúng từ điển, tên riêng, xưng hô |
 | Bộ cài Windows (PyInstaller + Inno Setup), chỉ mở một bản | `packaging/`, `tools/build_windows.ps1`, `app/single_instance.py` | Windows 11: dựng 4,8 phút, bộ cài 195 MB (có dịch giọng nói); cài không cần admin, mở lần hai không ra bản thứ hai, gỡ cài giữ dữ liệu; bản đóng gói --self-test, --e2e, --voice-test đạt |
 | Dịch giọng nói thành phụ đề (thu tiếng loa, Silero VAD cắt câu, Whisper trên máy, lọc câu bịa) | `app/voice_mode.py`, `engines/audio/`, `engines/stt/`, `render/subtitle.py` | Windows 11 (i5-11300H, CPU): `--voice-test` đạt cả bản dev và bản đóng gói, nghe đúng 100% từ câu mẫu tiếng Anh, Whisper small 1,6-1,7 s mỗi câu, câu đầu hiện sau ~5,7 s. Chưa thử trong game thật và tiếng Nhật/Trung/Hàn (máy chỉ có giọng đọc tiếng Anh) |
+| Dịch chữ được chép (clipboard, công cụ móc chữ) | `app/clipboard_mode.py`, `app/voice_mode.py` (nguồn chữ) | Có, unit test (Linux, clipboard giả lập). Chưa thử trên Windows |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 267 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 241 test + 1 bỏ qua ở commit f5ac560.
+Kết quả gần nhất: 286 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 241 test + 1 bỏ qua ở commit f5ac560.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây
@@ -171,6 +182,7 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [MORT](https://github.com/kmonkeyhead/MORT) | MIT | Ý tưởng nền "phục hồi" dưới chữ: `render/style.py` (`background_patch`) |
 | [LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator) | Apache-2.0 | Cách đọc cửa sổ Live Captions (tên lớp, AutomationId, ẩn cửa sổ), cách tách câu: `engines/stt/live_captions.py` |
 | [whisper_streaming](https://github.com/ufal/whisper_streaming) | MIT | Tham khảo cho hướng phụ đề hiện dần từng chữ (chưa làm) |
+| [Textractor](https://github.com/Artikash/Textractor) | GPL-3.0 | Chỉ tham khảo ý tưởng (không lấy code): tiện ích "Copy to Clipboard" để nối với app, cách gỡ ký tự/câu lặp trong `app/clipboard_mode.py` |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), Silero VAD | MIT | Thư viện dùng trực tiếp |
 
 ## Cấu trúc

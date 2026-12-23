@@ -26,6 +26,7 @@ class Settings:
     hotkey_watch: str = "Ctrl+Alt+W"  # bật/tắt tự đọc lại khi chữ đổi
     hotkey_window: str = "Ctrl+Alt+G"  # bật/tắt dịch cả cửa sổ game đang mở
     hotkey_voice: str = "Ctrl+Alt+V"  # bật/tắt dịch giọng nói (tiếng máy đang phát)
+    hotkey_clipboard: str = "Ctrl+Alt+C"  # bật/tắt dịch chữ được chép (công cụ móc chữ)
     show_overlay: bool = True
     overlay_mode: str = "replace"  # "replace" (che chữ gốc) | "bilingual" (dưới chữ gốc)
     overlay_opacity_pct: int = 92  # độ đậm của nền bản dịch

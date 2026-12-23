@@ -816,3 +816,135 @@ def run_voice_test(app: QApplication, settings: Settings) -> int:
     for name in r.failed:
         print(f"   - {name}", flush=True)
     return 0 if not r.failed else 1
+
+
+CLIP_SAMPLES = (
+    # (chữ công cụ móc chữ chép ra, chữ mong đợi sau khi làm sạch)
+    (
+        "Welcome back, Commander. The enemy fleet was spotted near the eastern gate.",
+        "Welcome back, Commander. The enemy fleet was spotted near the eastern gate.",
+    ),
+    ("お前は誰だ？\nここで何をしている！", "お前は誰だ？ここで何をしている！"),
+    ("ここここんんんんににににちちちちはははは", "こんにちは"),
+)
+_VI_LETTERS = set("ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ")
+
+
+def _set_clipboard_from_other_process(text: str) -> str:
+    """Chép chữ vào clipboard từ một tiến trình khác (như công cụ móc chữ). Trả về lỗi hoặc ""."""
+    import os
+    import subprocess
+
+    env = dict(os.environ, DICHTAT_CLIP=text)
+    try:
+        p = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Set-Clipboard -Value $env:DICHTAT_CLIP",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    return p.stderr.strip() if p.returncode else ""
+
+
+def run_clip_test(app: QApplication, settings: Settings) -> int:
+    """Thử dịch clipboard: một tiến trình khác chép câu Anh, Nhật vào clipboard như Textractor.
+
+    Ghi đè clipboard trong lúc thử, xong thì trả lại nội dung cũ.
+    """
+    from PySide6.QtCore import QMimeData
+
+    from dichtat.app.clipboard_mode import ClipboardWatcher
+    from dichtat.app.snip_app import build_translator
+    from dichtat.app.voice_mode import SOURCE_TEXT, VoiceTranslator
+    from dichtat.context.profiles import default_profile
+    from dichtat.render.subtitle import SubtitleWindow
+    from dichtat.storage.db import Database
+
+    r = _Report()
+    print("== Dịch Tất: thử dịch chữ được chép (clipboard) ==", flush=True)
+    if sys.platform != "win32":
+        r.check("Chạy trên Windows", False, "cần PowerShell để chép từ tiến trình khác")
+        return 1
+    cb = app.clipboard()
+    saved = QMimeData()
+    old = cb.mimeData()
+    if old is not None:
+        for fmt in old.formats():
+            saved.setData(fmt, old.data(fmt))
+
+    clip = VoiceTranslator(
+        source_factory=lambda: None,  # nguồn chữ: không dùng
+        engine_factory=lambda: None,
+        translator_factory=lambda name: build_translator(name, settings),
+        db_factory=lambda: Database(":memory:"),  # không dùng bộ nhớ dịch: luôn gọi model thật
+        min_call_s=1.0,
+    )
+    watcher = ClipboardWatcher(cb)
+    copied: list[tuple[str, float]] = []
+    heard: dict[int, str] = {}
+    translated: dict[int, tuple[str, float]] = {}
+    notices: list[str] = []
+    watcher.text_copied.connect(lambda t: copied.append((t, time.perf_counter())))
+    watcher.text_copied.connect(clip.add_text)
+    clip.line_heard.connect(lambda i, t: heard.__setitem__(i, t))
+    clip.line_translated.connect(lambda i, t: translated.__setitem__(i, (t, time.perf_counter())))
+    clip.notice.connect(lambda t, s: notices.append(t))
+    sub = SubtitleWindow(settings.voice_font_px, settings.voice_show_original)
+    screen = app.primaryScreen()
+    if screen is not None:
+        sub.set_area(screen.geometry())
+    clip.line_heard.connect(sub.on_heard)
+    clip.line_translated.connect(sub.on_translated)
+    sub.show()
+    try:
+        clip.start(settings.translator, default_profile().context(None), None, SOURCE_TEXT)
+        watcher.start()
+        cb.setText("Dòng do chính Dịch Tất chép (nút Sao chép)")
+        wait_until(app, lambda: bool(copied), 800)
+        r.check("Bỏ qua chữ do chính app chép", not copied, copied[0][0] if copied else "")
+        copied.clear()
+        for raw, expect in CLIP_SAMPLES:
+            err = _set_clipboard_from_other_process(raw)
+            t0 = time.perf_counter()
+            if not r.check("Chép từ tiến trình khác", not err, err):
+                continue
+            got = wait_until(app, lambda e=expect: bool(copied) and copied[-1][0] == e, 3000)
+            r.check(
+                f"Nhận câu đã làm sạch: {expect[:30]}",
+                got,
+                "" if got else f"nhận được {copied[-1][0]!r}" if copied else "không nhận được",
+            )
+            line_id = next((i for i, t in sorted(heard.items()) if t == expect), None)
+            if not got or line_id is None:
+                continue
+            heard.pop(line_id)
+            done = wait_until(app, lambda lid=line_id: lid in translated, 20_000)
+            text, at = translated.get(line_id, ("", 0.0))
+            vi = done and text != expect and any(ch in _VI_LETTERS for ch in text.lower())
+            r.check("Dịch sang tiếng Việt", vi, f"{text} ({at - t0:.1f} s)" if done else "quá 20 s")
+            wait_until(app, lambda: False, 1200)  # người đọc bấm sang câu sau
+    finally:
+        watcher.stop()
+        clip.stop()
+        sub.close()
+        cb.setMimeData(saved)  # trả lại clipboard cũ (setMimeData giữ quyền sở hữu saved)
+    for t in notices:
+        r.info(f"Thông báo: {t}")
+    print(
+        "== Kết quả:",
+        "TẤT CẢ ĐẠT ==" if not r.failed else f"{len(r.failed)} mục lỗi ==",
+        flush=True,
+    )
+    for name in r.failed:
+        print(f"   - {name}", flush=True)
+    return 0 if not r.failed else 1
