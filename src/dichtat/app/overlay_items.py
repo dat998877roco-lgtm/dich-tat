@@ -72,7 +72,7 @@ class ChangeWatcher:
     chữ đang hiện dần từng ký tự hoặc đang chuyển cảnh).
     """
 
-    def __init__(self, change_threshold: float = 3.0, stable_threshold: float = 1.0) -> None:
+    def __init__(self, change_threshold: float = 1.5, stable_threshold: float = 1.0) -> None:
         self.change_threshold = change_threshold
         self.stable_threshold = stable_threshold
         self._last_read: np.ndarray | None = None
