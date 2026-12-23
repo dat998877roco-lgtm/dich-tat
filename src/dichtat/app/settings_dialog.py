@@ -185,6 +185,14 @@ class SettingsDialog(QDialog):
         self.font_max.setSuffix(" px")
         self.font_max.setValue(s.overlay_font_max_px)
         self.font_max.setToolTip("Chữ tự co cho vừa khung gốc, không lớn hơn cỡ này")
+        self.font_min = QSpinBox()
+        self.font_min.setRange(9, 24)
+        self.font_min.setSuffix(" px")
+        self.font_min.setValue(s.overlay_font_min_px)
+        self.font_min.setToolTip(
+            "Không co chữ nhỏ hơn cỡ này; chữ dài hơn khung thì nới khung. Dưới 12 px, chữ có hai "
+            "dấu như Ỗ, Ẫ, Ữ khó đọc ở mọi phông; Tahoma đọc rõ hơn ở cỡ nhỏ."
+        )
         fonts = vietnamese_fonts()
         self.font_box = _combo([(f, f) for f in fonts], s.overlay_font)
         self.font_box.setToolTip("Chỉ liệt kê phông có đủ dấu tiếng Việt trên máy này")
@@ -211,6 +219,7 @@ class SettingsDialog(QDialog):
         view_form.addRow("Kiểu chữ song ngữ:", self.style_box)
         view_form.addRow("Độ đậm nền:", op_row)
         view_form.addRow("Cỡ chữ tối đa:", self.font_max)
+        view_form.addRow("Cỡ chữ tối thiểu:", self.font_min)
 
         # --- giọng nói ---
         self.voice_model = _combo(VOICE_MODEL_CHOICES, s.voice_model)
@@ -308,6 +317,7 @@ class SettingsDialog(QDialog):
             overlay_mode=self.mode.currentData(),
             overlay_opacity_pct=self.opacity.value(),
             overlay_font_max_px=self.font_max.value(),
+            overlay_font_min_px=self.font_min.value(),
             voice_source=self.voice_source.currentData(),
             voice_model=self.voice_model.currentData(),
             voice_lang=self.voice_lang.currentData(),

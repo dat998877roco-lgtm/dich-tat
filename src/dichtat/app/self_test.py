@@ -1034,7 +1034,7 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
             base = make_font(fam, 20, bold)
             for h in (16, 24, 36, 56):
                 for text in RENDER_VI[:2]:
-                    font, needed = fit_font(base, text, 640, h, 48)
+                    font, needed = fit_font(base, text, 640, h, 48, settings.overlay_font_min_px)
                     box = QRectF(0, 0, 640, max(h, needed)).adjusted(
                         PADDING, PADDING, -PADDING, -PADDING
                     )
@@ -1103,7 +1103,9 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         p.drawText(10, y + 14, fam)
         top = y + 20.0
         for h, text in ((22, RENDER_VI[0]), (34, RENDER_VI[1]), (50, RENDER_VI[2])):
-            font, needed = fit_font(make_font(fam, 20), text, 560, h, 48)
+            font, needed = fit_font(
+                make_font(fam, 20), text, 560, h, 48, settings.overlay_font_min_px
+            )
             box = QRectF(10, top, 560, max(h, needed))
             p.fillRect(box, QColor(24, 24, 24))
             p.setFont(font)
@@ -1123,8 +1125,8 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
     data_dir().mkdir(parents=True, exist_ok=True)
     r.check("Lưu ảnh mẫu", sheet.save(str(out)), str(out))
 
-    # Chữ hoa hai dấu ở cỡ nhỏ (lớp phủ co chữ tới MIN_FONT_PX): soi bằng mắt cỡ nhỏ nhất còn
-    # đọc rõ của từng phông, để chọn cỡ chữ tối thiểu.
+    # Chữ hoa hai dấu ở cỡ nhỏ: soi bằng mắt cỡ nhỏ nhất còn đọc rõ của từng phông, để chọn
+    # "Cỡ chữ tối thiểu" (lớp phủ không co chữ nhỏ hơn cỡ đó).
     sizes = list(range(9, 17))
     cell_w, cell_h = 210, 34
     small = QImage(

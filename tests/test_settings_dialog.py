@@ -75,6 +75,9 @@ def test_dialog_collect_and_save(make_dialog):
     dlg.mode.setCurrentIndex(dlg.mode.findData("bilingual"))
     dlg.opacity.setValue(55)
     dlg.font_max.setValue(30)
+    assert dlg.font_min.value() == 12  # mặc định
+    dlg.font_min.setValue(14)
+    dlg.hint_from_title.setChecked(False)
     dlg.hotkeys["hotkey_window"].setKeySequence(QKeySequence("Ctrl+Shift+G"))
     new = dlg.collect()
     assert new.translator == "ollama" and new.gemini_model == s.gemini_model
@@ -86,6 +89,7 @@ def test_dialog_collect_and_save(make_dialog):
         30,
     )
     assert new.hotkey_window == "Ctrl+Shift+G"
+    assert new.overlay_font_min_px == 14 and new.hint_from_title is False
     assert dlg.opacity_label.text() == "55%"
     dlg._save()
     assert dlg.result_settings() == new and dlg.result() == SettingsDialog.DialogCode.Accepted
@@ -151,12 +155,13 @@ def test_controller_apply_settings(qapp):
             overlay_mode="bilingual",
             overlay_opacity_pct=50,
             overlay_font_max_px=20,
+            overlay_font_min_px=14,
             window_min_call_ms=9000,
         )
         c.apply_settings(new)
         assert c.overlay.mode is DisplayMode.BILINGUAL
         assert c.overlay.opacity == pytest.approx(0.5)
-        assert c.overlay.max_font_px == 20
+        assert c.overlay.max_font_px == 20 and c.overlay.min_font_px == 14
         assert c.window_scanner.gate.min_interval_s == pytest.approx(9.0)
         assert saved[-1] == new and c.settings == new
         assert resets == []  # bộ dịch không đổi: không nạp lại

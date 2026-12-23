@@ -28,6 +28,10 @@ def test_fit_font_shrinks_long_text(qapp):
     assert long_font.pixelSize() < short_font.pixelSize()
     assert short_h <= 30
     assert long_font.pixelSize() >= MIN_FONT_PX
+    # Cỡ tối thiểu 12 px: không co nhỏ hơn, khung cần cao hơn (nới khung thay vì chữ tí hon)
+    min_font, min_h = fit_font(base, long_text, 200, 30, 48, 12)
+    assert min_font.pixelSize() == 12 and min_h > long_h
+    assert fit_font(base, long_text, 200, 30, 10, 12)[0].pixelSize() == 10  # tối đa thắng
 
 
 @pytest.mark.parametrize("mode", ["replace", "bilingual"])

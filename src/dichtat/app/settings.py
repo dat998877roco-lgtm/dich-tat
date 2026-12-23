@@ -31,6 +31,7 @@ class Settings:
     overlay_mode: str = "replace"  # "replace" (che chữ gốc) | "bilingual" (dưới chữ gốc)
     overlay_opacity_pct: int = 92  # độ đậm của nền bản dịch
     overlay_font_max_px: int = 48  # chữ tự co cho vừa khung, không lớn hơn cỡ này
+    overlay_font_min_px: int = 12  # và không nhỏ hơn cỡ này (nhỏ hơn thì dấu chồng dính nhau)
     overlay_font: str = "Segoe UI"  # phông chữ bản dịch và phụ đề (cần đủ dấu tiếng Việt)
     overlay_bold: bool = False  # in đậm bản dịch đè lên chữ
     overlay_bg: str = "blend"  # nền khi che chữ gốc: "blend" (hoà theo ảnh gốc) | "solid"

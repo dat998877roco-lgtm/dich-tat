@@ -489,6 +489,7 @@ class SnipController(QObject):
             self.overlay.mode = DisplayMode.REPLACE
         self.overlay.opacity = max(0.3, min(1.0, s.overlay_opacity_pct / 100))
         self.overlay.max_font_px = float(max(10, min(72, s.overlay_font_max_px)))
+        self.overlay.min_font_px = float(max(9, min(24, s.overlay_font_min_px)))
         self.overlay.text_style = s.text_style
         self.overlay.bg_mode = s.overlay_bg
         self.overlay.set_font(usable_font(s.overlay_font), s.overlay_bold)

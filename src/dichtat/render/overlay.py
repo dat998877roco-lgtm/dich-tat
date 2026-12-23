@@ -70,12 +70,18 @@ _FLAGS = (
     | Qt.WindowType.WindowDoesNotAcceptFocus
 )
 
-MIN_FONT_PX = 9.0
+MIN_FONT_PX = 9.0  # cỡ nhỏ nhất cho phép đặt
+DEFAULT_MIN_FONT_PX = 12.0
 PADDING = 2.0
 
 
 def fit_font(
-    base: QFont, text: str, width: float, height: float, max_px: float = 48.0
+    base: QFont,
+    text: str,
+    width: float,
+    height: float,
+    max_px: float = 48.0,
+    min_px: float = MIN_FONT_PX,
 ) -> tuple[QFont, float]:
     """Cỡ chữ lớn nhất để text (tự xuống dòng) vừa khung. Trả về (font, chiều cao cần).
 
@@ -83,15 +89,16 @@ def fit_font(
     """
     flags = int(Qt.TextFlag.TextWordWrap)
     inner_w = max(1.0, width - 2 * PADDING)
-    size = max(MIN_FONT_PX, min(height * 0.8, max_px))
+    min_px = max(MIN_FONT_PX, min(min_px, max_px))
+    size = max(min_px, min(height * 0.8, max_px))
     font = QFont(base)
     while True:
         font.setPixelSize(int(size))
         tune_font(font)
         needed = QFontMetricsF(font).boundingRect(QRectF(0, 0, inner_w, 1e6), flags, text).height()
-        if needed + 2 * PADDING <= height or size <= MIN_FONT_PX:
+        if needed + 2 * PADDING <= height or size <= min_px:
             return font, needed + 2 * PADDING
-        size = max(MIN_FONT_PX, size * 0.9)
+        size = max(min_px, size * 0.9)
 
 
 def place_box(item: OverlayItem, needed: float, mode: DisplayMode, area_h: float) -> QRectF:
@@ -123,6 +130,9 @@ class OverlayWindow(QWidget):
         self.mode = mode
         self.opacity = max(0.1, min(1.0, opacity))
         self.max_font_px = 48.0
+        # Không co nhỏ hơn cỡ này: dưới khoảng 12 px, chữ hai dấu (Ỗ, Ẫ, Ữ) dính dấu ở mọi phông
+        # (soi trên laptop 24/12); thà nới khung còn hơn chữ không đọc được.
+        self.min_font_px = DEFAULT_MIN_FONT_PX
         self.base_font = QFont(DEFAULT_FONT)
         self.text_style = STYLE_BOX  # kiểu chữ ở chế độ song ngữ: nền tối hoặc chữ viền
         self.bg_mode = BG_BLEND  # nền khi che chữ gốc: hoà theo ảnh gốc hoặc màu trơn
@@ -173,10 +183,17 @@ class OverlayWindow(QWidget):
             # Che chữ gốc thì khung chật, giữ nguyên để không phải co chữ nhỏ hơn.
             text = item.text if self.mode is DisplayMode.REPLACE else keep_last_words(item.text)
             if self.mode is DisplayMode.REPLACE:
-                font, needed = fit_font(self.base_font, text, item.w, item.h, self.max_font_px)
+                font, needed = fit_font(
+                    self.base_font, text, item.w, item.h, self.max_font_px, self.min_font_px
+                )
             else:
                 font, needed = fit_font(
-                    self.base_font, text, item.w, max(item.h, 16.0), self.max_font_px
+                    self.base_font,
+                    text,
+                    item.w,
+                    max(item.h, 16.0),
+                    self.max_font_px,
+                    self.min_font_px,
                 )
             box = place_box(item, needed, self.mode, float(self.height()))
             painter.setFont(font)
