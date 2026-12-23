@@ -46,6 +46,8 @@ class Settings:
     ollama_model: str = "gemma4:e2b"
     ollama_url: str = "http://127.0.0.1:11434"
     auto_translate: bool = True
+    # cách nghe: "whisper" (thu tiếng loa, Whisper trên máy) | "livecaptions" (Live Captions Win 11)
+    voice_source: str = "whisper"
     voice_model: str = "small"  # model Whisper: tiny | base | small | medium | large-v3-turbo
     voice_lang: str = "auto"  # ngôn ngữ nói: "auto" (tự nhận) hoặc mã Whisper: en, ja, zh, ko...
     voice_show_original: bool = True  # phụ đề hiện cả câu gốc (nhỏ, mờ) phía trên bản dịch

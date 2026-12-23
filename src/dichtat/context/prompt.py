@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from dichtat.core.models import Segment, TranslationContext
+from dichtat.core.models import ContentKind, Segment, TranslationContext
 
 LANG_NAMES = {
     "vi": "tiếng Việt",
@@ -62,19 +62,22 @@ def build_system_prompt(ctx: TranslationContext) -> str:
 
 
 def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> str:
-    items = [
-        {"id": s.region_id, "kind": s.kind.value, "text": s.text}
-        for s in segments
-    ]
+    items = [{"id": s.region_id, "kind": s.kind.value, "text": s.text} for s in segments]
     body: dict[str, object] = {"segments": items}
     if ctx.source_lang:
         body["source_lang"] = ctx.source_lang
     if ctx.recent_lines:
         body["recent_context"] = ctx.recent_lines[-10:]
-    return (
+    intro = (
         "Dịch các đoạn trong trường segments. recent_context (nếu có) chỉ để hiểu ngữ cảnh, "
-        "không dịch.\n\n" + json.dumps(body, ensure_ascii=False)
+        "không dịch."
     )
+    if any(s.kind is ContentKind.DIALOGUE for s in segments):
+        intro += (
+            " Đoạn kind=dialogue là lời thoại nói trong game/video (phụ đề): dịch như lời nói "
+            "tự nhiên, ngắn gọn để kịp đọc; giữ xưng hô và mạch câu với recent_context."
+        )
+    return intro + "\n\n" + json.dumps(body, ensure_ascii=False)
 
 
 OUTPUT_SCHEMA: dict[str, object] = {

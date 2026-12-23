@@ -30,7 +30,8 @@ datas += collect_data_files("faster_whisper")
 
 # Windows OCR (winrt), chụp cửa sổ (windows_capture), thu tiếng loa (pyaudiowpatch),
 # CTranslate2: có thư viện gốc .pyd/.dll.
-for pkg in ("winrt", "windows_capture", "pyaudiowpatch", "ctranslate2"):
+# comtypes: đọc chữ Live Captions qua UI Automation (module comtypes.gen sinh lúc chạy).
+for pkg in ("winrt", "windows_capture", "pyaudiowpatch", "ctranslate2", "comtypes"):
     try:
         d, b, h = collect_all(pkg)
     except Exception as e:  # noqa: BLE001 - gói chưa cài: báo rồi bỏ qua

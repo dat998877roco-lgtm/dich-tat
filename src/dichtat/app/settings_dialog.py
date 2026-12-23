@@ -48,6 +48,10 @@ HOTKEY_FIELDS = (
     ("hotkey_window", "Dịch cả cửa sổ game"),
     ("hotkey_voice", "Dịch giọng nói"),
 )
+VOICE_SOURCE_CHOICES = (
+    ("whisper", "Whisper chạy trên máy (tải model lần đầu, tốn CPU)"),
+    ("livecaptions", "Live Captions của Windows 11 (nhanh, nhẹ, không tải thêm)"),
+)
 VOICE_MODEL_CHOICES = (
     ("base", "Nhanh (base, tải ~145 MB, kém chính xác hơn)"),
     ("small", "Cân bằng (small, tải ~480 MB)"),
@@ -215,6 +219,13 @@ class SettingsDialog(QDialog):
         self.voice_font.setValue(max(14, min(60, s.voice_font_px)))
         voice_box = QGroupBox("Dịch giọng nói (phụ đề)")
         voice_form = QFormLayout(voice_box)
+        self.voice_source = _combo(VOICE_SOURCE_CHOICES, s.voice_source)
+        self.voice_source.setToolTip(
+            "Live Captions: Windows tự nhận giọng (Anh, Nhật, Hàn, Trung...), app đọc chữ của nó "
+            "để dịch. Cần bật Live Captions một lần (Win+Ctrl+L) để đồng ý và tải gói ngôn ngữ."
+        )
+        self.voice_source.currentIndexChanged.connect(self._sync_voice_source)
+        voice_form.addRow("Cách nghe:", self.voice_source)
         voice_form.addRow("Model nghe:", self.voice_model)
         voice_form.addRow("Ngôn ngữ nói:", self.voice_lang)
         voice_form.addRow(self.voice_original)
@@ -268,6 +279,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
         self._result: Settings | None = None
         self._update_preview()
+        self._sync_voice_source()
 
     # ----- đọc kết quả -----
     def hotkey_values(self) -> dict[str, str]:
@@ -287,6 +299,7 @@ class SettingsDialog(QDialog):
             overlay_mode=self.mode.currentData(),
             overlay_opacity_pct=self.opacity.value(),
             overlay_font_max_px=self.font_max.value(),
+            voice_source=self.voice_source.currentData(),
             voice_model=self.voice_model.currentData(),
             voice_lang=self.voice_lang.currentData(),
             voice_show_original=self.voice_original.isChecked(),
@@ -299,6 +312,10 @@ class SettingsDialog(QDialog):
             subtitle_opacity_pct=self.sub_opacity.value(),
             **self.hotkey_values(),
         )
+
+    def _sync_voice_source(self) -> None:
+        # Model Whisper chỉ dùng khi nghe bằng Whisper.
+        self.voice_model.setEnabled(self.voice_source.currentData() != "livecaptions")
 
     def _update_preview(self) -> None:
         self.preview.setFont(

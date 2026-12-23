@@ -32,6 +32,8 @@ windows = [
     # dịch giọng nói: thu tiếng loa (WASAPI loopback) và Whisper chạy trên máy
     "pyaudiowpatch>=0.2.12.9",
     "faster-whisper>=1.2.1",
+    # đọc chữ Live Captions của Windows 11 qua UI Automation
+    "comtypes>=1.4",
 ]
 dev = [
     "pytest>=8",

@@ -487,7 +487,8 @@ class SnipController(QObject):
             if self._window_on:  # luồng dịch cả cửa sổ giữ bộ dịch cũ: khởi động lại
                 self._restart_window()
         voice_changed = tr_changed or any(
-            getattr(old, f) != getattr(new, f) for f in ("voice_model", "voice_lang")
+            getattr(old, f) != getattr(new, f)
+            for f in ("voice_model", "voice_lang", "voice_source")
         )
         if self._voice_on and voice_changed:
             self.stop_voice()
@@ -682,7 +683,12 @@ class SnipController(QObject):
         self.subtitles.clear()
         self.subtitles.set_area(self._subtitle_area())
         self.subtitles.show()
-        self.voice.start(self.settings.translator, self._voice_context(), self._voice_lang())
+        self.voice.start(
+            self.settings.translator,
+            self._voice_context(),
+            self._voice_lang(),
+            source=self.settings.voice_source,
+        )
         log.info(
             "Bật dịch giọng nói (model %s, ngôn ngữ %s)",
             self.settings.voice_model,
@@ -729,7 +735,9 @@ class SnipController(QObject):
         if not self._voice_on:
             return
         key = hotkey_label(self.settings.hotkey_voice)
-        if state == "loading":
+        if state == "loading" and self.settings.voice_source == "livecaptions":
+            self.status.emit("Đang mở Live Captions của Windows...")
+        elif state == "loading":
             # Phát ngay trong start() ở luồng giao diện, trước khi luồng nhận giọng chạy.
             check = getattr(self.voice_engine_preview(), "is_downloaded", None)
             first = check is not None and not check()
@@ -1340,6 +1348,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="thử dịch giọng nói: Windows đọc câu mẫu qua loa, app nghe và dịch",
     )
+    ap.add_argument(
+        "--voice-source",
+        choices=("whisper", "livecaptions"),
+        help="cách nghe dùng cho --voice-test (mặc định theo Cài đặt)",
+    )
     ap.add_argument("--version", action="version", version=f"Dịch Tất {__version__}")
     ap.add_argument(
         "--tray",
@@ -1359,8 +1372,12 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_e2e(app, settings)
     if args.voice_test:
+        from dataclasses import replace
+
         from dichtat.app.self_test import run_voice_test
 
+        if args.voice_source:
+            settings = replace(settings, voice_source=args.voice_source)
         return run_voice_test(app, settings)
     if args.self_test:
         from dichtat.app.self_test import run_self_test

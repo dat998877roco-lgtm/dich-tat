@@ -17,20 +17,40 @@ import math
 import queue
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Protocol
 
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
 from dichtat.app.window_mode import RateGate
-from dichtat.core.models import Segment, TranslationContext
+from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.audio.capture import AudioSource
 from dichtat.engines.audio.vad import SAMPLE_RATE, UtteranceSegmenter
 from dichtat.engines.stt.base import SttEngine, SttError, is_hallucination
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
+
+SOURCE_WHISPER = "whisper"  # thu tiếng loa + Whisper chạy trên máy
+SOURCE_CAPTIONS = "livecaptions"  # đọc chữ từ Live Captions của Windows 11
+
+
+class CaptionReader(Protocol):
+    name: str
+
+    def start(self) -> None: ...
+    def read(self) -> str: ...
+    def stop(self) -> None: ...
+
+
+def _default_captions_reader() -> CaptionReader:
+    from dichtat.engines.stt.live_captions import LiveCaptionsReader
+
+    return LiveCaptionsReader()
+
 
 log = logging.getLogger("dichtat.voice")
 
@@ -60,6 +80,7 @@ class VoiceTranslator(QObject):
         translator_factory: Callable[[str], Translator],
         db_factory: Callable[[], Database],
         segmenter_factory: Callable[[], UtteranceSegmenter] | None = None,
+        captions_factory: Callable[[], CaptionReader] | None = None,
         min_call_s: float = 4.0,
         batch_max: int = 6,
         stale_s: float = 20.0,
@@ -72,6 +93,7 @@ class VoiceTranslator(QObject):
         self._translator_factory = translator_factory
         self._db_factory = db_factory
         self._segmenter_factory = segmenter_factory or UtteranceSegmenter
+        self._captions_factory = captions_factory or _default_captions_reader
         self._batch_max = batch_max
         self._stale_s = stale_s
         self._clock = clock
@@ -83,6 +105,8 @@ class VoiceTranslator(QObject):
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._next_id = 1
+        # Vài câu vừa nghe (chữ gốc), gửi kèm khi dịch để giữ xưng hô và mạch hội thoại.
+        self._recent: deque[tuple[int, str]] = deque(maxlen=6)
         self.ctx = TranslationContext()
         self.language: str | None = None
         self.stats = {
@@ -100,8 +124,17 @@ class VoiceTranslator(QObject):
     def running(self) -> bool:
         return any(t.is_alive() for t in self._threads)
 
-    def start(self, translator: str, ctx: TranslationContext, language: str | None) -> None:
-        """language: mã Whisper ("en", "ja"...) hoặc None để tự nhận."""
+    def start(
+        self,
+        translator: str,
+        ctx: TranslationContext,
+        language: str | None,
+        source: str = SOURCE_WHISPER,
+    ) -> None:
+        """language: mã Whisper ("en", "ja"...) hoặc None để tự nhận.
+
+        source: SOURCE_WHISPER (thu tiếng loa, Whisper) hoặc SOURCE_CAPTIONS (Live Captions).
+        """
         self.stop()
         self.ctx = ctx
         self.language = language
@@ -113,16 +146,29 @@ class VoiceTranslator(QObject):
             self._pending = []
         self.state_changed.emit("loading")
         engine_ready = threading.Event()
+        if source == SOURCE_CAPTIONS:
+            hearing = [
+                threading.Thread(
+                    target=self._captions_loop, args=(stop,), name="voice-captions", daemon=True
+                )
+            ]
+        else:
+            hearing = [
+                threading.Thread(
+                    target=self._listen_loop,
+                    args=(stop, engine_ready),
+                    name="voice-listen",
+                    daemon=True,
+                ),
+                threading.Thread(
+                    target=self._stt_loop,
+                    args=(stop, engine_ready),
+                    name="voice-stt",
+                    daemon=True,
+                ),
+            ]
         self._threads = [
-            threading.Thread(
-                target=self._listen_loop,
-                args=(stop, engine_ready),
-                name="voice-listen",
-                daemon=True,
-            ),
-            threading.Thread(
-                target=self._stt_loop, args=(stop, engine_ready), name="voice-stt", daemon=True
-            ),
+            *hearing,
             threading.Thread(
                 target=self._translate_loop,
                 args=(translator, stop),
@@ -246,16 +292,46 @@ class VoiceTranslator(QObject):
                 )
                 continue
             log.info("Nghe %.1f s -> %r (%s, %.0f ms)", tr.duration_s, tr.text, tr.language, ms)
-            line = VoiceLine(self._next_id, tr.text.strip(), tr.language, self._clock())
-            self._next_id += 1
-            self.stats["lines"] += 1
-            self.line_heard.emit(line.line_id, line.text)
-            if tr.language == "vi":  # đã là tiếng Việt thì không cần dịch
-                self.line_translated.emit(line.line_id, line.text)
-                continue
-            with self._pending_lock:
-                self._pending.append(line)
-            self._wake.set()
+            self._add_line(tr.text, tr.language)
+
+    def _add_line(self, text: str, language: str | None) -> None:
+        """Câu vừa nghe được: hiện chữ gốc ngay, xếp hàng chờ dịch."""
+        line = VoiceLine(self._next_id, text.strip(), language, self._clock())
+        self._next_id += 1
+        self._recent.append((line.line_id, line.text))
+        self.stats["lines"] += 1
+        self.line_heard.emit(line.line_id, line.text)
+        if language == "vi":  # đã là tiếng Việt thì không cần dịch
+            self.line_translated.emit(line.line_id, line.text)
+            return
+        with self._pending_lock:
+            self._pending.append(line)
+        self._wake.set()
+
+    # ----- nguồn nghe: Live Captions của Windows -----
+    def _captions_loop(self, stop: threading.Event, poll_s: float = 0.1) -> None:
+        from dichtat.engines.stt.live_captions import CaptionSentenceTracker
+
+        reader: CaptionReader | None = None
+        try:
+            reader = self._captions_factory()
+            reader.start()
+            tracker = CaptionSentenceTracker()
+            self.state_changed.emit("listening")
+            while not stop.is_set():
+                for sentence in tracker.feed(reader.read(), self._clock()):
+                    log.info("Live Captions -> %r", sentence)
+                    self._add_line(sentence, None)
+                stop.wait(poll_s)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Đọc Live Captions lỗi")
+            self._finish(stop, str(e) or f"Lỗi Live Captions: {type(e).__name__}")
+        finally:
+            if reader is not None:
+                try:
+                    reader.stop()
+                except Exception:  # noqa: BLE001
+                    log.exception("Lỗi khi tắt Live Captions")
 
     # ----- luồng dịch -----
     def _translate_loop(self, translator: str, stop: threading.Event) -> None:
@@ -297,8 +373,10 @@ class VoiceTranslator(QObject):
         lines = self._take_pending()
         if not lines:
             return 0.5
-        ctx = self.ctx
-        segments = [Segment(ln.line_id, 1, ln.text) for ln in lines]
+        segments = [Segment(ln.line_id, 1, ln.text, ContentKind.DIALOGUE) for ln in lines]
+        first = min(ln.line_id for ln in lines)
+        before = [t for i, t in list(self._recent) if i < first][-4:]
+        ctx = replace(self.ctx, recent_lines=before) if before else self.ctx
         cached, misses = service.lookup(segments, ctx)
         for t in cached:
             self.line_translated.emit(t.region_id, t.text)

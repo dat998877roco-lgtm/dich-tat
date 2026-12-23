@@ -694,16 +694,28 @@ def run_voice_test(app: QApplication, settings: Settings) -> int:
     if not r.check("Tạo câu nói mẫu bằng giọng Windows", not err, err):
         return 1
 
+    from dichtat.app.voice_mode import SOURCE_CAPTIONS
+
+    source = settings.voice_source
     engine = FasterWhisperEngine(model=settings.voice_model)
-    if not engine.is_downloaded():
-        r.info(f"Đang tải model Whisper '{settings.voice_model}' lần đầu, chờ vài phút...")
-    t0 = time.perf_counter()
-    try:
-        engine.load()
-    except Exception as e:  # noqa: BLE001
-        r.check(f"Nạp model Whisper {settings.voice_model}", False, str(e))
-        return 1
-    r.check(f"Nạp model Whisper {settings.voice_model}", True, f"{time.perf_counter() - t0:.1f} s")
+    if source == SOURCE_CAPTIONS:
+        from dichtat.engines.stt.live_captions import is_available
+
+        if not r.check("Máy có Live Captions của Windows", is_available()):
+            return 1
+        r.info("Cách nghe: Live Captions của Windows")
+    else:
+        if not engine.is_downloaded():
+            r.info(f"Đang tải model Whisper '{settings.voice_model}' lần đầu, chờ vài phút...")
+        t0 = time.perf_counter()
+        try:
+            engine.load()
+        except Exception as e:  # noqa: BLE001
+            r.check(f"Nạp model Whisper {settings.voice_model}", False, str(e))
+            return 1
+        r.check(
+            f"Nạp model Whisper {settings.voice_model}", True, f"{time.perf_counter() - t0:.1f} s"
+        )
 
     voice = VoiceTranslator(
         source_factory=LoopbackSource,
@@ -735,9 +747,9 @@ def run_voice_test(app: QApplication, settings: Settings) -> int:
 
     ctx = default_profile().context("en")
     try:
-        voice.start(settings.translator, ctx, "en")
+        voice.start(settings.translator, ctx, "en", source=source)
         if not r.check(
-            "Bắt đầu nghe",
+            f"Bắt đầu nghe ({source})",
             wait_until(app, lambda: "listening" in states or finished, 30_000) and not finished,
             finished[0] if finished else "",
         ):
