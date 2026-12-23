@@ -34,7 +34,8 @@ WizardStyle=modern
 CloseApplications=no
 
 [Languages]
-Name: "en"; MessagesFile: "compiler:Default.isl"
+; Giao diện bộ cài tiếng Việt (bản dịch đi kèm trong thư mục packaging).
+Name: "vi"; MessagesFile: "Vietnamese.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Tạo lối tắt Dịch Tất ngoài màn hình nền"; Flags: unchecked

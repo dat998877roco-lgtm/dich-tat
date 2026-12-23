@@ -56,10 +56,10 @@ bộ nhớ, không gọi API.
 | Dịch trên máy bằng Ollama, tự dùng khi Gemini hết lượt/bận/mất mạng | `engines/translate/ollama.py`, `tools/check_ollama.py` | Windows 11 + RTX 3050 4 GB: gemma4:e2b 0,9-1,7 s/lượt, chuyển dự phòng đạt. Lần đầu nạp model 14-20 s |
 | Cửa sổ Cài đặt (áp dụng ngay), biểu tượng ở khay hệ thống | `app/settings_dialog.py`, `app/tray.py` | Windows 11: thử tay đạt (lưu là áp dụng, đổi phím tắt, thu xuống khay, thoát ở khay) |
 | Hồ sơ theo từng game: từ điển, tên riêng, xưng hô, tự chọn theo file .exe | `context/profiles.py`, `app/profile_dialog.py` | Windows 11: nhận đúng game (cả app Microsoft Store), Gemini dùng đúng từ điển, tên riêng, xưng hô |
-| Bộ cài Windows (PyInstaller + Inno Setup), chỉ mở một bản | `packaging/`, `tools/build_windows.ps1`, `app/single_instance.py` | Unit test trên Linux; đóng gói thử trên Linux đạt. **Chưa dựng trên Windows** |
+| Bộ cài Windows (PyInstaller + Inno Setup), chỉ mở một bản | `packaging/`, `tools/build_windows.ps1`, `app/single_instance.py` | Windows 11: dựng 3,5 phút, bộ cài 152 MB; cài không cần admin, mở lần hai không ra bản thứ hai, gỡ cài giữ dữ liệu; bản đóng gói --self-test và --e2e đạt |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 200 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 192 test + 1 bỏ qua ở commit ae09261.
+Kết quả gần nhất: 202 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 192 test + 1 bỏ qua ở commit ae09261.
 
 Dịch cả cửa sổ và giới hạn miễn phí của Gemini: Google không công bố con số cố định, xem
 giới hạn của key ở trang Rate limit trong AI Studio. App gọi tối đa 1 lượt mỗi 4 giây

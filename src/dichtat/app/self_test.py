@@ -58,6 +58,7 @@ class _Report:
 
 
 def run_self_test(app: QApplication, settings: Settings) -> int:
+    from dichtat.app.single_instance import is_running
     from dichtat.app.snip_app import (
         ScreenGrabber,
         available_ocr_langs,
@@ -89,10 +90,15 @@ def run_self_test(app: QApplication, settings: Settings) -> int:
     hotkeys = GlobalHotkeys()
     fired: list[str] = []
     hotkeys.activated.connect(fired.append)
-    err = hotkeys.register("select", settings.hotkey_select)
-    if r.check(f"Đăng ký phím tắt {settings.hotkey_select}", err is None, err or ""):
+    test_key = settings.hotkey_select
+    if is_running():
+        # App đang chạy giữ phím của người dùng: đăng ký lại sẽ báo "bị app khác dùng" (lỗi giả).
+        test_key = E2E_HOTKEY_SELECT
+        r.info(f"Dịch Tất đang chạy và giữ {settings.hotkey_select}: thử bằng phím {test_key}")
+    err = hotkeys.register("select", test_key)
+    if r.check(f"Đăng ký phím tắt {test_key}", err is None, err or ""):
         if sys.platform == "win32":
-            send_hotkey(settings.hotkey_select)
+            send_hotkey(test_key)
             r.check(
                 "Nhận phím tắt khi giả lập bấm phím",
                 wait_until(app, lambda: bool(fired), 2000),

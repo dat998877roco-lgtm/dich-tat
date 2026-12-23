@@ -30,6 +30,11 @@ def test_installer_script():
     assert "{autopf}" in text and "OutputBaseFilename=DichTat-Setup-{#AppVersion}" in text
     assert ".dichtat" not in re.sub(r"^;.*$", "", text, flags=re.M)  # không xoá dữ liệu người dùng
     assert (ROOT / "packaging" / "dichtat.ico").stat().st_size > 1000
+    assert 'MessagesFile: "Vietnamese.isl"' in text
+    isl = (ROOT / "packaging" / "Vietnamese.isl").read_bytes()
+    assert isl.startswith(b"\xef\xbb\xbf")  # không BOM thì Inno đọc theo cp1258, sai dấu
+    isl_text = isl.decode("utf-8-sig")
+    assert "SetupAppTitle=Cài đặt" in isl_text and "ButtonNext=" in isl_text
 
 
 def test_build_script_is_ascii():
@@ -134,3 +139,17 @@ def test_app_icon_sizes(qapp):
 
     icon = app_icon((16, 256))
     assert sorted(s.width() for s in icon.availableSizes()) == [16, 256]
+
+
+def test_is_running(qapp):
+    from PySide6.QtCore import QEvent
+
+    from dichtat.app.single_instance import SingleInstance, is_running
+
+    name = f"DichTatTest-{uuid.uuid4().hex[:8]}"
+    assert not is_running(name)
+    inst = SingleInstance(lambda: None, name=name)
+    assert inst.acquire() and is_running(name)
+    inst.release()
+    inst.deleteLater()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)

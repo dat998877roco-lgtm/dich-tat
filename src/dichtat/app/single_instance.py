@@ -31,6 +31,16 @@ def server_name(app_id: str = "DichTat") -> str:
     return f"{app_id}-{digest}"
 
 
+def is_running(name: str | None = None, timeout_ms: int = 300) -> bool:
+    """Có bản Dịch Tất khác đang chạy không (chỉ hỏi, không báo nó hiện cửa sổ)."""
+    sock = QLocalSocket()
+    sock.connectToServer(name or server_name())
+    ok = sock.waitForConnected(timeout_ms)
+    if ok:
+        sock.disconnectFromServer()
+    return ok
+
+
 class SingleInstance(QObject):
     """`acquire()` trả về False nếu đã có bản khác chạy (bản đó đã được báo hiện cửa sổ)."""
 
