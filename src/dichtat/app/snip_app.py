@@ -170,12 +170,26 @@ def build_translator(name: str, settings: Settings) -> Translator:
         from dichtat.engines.translate.mock import MockTranslator
 
         return MockTranslator()
+    from dichtat.engines.translate.ollama import FallbackTranslator, OllamaTranslator
+
+    def local() -> OllamaTranslator:
+        return OllamaTranslator(model=settings.ollama_model, base_url=settings.ollama_url)
+
+    if name == "ollama":
+        return local()
     if name == "gemini":
         from dichtat.engines.translate.gemini import GeminiTranslator
 
-        return GeminiTranslator(
-            model=settings.gemini_model, fallback_model=settings.gemini_fallback_model
-        )
+        try:
+            gemini = GeminiTranslator(
+                model=settings.gemini_model, fallback_model=settings.gemini_fallback_model
+            )
+        except TranslationError:
+            if not settings.local_fallback:
+                raise
+            log.warning("Chưa dùng được Gemini (thiếu key?), dịch bằng model trên máy")
+            return local()
+        return FallbackTranslator(gemini, local()) if settings.local_fallback else gemini
     raise TranslationError(f"Bộ dịch không hỗ trợ: {name}")
 
 

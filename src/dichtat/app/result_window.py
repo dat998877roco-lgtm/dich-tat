@@ -30,7 +30,11 @@ def exclude_widget_from_capture(widget: QWidget) -> bool | None:
     return exclude_from_capture(int(widget.winId()))
 
 
-TRANSLATORS = (("gemini", "Gemini (miễn phí)"), ("mock", "Giả lập (thử luồng)"))
+TRANSLATORS = (
+    ("gemini", "Gemini (miễn phí)"),
+    ("ollama", "Trên máy (Ollama, không cần mạng)"),
+    ("mock", "Giả lập (thử luồng)"),
+)
 
 
 class ResultWindow(QWidget):

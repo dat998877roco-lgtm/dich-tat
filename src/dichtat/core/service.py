@@ -90,6 +90,9 @@ class TranslationService:
             batch = to_send[start : start + self._batch_size]
             out = self._translator.translate(batch, ctx)
             self.stats["model_segments"] += len(batch)
+            # Bản dịch của bộ dịch dự phòng (chất lượng thấp hơn) không ghi bộ nhớ:
+            # lần sau bộ dịch chính dịch lại.
+            cacheable = getattr(self._translator, "last_cacheable", True)
             for seg in batch:
                 text = out.get(seg.region_id)
                 if text is None:
@@ -97,6 +100,8 @@ class TranslationService:
                     log.warning("Model bỏ sót đoạn region_id=%s", seg.region_id)
                     continue
                 translated_by_norm[normalize_text(seg.text)] = text
+                if not cacheable:
+                    continue
                 key = self._key(seg.text, ctx)
                 self._db.cache_put(key, seg.text, text, self._translator.model_id)
                 if self._record_history:

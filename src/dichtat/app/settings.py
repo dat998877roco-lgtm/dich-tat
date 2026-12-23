@@ -34,6 +34,9 @@ class Settings:
     translator: str = "gemini"  # "gemini" | "mock"
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_fallback_model: str = "gemini-3.1-flash-lite"  # dùng khi model chính báo bận
+    local_fallback: bool = True  # Gemini hết lượt/mất mạng: dịch bằng model trên máy (Ollama)
+    ollama_model: str = "qwen3.5:4b"
+    ollama_url: str = "http://127.0.0.1:11434"
     auto_translate: bool = True
     last_region: Rect | None = field(default=None)
 
