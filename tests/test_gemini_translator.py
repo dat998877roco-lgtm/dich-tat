@@ -181,7 +181,7 @@ def test_fallback_model_on_server_busy():
     assert m.models == ["a", "b"]
     assert tr.model_id == "gemini:a"  # cache vẫn theo model chính
     assert m.configs[0].http_options is None  # lượt chính dùng thời gian chờ chung (20 s)
-    assert m.configs[1].http_options.timeout == 8000  # dự phòng: chờ ngắn hơn
+    assert m.configs[1].http_options.timeout == 10000  # dự phòng: 10 s, mức tối thiểu Gemini nhận
 
     # Cả hai đều bận: báo lỗi bận, thử lại được
     m2 = SequenceModels([_busy(), _busy()])
@@ -217,3 +217,18 @@ def test_no_fallback_on_quota_or_timeout():
             client=SimpleNamespace(models=m3), model="a", fallback_model="a"
         ).translate(SEGS, CTX)
     assert m3.models == ["a"]
+
+
+def test_fallback_model_failure_still_reports_busy():
+    """Model dự phòng lỗi không thử lại được (400) vẫn báo "bận" để chuyển sang dịch trên máy."""
+    bad = errors.ClientError(
+        400, {"error": {"code": 400, "message": "deadline too short", "status": "INVALID_ARGUMENT"}}
+    )
+    m = SequenceModels([_busy(), bad])
+    tr = GeminiTranslator(
+        client=SimpleNamespace(models=m), model="a", fallback_model="b", fallback_timeout_s=3
+    )
+    with pytest.raises(TranslationError) as e:
+        tr.translate(SEGS, CTX)
+    assert e.value.retryable and e.value.server_busy and "503" in str(e.value)
+    assert m.configs[1].http_options.timeout == 10000  # không đặt dưới 10 s

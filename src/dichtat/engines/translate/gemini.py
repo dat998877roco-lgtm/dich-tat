@@ -104,13 +104,14 @@ class GeminiTranslator:
         thinking_level: str | None = None,
         client: Any = None,
         fallback_model: str | None = None,
-        fallback_timeout_s: float = 8.0,
+        fallback_timeout_s: float = 10.0,
     ) -> None:
         if thinking_level is not None and thinking_level not in THINKING_LEVELS:
             raise ValueError(f"thinking_level không hợp lệ: {thinking_level}")
         self._model = model
         self._fallback = fallback_model if fallback_model and fallback_model != model else None
-        self._fallback_timeout_ms = int(fallback_timeout_s * 1000)
+        # Gemini từ chối deadline dưới 10 s (400 "Minimum allowed deadline is 10s", gặp 23/12).
+        self._fallback_timeout_ms = int(max(10.0, fallback_timeout_s) * 1000)
         self._thinking_level = thinking_level
         self.last_usage: dict[str, int] = {}
         if client is None:
@@ -168,7 +169,10 @@ class GeminiTranslator:
                     self._fallback, segments, ctx, timeout_ms=self._fallback_timeout_ms
                 )
             except TranslationError as e2:
-                raise e2 from e
+                # Model dự phòng lỗi kiểu gì cũng báo lỗi "bận" của model chính (thử lại được),
+                # để FallbackTranslator chuyển tiếp sang bộ dịch trên máy thay vì dừng hẳn.
+                log.warning("Model dự phòng %s cũng lỗi: %s", self._fallback, e2)
+                raise TranslationError(str(e), retryable=True, server_busy=True) from e2
 
     def _translate_with(
         self,
