@@ -308,6 +308,47 @@ def run_e2e(app: QApplication, settings: Settings) -> int:
                 expected.replace("\n", " "),
             )
             r.check(f"[{m.name}] Phím đọc lại vùng cũ", err2 <= 0.05, f"sai {err2:.1%} ký tự")
+
+            # Lớp phủ: có bản dịch và nằm đè lên ô chữ mẫu
+            def overlay_ready() -> bool:
+                items = controller.overlay._items
+                return bool(items) and not items[0].text.startswith(("Lỗi", "Không thấy"))
+
+            if controller.settings.auto_translate:
+                ready = wait_until(app, overlay_ready, 15000)
+                items = controller.overlay._items
+                og = controller.overlay.geometry()
+                hit = False
+                for it in items:
+                    ix, iy = og.x() + it.x, og.y() + it.y
+                    hit = hit or (
+                        ix < g.x() + g.width()
+                        and ix + it.w > g.x()
+                        and iy < g.y() + g.height()
+                        and iy + it.h > g.y()
+                    )
+                texts = " | ".join(it.text for it in items)
+                r.check(
+                    f"[{m.name}] Bản dịch đè lên chữ mẫu",
+                    ready and hit and controller.overlay.isVisible(),
+                    f"{len(items)} khung: {texts!r}",
+                )
+
+            # Tự đọc lại: đổi chữ trong ô mẫu khi đang theo dõi
+            changed = E2E_TEXTS[(i + 1) % len(E2E_TEXTS)]
+            controller.set_watch(True)
+            wait_until(app, lambda: False, 300)
+            label.setText(changed)
+            target = changed.replace("\n", " ")
+
+            def reread_ok(target: str = target) -> bool:
+                text = controller.result.source.toPlainText().replace("\n", " ")
+                return cer(text, target) <= 0.05
+
+            got = wait_until(app, reread_ok, 8000)
+            controller.set_watch(False)
+            r.check(f"[{m.name}] Tự đọc lại khi chữ đổi", got)
+            controller._clear_overlay()
             label.close()
             wait_until(app, lambda: False, 200)
     finally:
