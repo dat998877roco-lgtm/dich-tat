@@ -21,7 +21,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 import numpy as np
@@ -30,6 +30,7 @@ from PySide6.QtCore import QObject, Signal
 from dichtat.app.ocr_worker import recognize_adaptive
 from dichtat.context.normalize import strip_footnotes
 from dichtat.context.profiles import default_profile
+from dichtat.context.recent import RecentPairs
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.pipeline import ScreenPipeline
 from dichtat.core.service import TranslationService
@@ -273,6 +274,7 @@ class WindowScanner(QObject):
         self._threads: list[threading.Thread] = []
         self.hwnd = 0
         self.ctx: TranslationContext | None = None
+        self.recent = RecentPairs()  # câu thoại vừa dịch, gửi kèm để giữ xưng hô (luồng dịch)
 
     # ----- điều khiển (luồng giao diện) -----
     @property
@@ -295,6 +297,7 @@ class WindowScanner(QObject):
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._tracker.clear()
+        self.recent.clear()
         self.gate.reset()
         with self._lock:
             self._frame, self._origin = None, None
@@ -480,9 +483,11 @@ class WindowScanner(QObject):
         self.gate.on_call(self._clock())
         self.stats["model_calls"] += 1
         self.stats["model_segments"] += len(batch)
+        recent = self.recent.lines(exclude={s.text for s in batch})
+        call_ctx = replace(ctx, recent_lines=recent) if recent else ctx
         t0 = time.perf_counter()
         try:
-            results = service.translate(batch, ctx)
+            results = service.translate(batch, call_ctx)
         except TranslationError as e:
             for seg in batch:  # lỗi tạm thời không tính là một lần thử của đoạn
                 key = (seg.region_id, seg.version)
@@ -494,6 +499,10 @@ class WindowScanner(QObject):
                 self.notice.emit(str(e), serious)
             return 1.0
         self.gate.on_success()
+        src = {s.region_id: s.text for s in batch}
+        for t in results:
+            if t.region_id in src:
+                self.recent.add(src[t.region_id], t.text)
         ok = [t for t in results if self._tracker.accept(t)]
         log.info(
             "Cửa sổ game: gửi %d đoạn, nhận %d, %.0f ms (lượt gọi thứ %d)",

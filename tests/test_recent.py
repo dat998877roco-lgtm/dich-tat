@@ -1,0 +1,91 @@
+"""Gửi kèm câu thoại vừa dịch (câu gốc => bản dịch) để giữ xưng hô giữa các lần dịch."""
+
+from __future__ import annotations
+
+from dichtat.context.recent import RecentPairs, is_sentence
+from dichtat.core.models import Segment, TranslationContext
+from dichtat.engines.translate.mock import MockTranslator
+
+
+def test_is_sentence():
+    assert is_sentence("Who are you, stranger?")
+    assert is_sentence("お前は誰だ？")
+    assert is_sentence("여기서 뭐 해?")
+    assert not is_sentence("HP 120")
+    assert not is_sentence("Save Game")
+    assert not is_sentence("設定")
+
+
+def test_recent_pairs_keep_order_skip_noise_and_expire():
+    now = [0.0]
+    r = RecentPairs(maxlen=3, max_age_s=60, clock=lambda: now[0])
+    r.add("Who are you, stranger?", "Ngươi là ai, kẻ lạ mặt?")
+    r.add("Save Game", "Lưu game")  # nhãn giao diện: bỏ
+    r.add("I am  nobody   important.", "Ta chẳng là ai cả.")
+    r.add("Same text here ok", "Same text here ok")  # chưa dịch (giống hệt): bỏ
+    r.add("x " * 400, "y")  # đoạn quá dài: bỏ
+    assert r.lines() == [
+        "Who are you, stranger? => Ngươi là ai, kẻ lạ mặt?",
+        "I am nobody important. => Ta chẳng là ai cả.",
+    ]
+    r.add("Who are you, stranger?", "Ngươi là ai?")  # gặp lại: lên làm mới nhất, không lặp
+    assert r.lines()[-1] == "Who are you, stranger? => Ngươi là ai?" and len(r.lines()) == 2
+    assert r.lines(exclude={"Who are you,  stranger?"}) == [
+        "I am nobody important. => Ta chẳng là ai cả."
+    ]
+    for i in range(5):
+        r.add(f"Line number {i} here", f"Dòng {i}")
+    assert len(r.lines()) == 3 and r.lines()[0].startswith("Line number 2")
+    now[0] = 61.0
+    assert r.lines() == []
+    r.clear()
+    assert r.lines() == []
+
+
+class Spy(MockTranslator):
+    def __init__(self):
+        super().__init__()
+        self.ctxs = []
+
+    def translate(self, segments, ctx):
+        self.ctxs.append(ctx)
+        return super().translate(segments, ctx)
+
+
+def test_region_worker_sends_previous_dialogue(qapp):
+    from dichtat.app.ocr_worker import OcrWorker
+    from dichtat.storage.db import Database
+
+    spy = Spy()
+    w = OcrWorker(lambda lang: None, lambda name: spy, lambda: Database(":memory:"))
+    done = []
+    w.translate_done.connect(lambda i, r: done.append(r.text))
+    ctx = TranslationContext(content_hint="kiếm hiệp")
+    w.translate(1, "Who goes there, stranger?", "en", "mock", ctx)
+    w.translate(2, "Answer me, or leave this place.", "en", "mock", ctx)
+    assert spy.ctxs[0].recent_lines == []
+    assert spy.ctxs[1].recent_lines == [
+        "Who goes there, stranger? => [vi] Who goes there, stranger?"
+    ]
+    assert spy.ctxs[1].content_hint == "kiếm hiệp" and ctx.recent_lines == []
+    assert len(done) == 2
+
+
+def test_window_scanner_sends_previous_dialogue(qapp):
+    import threading
+
+    from dichtat.core.service import TranslationService
+    from dichtat.storage.db import Database
+    from tests.test_window_mode import make_scanner
+
+    spy = Spy()
+    scanner, *_ = make_scanner([], spy)
+    service = TranslationService(spy, Database(":memory:"))
+    ctx = TranslationContext()
+    scanner.recent.add("Who goes there, stranger?", "Kẻ nào đó, lạ mặt?")
+    seg = Segment(7, 1, "Answer me, or leave this place.")
+    scanner._ready_segments = lambda now: ([seg], None)
+    scanner._is_current = lambda s: True
+    scanner._translate_step(service, ctx, threading.Event())
+    assert spy.ctxs[-1].recent_lines == ["Who goes there, stranger? => Kẻ nào đó, lạ mặt?"]
+    assert scanner.recent.lines()[-1].startswith("Answer me, or leave this place. =>")

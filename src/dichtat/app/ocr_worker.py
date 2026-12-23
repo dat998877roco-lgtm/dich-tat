@@ -20,6 +20,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from dichtat.context.normalize import strip_footnotes
 from dichtat.context.profiles import DEFAULT_GLOSSARY, DEFAULT_GLOSSARY_VERSION
+from dichtat.context.recent import RecentPairs
 from dichtat.core.grouping import group_lines
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
@@ -149,6 +150,8 @@ class OcrWorker(QObject):
         self._engine: OcrEngine | None = None
         self._engine_lang: str | None = None
         self._services: dict[str, TranslationService] = {}
+        # Câu vừa dịch ở vùng đang theo dõi (khung thoại): giữ xưng hô giữa các câu nối tiếp.
+        self.recent = RecentPairs()
 
     @Slot(int, object, str)
     def recognize(self, req_id: int, image: np.ndarray, lang: str) -> None:
@@ -224,8 +227,14 @@ class OcrWorker(QObject):
                     glossary=DEFAULT_GLOSSARY,
                     glossary_version=DEFAULT_GLOSSARY_VERSION,
                 )
+            recent = self.recent.lines(exclude={s.text for s in segments})
+            if recent:
+                ctx = replace(ctx, recent_lines=recent)
             t0 = time.perf_counter()
             results = {t.region_id: t for t in service.translate(segments, ctx)}
+            for seg in segments:
+                if seg.region_id in results:
+                    self.recent.add(seg.text, results[seg.region_id].text)
             ms = (time.perf_counter() - t0) * 1000
             log.info(
                 "Dịch %d đoạn bằng %s: %.0f ms, %d từ bộ nhớ",
