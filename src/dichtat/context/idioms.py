@@ -57,10 +57,72 @@ IDIOMS_ZH: dict[str, str] = {
     "以牙還牙": "ăn miếng trả miếng",
     "人山人海": "biển người",
     "自相矛盾": "tự mâu thuẫn",
+    # Thêm 24/12: tục ngữ, thành ngữ hay gặp trong phim và game kiếm hiệp, có câu Việt quen dùng.
+    "近朱者赤": "gần mực thì đen, gần đèn thì sáng",
+    "近墨者黑": "gần mực thì đen, gần đèn thì sáng",
+    "种瓜得瓜": "gieo nhân nào gặt quả nấy",
+    "種瓜得瓜": "gieo nhân nào gặt quả nấy",
+    "一山不容二虎": "một núi không thể có hai hổ",
+    "百闻不如一见": "trăm nghe không bằng một thấy",
+    "百聞不如一見": "trăm nghe không bằng một thấy",
+    "欲速则不达": "dục tốc bất đạt",
+    "欲速則不達": "dục tốc bất đạt",
+    "知己知彼": "biết người biết ta",
+    "水滴石穿": "nước chảy đá mòn",
+    "铁杵磨成针": "có công mài sắt, có ngày nên kim",
+    "鐵杵磨成針": "có công mài sắt, có ngày nên kim",
+    "人外有人": "núi cao còn có núi cao hơn",
+    "天外有天": "núi cao còn có núi cao hơn",
+    "山外有山": "núi cao còn có núi cao hơn",
+    "祸不单行": "họa vô đơn chí",
+    "禍不單行": "họa vô đơn chí",
+    "驷马难追": "nhất ngôn ký xuất, tứ mã nan truy",
+    "駟馬難追": "nhất ngôn ký xuất, tứ mã nan truy",
+    "浑水摸鱼": "thừa nước đục thả câu",
+    "渾水摸魚": "thừa nước đục thả câu",
+    "混水摸鱼": "thừa nước đục thả câu",
+    "混水摸魚": "thừa nước đục thả câu",
+    "指鹿为马": "chỉ hươu bảo ngựa",
+    "指鹿為馬": "chỉ hươu bảo ngựa",
+    "走为上计": "ba mươi sáu kế, chuồn là thượng sách",
+    "走為上計": "ba mươi sáu kế, chuồn là thượng sách",
+    "走为上策": "ba mươi sáu kế, chuồn là thượng sách",
+    "走為上策": "ba mươi sáu kế, chuồn là thượng sách",
+    "有钱能使鬼推磨": "có tiền mua tiên cũng được",
+    "有錢能使鬼推磨": "có tiền mua tiên cũng được",
+    "冤家路窄": "oan gia ngõ hẹp",
+    "不打不相识": "không đánh không quen",
+    "不打不相識": "không đánh không quen",
+    "青出于蓝": "trò giỏi hơn thầy",
+    "青出於藍": "trò giỏi hơn thầy",
+    "恩将仇报": "lấy oán báo ân",
+    "恩將仇報": "lấy oán báo ân",
+    "无风不起浪": "không có lửa làm sao có khói",
+    "無風不起浪": "không có lửa làm sao có khói",
+    "这山望着那山高": "đứng núi này trông núi nọ",
+    "這山望著那山高": "đứng núi này trông núi nọ",
+    "竹篮打水一场空": "công dã tràng",
+    "竹籃打水一場空": "công dã tràng",
+    "差之毫厘": "sai một li, đi một dặm",
+    "差之毫釐": "sai một li, đi một dặm",
+    "失之毫厘": "sai một li, đi một dặm",
+    "失之毫釐": "sai một li, đi một dặm",
+    "百发百中": "bách phát bách trúng",
+    "百發百中": "bách phát bách trúng",
+    "不入虎穴": "không vào hang hổ sao bắt được hổ con",
+    "船到桥头自然直": "thuyền đến đầu cầu tự nhiên thẳng",
+    "船到橋頭自然直": "thuyền đến đầu cầu tự nhiên thẳng",
 }
 
 
 def find_idioms(texts: Iterable[str], limit: int = 6) -> list[str]:
     """Các thành ngữ trong bảng xuất hiện trong texts, dạng "gốc => tiếng Việt"."""
     joined = "\n".join(texts)
-    return [f"{src} => {vi}" for src, vi in IDIOMS_ZH.items() if src in joined][:limit]
+    found: list[str] = []
+    seen_vi: set[str] = set()
+    for src, vi in IDIOMS_ZH.items():
+        # Hai nửa của một câu (近朱者赤，近墨者黑) cùng nghĩa Việt: chỉ gửi một lần.
+        if src in joined and vi not in seen_vi:
+            seen_vi.add(vi)
+            found.append(f"{src} => {vi}")
+    return found[:limit]

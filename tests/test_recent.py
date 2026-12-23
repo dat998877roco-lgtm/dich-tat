@@ -150,6 +150,14 @@ def test_user_message_carries_known_idioms():
         "錦上添花 => thêu hoa trên gấm",
     ]
     assert find_idioms(["Hello there", "你好"]) == []
+    # hai nửa một câu tục ngữ: một mục; giản thể và phồn thể đều nhận
+    assert find_idioms(["近朱者赤，近墨者黑啊"]) == [
+        "近朱者赤 => gần mực thì đen, gần đèn thì sáng"
+    ]
+    assert find_idioms(["三十六計，走為上計！"]) == [
+        "走為上計 => ba mươi sáu kế, chuồn là thượng sách"
+    ]
+    assert len(set(IDIOMS_ZH.values())) >= 40
     msg = build_user_message([Segment(1, 1, "简直是对牛弹琴")], TranslationContext())
     assert '"idioms": ["对牛弹琴 => đàn gảy tai trâu"]' in msg and "thành ngữ" in msg
     plain = build_user_message([Segment(1, 1, "你好")], TranslationContext())
