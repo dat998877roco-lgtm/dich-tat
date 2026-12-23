@@ -22,6 +22,11 @@ class Settings:
     ocr_lang: str = "en"
     hotkey_select: str = "Ctrl+Alt+D"
     hotkey_repeat: str = "Ctrl+Alt+R"
+    hotkey_overlay: str = "Ctrl+Alt+H"  # ẩn/hiện bản dịch đè lên chữ
+    hotkey_watch: str = "Ctrl+Alt+W"  # bật/tắt tự đọc lại khi chữ đổi
+    show_overlay: bool = True
+    show_result_window: bool = False
+    watch_interval_ms: int = 700
     pin_result: bool = True
     translator: str = "gemini"  # "gemini" | "mock"
     gemini_model: str = "gemini-3.5-flash-lite"

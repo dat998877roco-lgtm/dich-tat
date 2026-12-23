@@ -7,6 +7,8 @@ Chạy:
 Phím tắt mặc định (đổi trong ~/.dichtat/settings.json):
     Ctrl+Alt+D  chọn vùng mới để đọc chữ
     Ctrl+Alt+R  đọc lại vùng gần nhất (hữu ích khi hội thoại trong game đổi câu)
+    Ctrl+Alt+H  ẩn/hiện bản dịch đè lên chữ
+    Ctrl+Alt+W  bật/tắt tự đọc lại vùng khi chữ đổi
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -31,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from dichtat.app.key_dialog import KeyDialog, key_status
 from dichtat.app.ocr_worker import OcrResult, OcrWorker, TranslateResult, WorkerThread
+from dichtat.app.overlay_items import ChangeWatcher, build_overlay_items, frame_signature
 from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
 from dichtat.config import data_dir
@@ -38,6 +42,7 @@ from dichtat.core.models import Rect
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey
+from dichtat.render.overlay import DisplayMode, OverlayItem, OverlayWindow
 from dichtat.render.screens import (
     QtScreen,
     ScreenMap,
@@ -155,6 +160,8 @@ class SnipController(QObject):
     """Nối phím tắt, màn chọn vùng, luồng OCR và cửa sổ kết quả."""
 
     status = Signal(str)
+    overlay_toggled = Signal(bool)
+    watch_toggled = Signal(bool)
     _ocr_requested = Signal(int, object, str)
     _translate_requested = Signal(int, str, str, str)
     _reset_requested = Signal()
@@ -181,6 +188,16 @@ class SnipController(QObject):
         self._region: Rect | None = settings.last_region
         self._pending_shot: tuple[np.ndarray, Rect] | None = None
         self._shown_region: Rect = settings.last_region or Rect(0, 0, 0, 0)
+        self._last_ocr: OcrResult | None = None
+        self._tr_source: tuple[OcrResult, Rect] | None = None
+        self._inflight_since: float | None = None  # đang đọc/dịch: chế độ theo dõi chờ
+
+        self.overlay = OverlayWindow(mode=DisplayMode.REPLACE)
+        self._flash_token = 0
+        self._watcher = ChangeWatcher()
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setInterval(max(200, settings.watch_interval_ms))
+        self._watch_timer.timeout.connect(self._watch_tick)
 
         self.selector = RegionSelector(self)
         self.selector.selected.connect(self._on_selected)
@@ -244,10 +261,58 @@ class SnipController(QObject):
         """Sau khi nhập key mới hoặc đổi model."""
         self._reset_requested.emit()
 
+    @property
+    def watching(self) -> bool:
+        return self._watch_timer.isActive()
+
+    def set_watch(self, on: bool) -> None:
+        if on == self.watching:
+            return
+        if on:
+            if self._region is None:
+                self.status.emit("Chọn vùng trước rồi mới bật tự đọc lại.")
+                self.watch_toggled.emit(False)
+                return
+            self._watcher.reset()
+            self._watch_timer.start()
+            self.status.emit("Đang theo dõi vùng: chữ đổi là tự đọc và dịch lại")
+        else:
+            self._watch_timer.stop()
+            self.status.emit("Đã tắt tự đọc lại")
+        self.watch_toggled.emit(on)
+
+    def toggle_watch(self) -> None:
+        self.set_watch(not self.watching)
+
+    def set_overlay(self, on: bool) -> None:
+        if on == self.settings.show_overlay:
+            return
+        self.settings.show_overlay = on
+        self._persist()
+        if on and self.overlay._items:
+            self.overlay.show()
+        elif not on:
+            self.overlay.hide()
+        self.status.emit("Hiện bản dịch đè lên chữ" if on else "Đã ẩn bản dịch đè lên chữ")
+        self.overlay_toggled.emit(on)
+
+    def toggle_overlay(self) -> None:
+        self.set_overlay(not self.settings.show_overlay)
+
+    def set_show_result_window(self, on: bool) -> None:
+        self.settings.show_result_window = on
+        self._persist()
+        if on:
+            self._show_result_window(self._shown_region)
+        else:
+            self.result.hide()
+
     def stop(self) -> None:
+        self._watch_timer.stop()
         self.selector.cancel()
         self._workers.stop()
         self.result.close()
+        self.overlay.close()
 
     # ----- xử lý kết quả -----
     def _on_selected(self, region: Rect) -> None:
@@ -260,34 +325,54 @@ class SnipController(QObject):
         self._region = region
         self.settings.last_region = region
         self._persist()
+        self._clear_overlay()
+        self._watcher.reset()
         self._run_ocr(region, np.ascontiguousarray(image))
 
-    def _run_ocr(self, region: Rect, image: np.ndarray) -> None:
+    def _run_ocr(self, region: Rect, image: np.ndarray, quiet: bool = False) -> None:
+        """quiet=True (chế độ theo dõi): không hiện "đang đọc", giữ bản dịch cũ tới khi có mới."""
         self._req_id += 1
+        self._inflight_since = time.monotonic()
+        self._watcher.mark_read(frame_signature(image))
         self._shown_region = region
-        self.result.show_pending(region)
-        self._show_result_window(region)
-        self.status.emit("Đang đọc chữ...")
+        if not quiet:
+            self.result.show_pending(region)
+            if self.settings.show_result_window:
+                self._show_result_window(region)
+            self.status.emit("Đang đọc chữ...")
         self._ocr_requested.emit(self._req_id, image, self.settings.ocr_lang)
 
     def _on_ocr_done(self, req_id: int, result: OcrResult) -> None:
         if req_id != self._req_id:
             return  # kết quả cũ, đã có yêu cầu mới hơn
+        self._last_ocr = result
         self.result.show_result(self._shown_region, result)
         self.status.emit(f"Đọc xong {result.line_count} dòng trong {result.ms:.0f} ms")
-        if self.settings.auto_translate and result.text.strip():
-            self._translate(result.text)
+        if not result.text.strip():
+            self._inflight_since = None
+            self._clear_overlay()
+            self._flash("Không thấy chữ trong vùng này")
+            return
+        if self.settings.auto_translate:
+            self._translate(result.text, source=(result, self._shown_region))
+        else:
+            self._inflight_since = None
 
     def _on_ocr_failed(self, req_id: int, message: str) -> None:
         if req_id != self._req_id:
             return
+        self._inflight_since = None
         self.result.show_error(message)
         self.status.emit(f"OCR lỗi: {message}")
+        self._flash(f"Lỗi đọc chữ: {message}", error=True)
 
-    def _translate(self, text: str) -> None:
+    def _translate(self, text: str, source: tuple[OcrResult, Rect] | None = None) -> None:
         if not text.strip():
             self.result.show_translation_error("Không có chữ để dịch")
             return
+        if source is None and self._last_ocr is not None:
+            source = (self._last_ocr, self._shown_region)  # dịch lại chữ đã sửa trong cửa sổ
+        self._tr_source = source
         self._tr_id += 1
         self.result.show_translating()
         self._translate_requested.emit(
@@ -295,12 +380,84 @@ class SnipController(QObject):
         )
 
     def _on_translate_done(self, tr_id: int, result: TranslateResult) -> None:
-        if tr_id == self._tr_id:
-            self.result.show_translation(result)
+        if tr_id != self._tr_id:
+            return
+        self._inflight_since = None
+        self.result.show_translation(result)
+        cached = f", {result.from_cache} từ bộ nhớ" if result.from_cache else ""
+        self.status.emit(f"Đã dịch {result.paragraphs} đoạn trong {result.ms:.0f} ms{cached}")
+        if self._tr_source is not None:
+            ocr, region = self._tr_source
+            self._show_overlay_for(ocr, result.parts, region)
 
     def _on_translate_failed(self, tr_id: int, message: str) -> None:
-        if tr_id == self._tr_id:
-            self.result.show_translation_error(message)
+        if tr_id != self._tr_id:
+            return
+        self._inflight_since = None
+        self.result.show_translation_error(message)
+        self.status.emit(f"Dịch lỗi: {message}")
+        self._flash(f"Lỗi dịch: {message}", error=True)
+
+    # ----- lớp phủ -----
+    def _show_overlay_for(self, ocr: OcrResult, parts, region: Rect) -> None:  # noqa: ANN001
+        maps = self._screen_maps()
+        screen = screen_containing(maps, region)
+        if screen is None:
+            return
+        self._set_overlay_items(build_overlay_items(ocr, parts, region, screen), screen)
+
+    def _set_overlay_items(self, items: list[OverlayItem], screen: ScreenMap) -> None:
+        self._flash_token += 1
+        lg = screen.logical
+        if self.overlay.geometry().getRect() != (lg.x, lg.y, lg.w, lg.h):
+            self.overlay.setGeometry(lg.x, lg.y, lg.w, lg.h)
+        self.overlay.set_items(items)
+        if items and self.settings.show_overlay:
+            self.overlay.show()
+        elif not items:
+            self.overlay.hide()
+
+    def _clear_overlay(self) -> None:
+        self._flash_token += 1
+        self.overlay.clear()
+        self.overlay.hide()
+
+    def _flash(self, text: str, error: bool = False, ms: int = 3000) -> None:
+        """Thông báo ngắn ngay trên vùng chọn khi không mở cửa sổ kết quả."""
+        if self.settings.show_result_window or not self.settings.show_overlay:
+            return
+        maps = self._screen_maps()
+        screen = screen_containing(maps, self._shown_region)
+        logical = physical_rect_to_logical(maps, self._shown_region)
+        if screen is None or logical is None:
+            return
+        bg = (150, 30, 30) if error else (30, 30, 30)
+        item = OverlayItem(
+            logical.x - screen.logical.x,
+            logical.y - screen.logical.y,
+            max(240, logical.w),
+            28,
+            text,
+            bg=bg,
+            fg=(255, 255, 255),
+        )
+        self._set_overlay_items([item], screen)
+        token = self._flash_token
+        QTimer.singleShot(ms, lambda: token == self._flash_token and self._clear_overlay())
+
+    # ----- chế độ theo dõi -----
+    def _watch_tick(self) -> None:
+        if self._region is None or self.selector.active:
+            return
+        if self._inflight_since is not None and time.monotonic() - self._inflight_since < 15:
+            return
+        try:
+            image = self._grabber.grab(self._region)
+        except Exception:  # noqa: BLE001
+            log.exception("Chụp vùng theo dõi lỗi")
+            return
+        if self._watcher.should_read(frame_signature(image)):
+            self._run_ocr(self._region, image, quiet=True)
 
     def _on_translator_changed(self, name: str) -> None:
         if name and name != self.settings.translator:
@@ -350,6 +507,19 @@ class MainWindow(QWidget):
         s = controller.settings
         self._controller = controller
 
+        self.overlay_box = QCheckBox(
+            f"Hiện bản dịch đè lên chữ  ({format_hotkey(s.hotkey_overlay)})"
+        )
+        self.overlay_box.setChecked(s.show_overlay)
+        self.overlay_box.toggled.connect(controller.set_overlay)
+        controller.overlay_toggled.connect(self._sync(self.overlay_box))
+        self.watch_box = QCheckBox(f"Tự đọc lại khi chữ đổi  ({format_hotkey(s.hotkey_watch)})")
+        self.watch_box.toggled.connect(controller.set_watch)
+        controller.watch_toggled.connect(self._sync(self.watch_box))
+        self.window_box = QCheckBox("Hiện cửa sổ kết quả (chữ gốc, sao chép)")
+        self.window_box.setChecked(s.show_result_window)
+        self.window_box.toggled.connect(controller.set_show_result_window)
+
         sel_btn = QPushButton(f"Chọn vùng  ({format_hotkey(s.hotkey_select)})")
         rep_btn = QPushButton(f"Đọc lại vùng cũ  ({format_hotkey(s.hotkey_repeat)})")
         sel_btn.clicked.connect(controller.select_region)
@@ -383,6 +553,9 @@ class MainWindow(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(sel_btn)
         layout.addWidget(rep_btn)
+        layout.addWidget(self.overlay_box)
+        layout.addWidget(self.watch_box)
+        layout.addWidget(self.window_box)
         layout.addLayout(lang_row)
         layout.addLayout(key_row)
         for err in hotkey_errors:
@@ -399,6 +572,16 @@ class MainWindow(QWidget):
         layout.addWidget(hint)
         layout.addWidget(self.status)
         self.resize(380, 0)
+
+    @staticmethod
+    def _sync(box: QCheckBox):  # noqa: ANN205
+        def apply(on: bool) -> None:
+            if box.isChecked() != on:
+                box.blockSignals(True)
+                box.setChecked(on)
+                box.blockSignals(False)
+
+        return apply
 
     def _enter_key(self) -> None:
         dlg = KeyDialog("gemini", self)
@@ -433,7 +616,12 @@ def _setup_logging() -> None:
 
 def register_hotkeys(hotkeys: GlobalHotkeys, s: Settings) -> list[str]:
     errors = []
-    for name, text in (("select", s.hotkey_select), ("repeat", s.hotkey_repeat)):
+    for name, text in (
+        ("select", s.hotkey_select),
+        ("repeat", s.hotkey_repeat),
+        ("overlay", s.hotkey_overlay),
+        ("watch", s.hotkey_watch),
+    ):
         err = hotkeys.register(name, text)
         if err:
             errors.append(err)
@@ -468,9 +656,13 @@ def main(argv: list[str] | None = None) -> int:
     controller = SnipController(app, settings, grabber)
     hotkeys = GlobalHotkeys()
     errors = register_hotkeys(hotkeys, settings)
-    hotkeys.activated.connect(
-        lambda name: controller.select_region() if name == "select" else controller.repeat_region()
-    )
+    actions = {
+        "select": controller.select_region,
+        "repeat": controller.repeat_region,
+        "overlay": controller.toggle_overlay,
+        "watch": controller.toggle_watch,
+    }
+    hotkeys.activated.connect(lambda name: actions[name]())
     for e in errors:
         log.warning(e)
 

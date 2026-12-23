@@ -17,13 +17,17 @@ import numpy as np
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from dichtat.core.grouping import group_lines
-from dichtat.core.models import Segment, TranslationContext
+from dichtat.core.models import Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.render.style import border_color, text_color_for
 from dichtat.storage.db import Database
 
 log = logging.getLogger(__name__)
+
+
+RGB = tuple[int, int, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +36,8 @@ class OcrResult:
     blocks: tuple[str, ...]
     line_count: int
     ms: float
+    block_rects: tuple[Rect, ...] = ()  # toạ độ trong ảnh vùng chọn (pixel vật lý)
+    block_colors: tuple[tuple[RGB, RGB], ...] = ()  # (nền, chữ) cho lớp phủ
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,11 +48,30 @@ class TranslateResult:
     missing: int
     ms: float
     model: str
+    parts: tuple[str, ...] = ()  # bản dịch từng đoạn, cùng thứ tự với đoạn gốc
 
 
-def lines_to_result(lines, lang: str | None, ms: float) -> OcrResult:  # noqa: ANN001
-    blocks = tuple(b.text for b in group_lines(lines, lang=lang) if b.text.strip())
-    return OcrResult("\n\n".join(blocks), blocks, len(lines), ms)
+def lines_to_result(
+    lines,  # noqa: ANN001
+    lang: str | None,
+    ms: float,
+    image: np.ndarray | None = None,
+) -> OcrResult:
+    groups = [b for b in group_lines(lines, lang=lang) if b.text.strip()]
+    blocks = tuple(b.text for b in groups)
+    colors: list[tuple[RGB, RGB]] = []
+    if image is not None:
+        for b in groups:
+            bg = border_color(image, b.rect)
+            colors.append((bg, text_color_for(bg)))
+    return OcrResult(
+        "\n\n".join(blocks),
+        blocks,
+        len(lines),
+        ms,
+        block_rects=tuple(b.rect for b in groups),
+        block_colors=tuple(colors),
+    )
 
 
 def split_paragraphs(text: str) -> list[str]:
@@ -84,7 +109,7 @@ class OcrWorker(QObject):
             t0 = time.perf_counter()
             lines = self._engine.recognize(image, lang)
             ms = (time.perf_counter() - t0) * 1000
-            self.ocr_done.emit(req_id, lines_to_result(lines, lang, ms))
+            self.ocr_done.emit(req_id, lines_to_result(lines, lang, ms, image))
         except Exception as e:  # noqa: BLE001 - báo mọi lỗi lên giao diện
             log.exception("OCR lỗi")
             self.ocr_failed.emit(req_id, str(e) or type(e).__name__)
@@ -117,9 +142,10 @@ class OcrWorker(QObject):
             results = {t.region_id: t for t in service.translate(segments, ctx)}
             ms = (time.perf_counter() - t0) * 1000
             missing_text = "(chưa dịch được đoạn này)"
-            out = "\n\n".join(
+            parts = tuple(
                 results[i].text if i in results else missing_text for i in range(len(paragraphs))
             )
+            out = "\n\n".join(parts)
             self.translate_done.emit(
                 req_id,
                 TranslateResult(
@@ -129,6 +155,7 @@ class OcrWorker(QObject):
                     missing=len(paragraphs) - len(results),
                     ms=ms,
                     model=translator,
+                    parts=parts,
                 ),
             )
         except Exception as e:  # noqa: BLE001

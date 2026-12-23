@@ -10,8 +10,14 @@ Bấm đúp `Mo Dich Tat.bat`, hoặc chạy `python -m dichtat.app.snip_app`.
 | --- | --- |
 | Ctrl+Alt+D | Chọn vùng mới: màn hình đứng hình, kéo chuột quanh chữ. Esc hoặc chuột phải để huỷ |
 | Ctrl+Alt+R | Đọc lại vùng gần nhất (khi câu thoại trong game đổi) |
+| Ctrl+Alt+H | Ẩn/hiện bản dịch đè lên chữ |
+| Ctrl+Alt+W | Bật/tắt tự đọc lại: chữ trong vùng đổi là tự đọc và dịch lại |
 
-Cửa sổ kết quả hiện chữ đọc được (sửa được) và bản dịch. Bộ dịch:
+Bản dịch được vẽ đè đúng chỗ chữ gốc, nền lấy theo màu quanh chữ. Lớp phủ không chặn chuột
+và không lọt vào ảnh chụp, nên game vẫn bấm được và app không đọc lại chữ của chính nó.
+Muốn xem chữ gốc, sao chép hoặc sửa trước khi dịch: bật "Hiện cửa sổ kết quả" ở cửa sổ chính.
+
+Bộ dịch:
 
 - **Gemini (miễn phí)**: cần key miễn phí từ Google AI Studio, bấm "Nhập key Gemini..." trong
   cửa sổ chính. Bậc miễn phí có giới hạn số lần gọi, và Google được dùng nội dung gửi lên để
@@ -43,9 +49,10 @@ bộ nhớ, không gọi API.
 | Win32 (DPI, liệt kê cửa sổ, loại khỏi ảnh chụp) | `platform/win32.py` | Windows 11: chạy đúng |
 | Game Translator bản thử | `app/game_demo.py` | **Chưa chạy trên Windows** |
 | Chọn vùng, phím tắt, cửa sổ kết quả (S1) | `app/snip_app.py`, `render/selector.py`, `platform/hotkey.py` | Windows 11: --self-test và --e2e đạt, đọc đúng 100% chữ mẫu trên 2 màn hình (1 màn 125%) |
+| Bản dịch đè lên chữ, tự đọc lại khi chữ đổi | `app/overlay_items.py`, `app/snip_app.py` | Có, unit test offscreen. **Chưa chạy trên Windows** |
 | Dịch Gemini, lưu câu đã dịch | `engines/translate/gemini.py`, `app/ocr_worker.py` | Windows 11, key miễn phí, gemini-3.5-flash-lite: 3 câu trong 1,1-1,4 s; đọc lại lấy từ bộ nhớ |
 
-Kết quả gần nhất: 117 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 99 test + 1 bỏ qua ở commit 1d0f523.
+Kết quả gần nhất: 125 test đạt trên Linux (Python 3.13). Laptop Windows 11 (Python 3.12.10) đạt 99 test + 1 bỏ qua ở commit 1d0f523.
 
 ## Cài đặt trên Windows
 

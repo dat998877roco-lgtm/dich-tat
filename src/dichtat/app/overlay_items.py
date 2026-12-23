@@ -1,0 +1,93 @@
+"""Tính vị trí vẽ bản dịch đè lên chữ gốc, và phát hiện khi chữ trong vùng thay đổi."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import numpy as np
+
+from dichtat.app.ocr_worker import OcrResult
+from dichtat.core.models import Rect
+from dichtat.render.overlay import OverlayItem
+from dichtat.render.screens import ScreenMap
+
+PAD = 2  # nới khung để che kín chữ gốc (pixel logic)
+
+
+def build_overlay_items(
+    ocr: OcrResult, parts: Sequence[str], region: Rect, screen: ScreenMap
+) -> list[OverlayItem]:
+    """Mỗi đoạn một khung, toạ độ logic tính từ góc trên trái màn hình `screen`.
+
+    Nếu số đoạn dịch khác số đoạn gốc (người dùng đã sửa chữ), gộp thành một khung
+    phủ toàn bộ các đoạn.
+    """
+    rects = list(ocr.block_rects)
+    if not rects or not any(p.strip() for p in parts):
+        return []
+    colors = list(ocr.block_colors) or [((20, 20, 20), (255, 255, 255))] * len(rects)
+    if len(parts) != len(rects):
+        union = rects[0]
+        for r in rects[1:]:
+            union = union.union(r)
+        rects, parts = [union], ["\n".join(p for p in parts if p.strip())]
+        colors = colors[:1]
+    items = []
+    for r, text, (bg, fg) in zip(rects, parts, colors, strict=False):
+        if not text.strip():
+            continue
+        x0, y0 = screen.to_logical(region.x + r.x, region.y + r.y)
+        x1, y1 = screen.to_logical(region.x + r.right, region.y + r.bottom)
+        items.append(
+            OverlayItem(
+                x=x0 - screen.logical.x - PAD,
+                y=y0 - screen.logical.y - PAD,
+                w=(x1 - x0) + 2 * PAD,
+                h=(y1 - y0) + 2 * PAD,
+                text=text,
+                bg=bg,
+                fg=fg,
+            )
+        )
+    return items
+
+
+def frame_signature(image: np.ndarray, step: int = 4) -> np.ndarray:
+    """Ảnh xám thu nhỏ để so nhanh hai lần chụp (vài trăm micro giây với vùng thoại)."""
+    small = image[::step, ::step, :3]
+    return small.mean(axis=2, dtype=np.float32)
+
+
+def signature_diff(a: np.ndarray | None, b: np.ndarray | None) -> float:
+    """Chênh lệch độ sáng trung bình (0-255). Khác kích thước hoặc thiếu ảnh: coi là đổi hẳn."""
+    if a is None or b is None or a.shape != b.shape:
+        return 255.0
+    return float(np.abs(a - b).mean())
+
+
+class ChangeWatcher:
+    """Quyết định khi nào đọc lại vùng trong chế độ theo dõi.
+
+    Chỉ đọc khi khung hình khác lần đọc trước VÀ đã đứng yên một nhịp (tránh đọc lúc
+    chữ đang hiện dần từng ký tự hoặc đang chuyển cảnh).
+    """
+
+    def __init__(self, change_threshold: float = 3.0, stable_threshold: float = 1.0) -> None:
+        self.change_threshold = change_threshold
+        self.stable_threshold = stable_threshold
+        self._last_read: np.ndarray | None = None
+        self._prev: np.ndarray | None = None
+
+    def reset(self) -> None:
+        self._last_read = None
+        self._prev = None
+
+    def mark_read(self, signature: np.ndarray) -> None:
+        self._last_read = signature
+        self._prev = signature
+
+    def should_read(self, signature: np.ndarray) -> bool:
+        changed = signature_diff(signature, self._last_read) > self.change_threshold
+        stable = signature_diff(signature, self._prev) <= self.stable_threshold
+        self._prev = signature
+        return changed and stable

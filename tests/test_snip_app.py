@@ -181,7 +181,7 @@ def test_controller_end_to_end(qapp):
     ocr = StaticOcr()
     c = SnipController(
         qapp,
-        Settings(translator="mock", auto_translate=False),
+        Settings(translator="mock", auto_translate=False, show_result_window=True),
         FakeGrabber(m.physical),
         ocr_factory=lambda lang: ocr,
         screen_maps=lambda: [m],
@@ -291,3 +291,139 @@ def test_key_dialog(qapp, tmp_path, monkeypatch):
     assert d.result() == 1 and d.edit.text() == ""
     assert config.resolve_api_key("gemini") == "AIzaSyExampleKey1234567890"
     assert key_status("gemini") == "Key gemini: AIza...7890"
+
+
+def test_overlay_after_auto_translate_and_toggles(qapp):
+    from dichtat.app.snip_app import SnipController
+
+    m = screen_map(qapp)
+    region = Rect(m.physical.x + 100, m.physical.y + 50, 300, 120)
+    saved = []
+    c = SnipController(
+        qapp,
+        Settings(translator="mock", last_region=region),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: StaticOcr(),
+        screen_maps=lambda: [m],
+        save=saved.append,
+        db_factory=lambda: Database(":memory:"),
+    )
+    try:
+        c.repeat_region()
+        assert wait(qapp, lambda: len(c.overlay._items) == 2)
+        assert c.overlay.isVisible() and not c.result.isVisible()
+        first = c.overlay._items[0]
+        assert first.text == "[vi] Hello there, traveler."
+        # khung đầu tiên nằm đúng vị trí đoạn đầu (0,0) trong vùng, nới 2 px
+        assert (first.x, first.y) == (100 - 2, 50 - 2)
+        assert c.overlay.geometry().width() == m.logical.w
+
+        c.toggle_overlay()
+        assert not c.overlay.isVisible() and saved[-1].show_overlay is False
+        c.toggle_overlay()
+        assert c.overlay.isVisible()
+
+        c.set_show_result_window(True)
+        assert c.result.isVisible()
+        c.set_show_result_window(False)
+        assert not c.result.isVisible()
+    finally:
+        c.stop()
+
+
+def test_overlay_flash_when_no_text(qapp):
+    from dichtat.app.snip_app import SnipController
+
+    m = screen_map(qapp)
+    c = SnipController(
+        qapp,
+        Settings(translator="mock", last_region=Rect(m.physical.x, m.physical.y, 80, 40)),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: StaticOcr(lines=[]),
+        screen_maps=lambda: [m],
+        save=lambda _s: None,
+        db_factory=lambda: Database(":memory:"),
+    )
+    try:
+        c.repeat_region()
+        assert wait(qapp, lambda: bool(c.overlay._items))
+        assert "Không thấy chữ" in c.overlay._items[0].text
+    finally:
+        c.stop()
+
+
+class ChangingGrabber(FakeGrabber):
+    """Trả khung hình theo danh sách giá trị độ sáng, giữ giá trị cuối."""
+
+    def __init__(self, rect, values):
+        super().__init__(rect)
+        self.values = list(values)
+
+    def grab(self, rect):
+        self.grabs.append(rect)
+        v = self.values.pop(0) if len(self.values) > 1 else self.values[0]
+        return np.full((rect.h, rect.w, 4), v, dtype=np.uint8)
+
+
+def test_watch_mode_reads_only_after_change_settles(qapp):
+    from dichtat.app.snip_app import SnipController
+
+    m = screen_map(qapp)
+    ocr = StaticOcr()
+    region = Rect(m.physical.x, m.physical.y, 60, 40)
+    # lần đọc đầu: 0; rồi 0 (không đổi), 100 (đang đổi), 100 (đứng yên -> đọc), 100, 100
+    grabber = ChangingGrabber(m.physical, [0, 0, 100, 100, 100, 100])
+    toggles = []
+    c = SnipController(
+        qapp,
+        Settings(translator="mock", last_region=region),
+        grabber,
+        ocr_factory=lambda lang: ocr,
+        screen_maps=lambda: [m],
+        save=lambda _s: None,
+        db_factory=lambda: Database(":memory:"),
+    )
+    c.watch_toggled.connect(toggles.append)
+    try:
+        c.repeat_region()
+        assert wait(qapp, lambda: len(c.overlay._items) == 2)
+        assert len(ocr.images) == 1
+        c.set_watch(True)
+        assert toggles == [True]
+        c._watch_timer.stop()  # gọi tick bằng tay cho chắc chắn
+        c._watch_tick()  # 0: không đổi
+        c._watch_tick()  # 100: đổi nhưng chưa đứng yên
+        assert len(ocr.images) == 1
+        c._watch_tick()  # 100: đứng yên -> đọc
+        assert wait(qapp, lambda: len(ocr.images) == 2)
+        assert wait(qapp, lambda: c._inflight_since is None)
+        c._watch_tick()  # 100: giống lần đọc trước -> không đọc
+        qapp.processEvents()
+        assert len(ocr.images) == 2
+        c._watch_timer.start()
+        c.toggle_watch()
+        assert toggles == [True, False] and not c.watching
+    finally:
+        c.stop()
+
+
+def test_watch_needs_region(qapp):
+    from dichtat.app.snip_app import SnipController
+
+    m = screen_map(qapp)
+    c = SnipController(
+        qapp,
+        Settings(translator="mock"),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: StaticOcr(),
+        screen_maps=lambda: [m],
+        save=lambda _s: None,
+        db_factory=lambda: Database(":memory:"),
+    )
+    toggles = []
+    c.watch_toggled.connect(toggles.append)
+    try:
+        c.set_watch(True)
+        assert toggles == [False] and not c.watching
+    finally:
+        c.stop()
