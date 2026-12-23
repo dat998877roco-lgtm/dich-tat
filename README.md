@@ -52,7 +52,9 @@ vào clipboard cũng dùng được, hoặc tự bôi đen rồi Ctrl+C. App t�
 
 Hiển thị (Cài đặt > Hiển thị): nền bản dịch "hoà theo ảnh gốc" (dựng lại nền dưới chữ, khung thoại
 chuyển màu trông như chữ in sẵn) hoặc màu trơn; chọn phông có đủ dấu tiếng Việt, in đậm; kiểu song
-ngữ và phụ đề có thể dùng chữ viền không nền; phụ đề đặt trên hoặc dưới màn hình.
+ngữ và phụ đề có thể dùng chữ viền không nền; phụ đề đặt trên hoặc dưới màn hình. Chữ tự co cho
+vừa khung nhưng không nhỏ hơn "Cỡ chữ tối thiểu" (mặc định 12 px; dưới mức này chữ hai dấu như Ỗ, Ẫ,
+Ữ dính dấu ở mọi phông, Tahoma đọc rõ nhất ở cỡ nhỏ); câu dài hơn khung thì khung nới ra.
 
 Lịch sử dịch (nút ở cửa sổ chính hoặc khay): tìm câu đã dịch, sao chép, bấm đúp để sửa bản dịch.
 Bản sửa được dùng cho đúng câu đó trong cùng hồ sơ game ở các lần sau.
