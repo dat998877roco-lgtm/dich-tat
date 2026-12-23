@@ -139,10 +139,12 @@ class OverlayWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         # Chữ canh giữa theo chiều dọc: bản dịch ngắn hơn khung gốc vẫn nằm đúng dòng chữ gốc.
+        # TextDontClip: chữ hoa nhiều dấu (Ặ, Ỗ) ở phông có khoảng dòng hẹp không bị Qt cắt mất dấu.
         flags = (
             int(Qt.TextFlag.TextWordWrap)
             | int(Qt.AlignmentFlag.AlignLeft)
             | int(Qt.AlignmentFlag.AlignVCenter)
+            | int(Qt.TextFlag.TextDontClip)
         )
         for idx, item in enumerate(self._items):
             if not item.text:

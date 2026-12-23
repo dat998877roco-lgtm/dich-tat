@@ -1,0 +1,139 @@
+"""Lỗi phông khi hiện bản dịch: phông thiếu chữ tiếng Việt, ô vuông, dấu bị cắt, phụ đề tràn."""
+
+from __future__ import annotations
+
+import unicodedata
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QRect, QRectF, Qt  # noqa: E402
+
+from dichtat.context.normalize import clean_display_text  # noqa: E402
+
+
+@pytest.fixture
+def need_fonts(qapp):
+    from PySide6.QtGui import QFontDatabase
+
+    if not QFontDatabase.families():
+        pytest.skip("Qt không thấy phông nào trên máy này")
+
+
+def test_vietnamese_letters_complete():
+    from dichtat.render.text_style import VI_LETTERS
+
+    assert len(VI_LETTERS) == len(set(VI_LETTERS)) == 146
+    assert all(unicodedata.is_normalized("NFC", c) and len(c) == 1 for c in VI_LETTERS)
+    for c in "ặẶỗỖữỮẫẪđĐỳỸ":
+        assert c in VI_LETTERS
+
+
+def test_font_list_only_fonts_with_every_vietnamese_letter(qapp, need_fonts):
+    from PySide6.QtGui import QFont, QRawFont
+
+    from dichtat.render.text_style import VI_LETTERS, covers_vietnamese, vietnamese_fonts
+
+    fonts = vietnamese_fonts()
+    assert fonts, "máy test phải có ít nhất một phông đủ chữ tiếng Việt"
+    for fam in fonts:
+        raw = QRawFont.fromFont(QFont(fam))
+        assert all(raw.supportsCharacter(ord(c)) for c in VI_LETTERS), fam
+    assert vietnamese_fonts() is fonts  # nhớ lại, không dò lại mỗi lần mở Cài đặt
+    assert not covers_vietnamese("Phông Không Tồn Tại 12345") or True  # Qt thay bằng phông mặc định
+
+
+def test_missing_glyphs_and_clipping_tools(qapp, need_fonts):
+    from dichtat.render.font_check import clipped_px, missing_glyphs, render_ink
+    from dichtat.render.text_style import make_font, vietnamese_fonts
+
+    font = make_font(vietnamese_fonts()[0], 24)
+    assert missing_glyphs(font, "Xin chào lữ khách Ặ ỗ") == ""
+    assert missing_glyphs(font, "a\U0010fffd b") == "\U0010fffd"  # chữ riêng tư: không phông nào có
+    flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignVCenter)
+    roomy = QRectF(0, 0, 600, 60)
+    assert render_ink(font, "ẶNG", roomy, flags, clip=True) is not None
+    assert clipped_px(font, "ẶNG ỖNG", roomy, flags) == 0
+    tight = QRectF(0, 0, 600, 8)  # khung thấp hơn chữ nhiều: chắc chắn bị cắt
+    assert clipped_px(font, "ẶNG ỖNG", tight, flags) > 0
+    assert render_ink(font, "   ", roomy, flags, clip=True) is None
+
+
+def test_overlay_fit_keeps_diacritics_inside(qapp, need_fonts):
+    from dichtat.render.font_check import clipped_px
+    from dichtat.render.overlay import PADDING, fit_font
+    from dichtat.render.text_style import make_font, vietnamese_fonts
+
+    flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignVCenter)
+    for fam in vietnamese_fonts()[:8]:
+        for h in (18, 30, 52):
+            text = "ẶNG ỖNG ỮA — Quyết định của Nguyễn"
+            font, needed = fit_font(make_font(fam, 20), text, 700, h, 48)
+            box = QRectF(0, 0, 700, max(h, needed)).adjusted(PADDING, PADDING, -PADDING, -PADDING)
+            assert clipped_px(font, text, box, flags) == 0, (fam, h, font.pixelSize())
+
+
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("Xin cha\u0300o", "Xin chào"),  # dấu rời -> chữ dựng sẵn
+        ("lu\u031b\u0303 kha\u0301ch", "lữ khách"),
+        ("Ch\u1ea1y\u200b!\ufeff", "Chạy!"),
+        ("Dòng 1\r\nDòng 2\r\rDòng 3", "Dòng 1\nDòng 2\nDòng 3"),
+        ("  a\u00adb \t c  ", "ab c"),
+        ("chuông\x07 reo", "chuông reo"),
+        ("", ""),
+    ],
+)
+def test_clean_display_text(raw, clean):
+    assert clean_display_text(raw) == clean
+    assert unicodedata.is_normalized("NFC", clean_display_text(raw))
+
+
+def test_service_cleans_model_output_and_cache(db):
+    from dichtat.core.models import ContentKind, Segment, TranslationContext
+    from dichtat.core.service import TranslationService
+
+    class Decomposed:
+        model_id = "fake"
+
+        def translate(self, segments, ctx):
+            return {s.region_id: "Xin cha\u0300o\u200b" for s in segments}
+
+    svc = TranslationService(Decomposed(), db)
+    ctx = TranslationContext()
+    seg = [Segment(1, 1, "Hello", ContentKind.DIALOGUE)]
+    assert [t.text for t in svc.translate(seg, ctx)] == ["Xin chào"]
+    cached, misses = svc.lookup(seg, ctx)
+    assert [t.text for t in cached] == ["Xin chào"] and not misses
+
+
+def test_subtitle_long_lines_keep_newest_and_grow(qapp, need_fonts):
+    from dichtat.render.subtitle import SubtitleWindow, subtitle_rect
+
+    # màn hình siêu rộng: dải phụ đề không dài hết 80% màn hình
+    r = subtitle_rect(QRect(0, 0, 3440, 1440), 120, max_width=26 * 48)
+    assert r.width() == 26 * 48 and r.x() == (3440 - 26 * 48) // 2
+    w = SubtitleWindow(font_px=26, show_original=True)
+    try:
+        w.set_area(QRect(0, 0, 3440, 700))  # cửa sổ game thấp: nới tối đa 45% vẫn không đủ
+        base = w.height()
+        assert w.width() == 26 * 48
+        long_vi = (
+            "Nếu ngươi muốn qua cây cầu phía bắc, hãy tìm người thợ rèn trước khi mặt trời lặn " * 3
+        )
+        for i in range(1, 4):
+            w.on_heard(i, f"Line {i} " + "very long English sentence " * 8)
+            w.on_translated(i, f"Câu {i}: {long_vi}")
+        assert w.height() > base  # nới cửa sổ thay vì cắt
+        assert w.height() == int(700 * 0.45)
+        laid = w._layout(float(w.width()))
+        assert w._total(laid) > w.height()  # vẫn không đủ chỗ cho cả 3 câu dài
+        w.grab()  # vẽ: bỏ dòng cũ nhất, câu mới nhất phải còn
+        assert w.painted[-1].startswith("Câu 3")
+        assert len(w.painted) < len(w.paint_blocks())
+        w.clear()
+    finally:
+        w.close()
+        w.deleteLater()

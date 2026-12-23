@@ -1511,6 +1511,11 @@ def main(argv: list[str] | None = None) -> int:
         help="thử dịch clipboard: một tiến trình khác chép câu mẫu vào clipboard, app dịch",
     )
     ap.add_argument(
+        "--render-test",
+        action="store_true",
+        help="soi lỗi phông: thiếu chữ, ô vuông, dấu bị cắt, phụ đề tràn; lưu ảnh mẫu",
+    )
+    ap.add_argument(
         "--voice-source",
         choices=("whisper", "livecaptions"),
         help="cách nghe dùng cho --voice-test (mặc định theo Cài đặt)",
@@ -1541,6 +1546,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.voice_source:
             settings = replace(settings, voice_source=args.voice_source)
         return run_voice_test(app, settings)
+    if args.render_test:
+        from dichtat.app.self_test import run_render_test
+
+        return run_render_test(app, settings)
     if args.clip_test:
         from dichtat.app.self_test import run_clip_test
 

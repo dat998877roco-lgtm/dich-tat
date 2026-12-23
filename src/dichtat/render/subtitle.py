@@ -27,6 +27,7 @@ from dichtat.render.text_style import (
 )
 
 POSITIONS = ("bottom", "top")
+_FLAGS_TEXT = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignHCenter)
 
 
 @dataclass
@@ -96,13 +97,20 @@ _FLAGS = (
 
 
 def subtitle_rect(
-    area: QRect, height: int, position: str = "bottom", margin_pct: float = 0.08
+    area: QRect,
+    height: int,
+    position: str = "bottom",
+    margin_pct: float = 0.08,
+    max_width: int | None = None,
 ) -> QRect:
     """Dải phụ đề rộng 80% vùng, cách đáy (hoặc đỉnh) `margin_pct` chiều cao vùng.
 
     Đặt phía trên khi game/video đã có phụ đề gốc hoặc thanh kỹ năng ở dưới.
+    `max_width`: trên màn hình siêu rộng (3440 px) dòng dài 2700 px rất khó đọc, giới hạn lại.
     """
     w = max(200, int(area.width() * 0.8))
+    if max_width is not None:
+        w = max(200, min(w, max_width))
     x = area.x() + (area.width() - w) // 2
     margin = int(area.height() * margin_pct)
     if position == "top":
@@ -127,6 +135,7 @@ class SubtitleWindow(QWidget):
         self.bg_opacity = 0.62
         self.position = "bottom"
         self.capture_excluded: bool | None = None
+        self.painted: list[str] = []
         self._area: QRect | None = None
         self._clock: Callable[[], float] = time.monotonic
         self._timer = QTimer(self)
@@ -139,12 +148,42 @@ class SubtitleWindow(QWidget):
         self._area = QRect(area)
         self._relayout()
 
-    def _relayout(self) -> None:
+    def _base_height(self) -> int:
+        rows = 2 * self.board.max_lines if self.show_original else self.board.max_lines
+        return int(rows * self.font_px * 1.45 + 24)
+
+    def _max_width(self) -> int:
+        return int(self.font_px * 48)  # khoảng 70-90 ký tự một dòng
+
+    def _relayout(self, height: int | None = None) -> None:
         if self._area is None:
             return
-        rows = 2 * self.board.max_lines if self.show_original else self.board.max_lines
-        height = int(rows * self.font_px * 1.45 + 24)
-        self.setGeometry(subtitle_rect(self._area, height, self.position))
+        h = self._base_height() if height is None else height
+        self.setGeometry(subtitle_rect(self._area, h, self.position, max_width=self._max_width()))
+
+    def _layout(self, width: float) -> list[tuple[str, QFont, QColor, float]]:
+        laid: list[tuple[str, QFont, QColor, float]] = []
+        for text, is_translation in self.paint_blocks():
+            px = self.font_px if is_translation else max(12, int(self.font_px * 0.72))
+            font = make_font(self.font_family, px, self.bold and is_translation)
+            h = QFontMetricsF(font).boundingRect(QRectF(0, 0, width - 32, 1e6), _FLAGS_TEXT, text)
+            color = QColor(255, 255, 255) if is_translation else QColor(215, 215, 215)
+            laid.append((text, font, color, h.height()))
+        return laid
+
+    @staticmethod
+    def _total(laid: list[tuple[str, QFont, QColor, float]]) -> float:
+        return sum(h for *_, h in laid) + 6 * max(0, len(laid) - 1) + 16
+
+    def _fit_height(self) -> None:
+        """Câu dài xuống nhiều dòng: nới cửa sổ (tối đa 45% vùng) thay vì cắt mất câu mới nhất."""
+        if self._area is None:
+            return
+        need = int(self._total(self._layout(float(self.width()))) + 1)
+        cap = max(self._base_height(), int(self._area.height() * 0.45))
+        want = max(self._base_height(), min(need, cap))
+        if want != self.height():
+            self._relayout(want)
 
     def apply_style(
         self,
@@ -185,6 +224,7 @@ class SubtitleWindow(QWidget):
         self.update()
 
     def _changed(self) -> None:
+        self._fit_height()
         if self.isVisible():
             self.raise_()
         self.update()
@@ -199,6 +239,7 @@ class SubtitleWindow(QWidget):
 
     def _on_timer(self) -> None:
         if self.board.expire(self._now()):
+            self._fit_height()
             self.update()
         self._schedule()
 
@@ -228,16 +269,14 @@ class SubtitleWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignHCenter)
+        flags = _FLAGS_TEXT | int(Qt.TextFlag.TextDontClip)
         width = float(self.width())
-        laid: list[tuple[str, QFont, QColor, float]] = []
-        for text, is_translation in blocks:
-            px = self.font_px if is_translation else max(12, int(self.font_px * 0.72))
-            font = make_font(self.font_family, px, self.bold and is_translation)
-            h = QFontMetricsF(font).boundingRect(QRectF(0, 0, width - 32, 1e6), flags, text)
-            color = QColor(255, 255, 255) if is_translation else QColor(215, 215, 215)
-            laid.append((text, font, color, h.height()))
-        total = sum(h for *_, h in laid) + 6 * (len(laid) - 1) + 16
+        laid = self._layout(width)
+        # Vẫn không đủ chỗ (đã nới tối đa): bỏ dòng cũ nhất, luôn giữ câu mới nhất.
+        while len(laid) > 1 and self._total(laid) > self.height():
+            laid.pop(0)
+        self.painted = [text for text, *_ in laid]  # để test và nhật ký biết dòng nào thật sự hiện
+        total = self._total(laid)
         # Phụ đề dưới: bám đáy (câu mới nhất sát mép dưới). Phụ đề trên: bám đỉnh.
         y = 0.0 if self.position == "top" else max(0.0, self.height() - total)
         outlined = self.text_style == STYLE_OUTLINE

@@ -6,6 +6,10 @@ import re
 import unicodedata
 
 _WS = re.compile(r"\s+")
+# Ký tự vô hình hay lẫn trong chữ model trả về: zero-width, BOM, gạch nối mềm, điều khiển hướng.
+# Nhiều phông vẽ chúng thành ô vuông hoặc làm lệch dấu.
+_INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+_CTRL = re.compile("[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def normalize_text(text: str) -> str:
@@ -16,6 +20,18 @@ def normalize_text(text: str) -> str:
     trong giao diện game.
     """
     return _WS.sub(" ", unicodedata.normalize("NFKC", text)).strip()
+
+
+def clean_display_text(text: str) -> str:
+    """Chữ bản dịch trước khi hiện: NFC, bỏ ký tự vô hình/điều khiển, giữ xuống dòng.
+
+    NFC gộp dấu rời (a + dấu sắc ghép) thành chữ dựng sẵn "á": phông chỉ cần chữ dựng sẵn,
+    không phụ thuộc phông có đặt đúng vị trí dấu ghép hay không (lỗi dấu lệch, dấu chồng).
+    """
+    t = _INVISIBLE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    t = _CTRL.sub(" ", unicodedata.normalize("NFC", t))
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in t.split("\n")]
+    return "\n".join(ln for ln in lines if ln)
 
 
 # Số chú thích kiểu Wikipedia "[1]", "[12]" và dạng OCR đọc nhầm "[l", "[I]".

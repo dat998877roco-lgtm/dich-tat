@@ -964,3 +964,159 @@ def run_clip_test(app: QApplication, settings: Settings) -> int:
     for name in r.failed:
         print(f"   - {name}", flush=True)
     return 0 if not r.failed else 1
+
+
+RENDER_VI = ("ẶNG ỖNG ỮA ẪY ẬY", "Quyết định của Nguyễn Văn Ẩn: “Ồ, thế à?”", "ặ ẵ ễ ộ ữ ỹ đ ơ ư")
+RENDER_CJK = ("お前は誰だ？ここで何をしている！", "你在这里做什么？", "여기서 뭐 하는 거야?")
+
+
+def run_render_test(app: QApplication, settings: Settings) -> int:
+    """Soi lỗi phông khi hiện bản dịch: thiếu chữ, ô vuông, dấu bị cắt, phụ đề tràn.
+
+    Chạy trên mọi phông tiếng Việt của máy và lưu ảnh mẫu `render-test.png` trong thư mục dữ
+    liệu để xem bằng mắt.
+    """
+    from PySide6.QtCore import QRect, QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter
+
+    from dichtat.config import data_dir
+    from dichtat.render.font_check import clipped_px, missing_glyphs
+    from dichtat.render.overlay import PADDING, fit_font
+    from dichtat.render.subtitle import SubtitleWindow
+    from dichtat.render.text_style import (
+        DEFAULT_FONT,
+        PREFERRED_FONTS,
+        covers_vietnamese,
+        draw_text,
+        make_font,
+        outline_color_for,
+        vietnamese_fonts,
+    )
+
+    r = _Report()
+    print("== Dịch Tất: thử hiển thị phông chữ ==", flush=True)
+    claimed = [
+        f
+        for f in QFontDatabase.families(QFontDatabase.WritingSystem.Vietnamese)
+        if not QFontDatabase.isPrivateFamily(f) and not f.startswith("@")
+    ]
+    fonts = vietnamese_fonts()
+    rejected = [f for f in claimed if f not in fonts]
+    r.check(
+        "Có phông đủ chữ tiếng Việt",
+        bool(fonts),
+        f"{len(fonts)} phông; bỏ {len(rejected)} phông khai báo tiếng Việt mà thiếu chữ dựng sẵn"
+        + (f" ({', '.join(rejected[:8])}{'...' if len(rejected) > 8 else ''})" if rejected else ""),
+    )
+    r.check(
+        f"Phông đang dùng ({settings.overlay_font}) đủ chữ tiếng Việt",
+        covers_vietnamese(settings.overlay_font),
+    )
+
+    tofu = []
+    for fam in fonts:
+        miss = missing_glyphs(make_font(fam, 20), "".join(RENDER_VI))
+        if miss:
+            tofu.append(f"{fam}: {miss}")
+    r.check("Không có ô vuông trong chữ tiếng Việt", not tofu, "; ".join(tofu[:5]))
+
+    for fam in dict.fromkeys([settings.overlay_font, DEFAULT_FONT]):
+        miss = missing_glyphs(make_font(fam, 20), "".join(RENDER_CJK))
+        r.check(f"Chữ Nhật/Trung/Hàn có phông dự phòng ({fam})", not miss, f"thiếu: {miss}")
+
+    flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignVCenter)
+    clipped = []
+    checked = 0
+    for fam in fonts:
+        for bold in (False, True):
+            base = make_font(fam, 20, bold)
+            for h in (16, 24, 36, 56):
+                for text in RENDER_VI[:2]:
+                    font, needed = fit_font(base, text, 640, h, 48)
+                    box = QRectF(0, 0, 640, max(h, needed)).adjusted(
+                        PADDING, PADDING, -PADDING, -PADDING
+                    )
+                    checked += 1
+                    px = clipped_px(font, text, box, flags)
+                    if px > 1:
+                        clipped.append(
+                            f"{fam}{' đậm' if bold else ''} {font.pixelSize()}px: {px}px"
+                        )
+    r.check(
+        "Dấu tiếng Việt nằm trong khung chữ khi co chữ vừa khung",
+        not clipped,
+        f"{checked} lần vẽ" + (f"; tràn: {'; '.join(clipped[:6])}" if clipped else ""),
+    )
+
+    sub = SubtitleWindow(font_px=settings.voice_font_px, show_original=True)
+    sub.apply_style(
+        settings.voice_font_px,
+        True,
+        family=settings.overlay_font,
+        text_style=settings.text_style,
+        bg_opacity_pct=settings.subtitle_opacity_pct,
+        position="bottom",
+    )
+    sub.set_area(QRect(0, 0, 1920, 800))
+    long_vi = "Nếu ngươi muốn qua cây cầu phía bắc thì hãy tìm người thợ rèn trước khi trời tối. "
+    for i in range(1, 4):
+        sub.on_heard(i, RENDER_CJK[0] * 3)
+        sub.on_translated(i, f"Câu {i}: " + long_vi * 3)
+    sub_img = sub.grab().toImage()
+    r.check(
+        "Phụ đề câu dài vẫn hiện câu mới nhất",
+        bool(sub.painted) and sub.painted[-1].startswith("Câu 3"),
+        f"cửa sổ cao {sub.height()} px, hiện {len(sub.painted)} dòng",
+    )
+    sub.close()
+
+    # Ảnh mẫu: mỗi phông quen thuộc một hàng, đủ ba kiểu hiển thị, để soi bằng mắt.
+    sample_fonts = [
+        f for f in dict.fromkeys([settings.overlay_font, *PREFERRED_FONTS]) if f in fonts
+    ]
+    row_h = 150
+    sheet = QImage(
+        1500, 40 + row_h * len(sample_fonts) + sub_img.height() + 20, QImage.Format.Format_RGB32
+    )
+    sheet.fill(QColor(70, 90, 110))
+    p = QPainter(sheet)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    p.setFont(QFont(DEFAULT_FONT, 10))
+    p.setPen(QColor(255, 255, 255))
+    p.drawText(
+        10, 24, "trái: che chữ gốc, co vừa khung | giữa: chữ viền | phải: chữ Nhật/Trung/Hàn"
+    )
+    white = QColor(255, 255, 255)
+    for i, fam in enumerate(sample_fonts):
+        y = 40 + i * row_h
+        p.setFont(QFont(DEFAULT_FONT, 9))
+        p.setPen(QColor(255, 255, 0))
+        p.drawText(10, y + 14, fam)
+        top = y + 20.0
+        for h, text in ((22, RENDER_VI[0]), (34, RENDER_VI[1]), (50, RENDER_VI[2])):
+            font, needed = fit_font(make_font(fam, 20), text, 560, h, 48)
+            box = QRectF(10, top, 560, max(h, needed))
+            p.fillRect(box, QColor(24, 24, 24))
+            p.setFont(font)
+            inner = box.adjusted(PADDING, PADDING, -PADDING, -PADDING)
+            draw_text(p, inner, flags | int(Qt.TextFlag.TextDontClip), text, white)
+            top += box.height() + 4
+        wrap = int(Qt.TextFlag.TextWordWrap)
+        p.setFont(make_font(fam, 26, True))
+        outline = outline_color_for(white)
+        draw_text(p, QRectF(600, y + 20, 520, row_h - 24), wrap, RENDER_VI[1], white, outline, 2.0)
+        p.setFont(make_font(fam, 22))
+        draw_text(p, QRectF(1140, y + 20, 350, row_h - 24), wrap, "\n".join(RENDER_CJK), white)
+    p.drawImage(10, 40 + row_h * len(sample_fonts) + 10, sub_img)
+    p.end()
+    out = data_dir() / "render-test.png"
+    data_dir().mkdir(parents=True, exist_ok=True)
+    r.check("Lưu ảnh mẫu", sheet.save(str(out)), str(out))
+    print(
+        "== Kết quả:",
+        "TẤT CẢ ĐẠT ==" if not r.failed else f"{len(r.failed)} mục lỗi ==",
+        flush=True,
+    )
+    for name in r.failed:
+        print(f"   - {name}", flush=True)
+    return 0 if not r.failed else 1

@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+import functools
 import sys
+import unicodedata
 
 from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QRawFont
 
 STYLE_BOX = "box"  # nền tối mờ phía sau chữ
 STYLE_OUTLINE = "outline"  # chữ viền, không nền
@@ -23,13 +25,42 @@ PREFERRED_FONTS = ("Segoe UI", "Arial", "Tahoma", "Verdana", "Times New Roman", 
 VI_SAMPLE = "Xin chào lữ khách! Ặ ẵ ễ ộ ữ ỹ"
 
 
+def _vietnamese_letters() -> str:
+    """Đủ 146 chữ cái tiếng Việt có dấu (dựng sẵn, NFC), hoa và thường."""
+    bases = "aăâeêioôơuưy"
+    tones = ("", "\u0300", "\u0301", "\u0309", "\u0303", "\u0323")
+    lower = [unicodedata.normalize("NFC", b + t) for b in bases for t in tones] + ["đ"]
+    return "".join(lower) + "".join(c.upper() for c in lower)
+
+
+VI_LETTERS = _vietnamese_letters()
+
+
+def covers_vietnamese(family: str) -> bool:
+    """Phông tự có đủ mọi chữ tiếng Việt dựng sẵn, không phải mượn phông khác.
+
+    Qt xếp phông vào nhóm "Vietnamese" theo bảng mã khai báo trong phông (cp1258), mà cp1258
+    dùng dấu ghép rời: phông có thể khai báo tiếng Việt nhưng thiếu "ặ", "ỗ" dựng sẵn. Khi đó
+    Qt mượn phông khác cho riêng các chữ đó, một từ lẫn hai kiểu chữ (lỗi phông hay gặp).
+    """
+    raw = QRawFont.fromFont(QFont(family))
+    if not raw.isValid():
+        return False
+    # Truyền mã số: bản PySide nhận str sẽ đổi sang QChar sai với chữ ngoài Latin-1.
+    return all(raw.supportsCharacter(ord(ch)) for ch in VI_LETTERS)
+
+
+@functools.cache
 def vietnamese_fonts() -> list[str]:
-    """Phông có bộ chữ tiếng Việt trên máy, phông quen thuộc đứng trước. Cần QApplication."""
+    """Phông có đủ chữ tiếng Việt trên máy, phông quen thuộc đứng trước. Cần QApplication.
+
+    Kết quả được nhớ lại (dò hết phông mất vài trăm ms); cài phông mới thì mở lại app.
+    """
     vi = QFontDatabase.WritingSystem.Vietnamese
     found = [
         f
         for f in QFontDatabase.families(vi)
-        if not QFontDatabase.isPrivateFamily(f) and not f.startswith("@")
+        if not QFontDatabase.isPrivateFamily(f) and not f.startswith("@") and covers_vietnamese(f)
     ]
     first = [f for f in PREFERRED_FONTS if f in found]
     return first + sorted(f for f in found if f not in first)

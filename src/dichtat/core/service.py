@@ -14,7 +14,7 @@ import logging
 from collections.abc import Sequence
 
 from dichtat.context.cache_key import make_cache_key
-from dichtat.context.normalize import normalize_text
+from dichtat.context.normalize import clean_display_text, normalize_text
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.core.models import Segment, Translation, TranslationContext
 from dichtat.engines.translate.base import Translator
@@ -66,12 +66,20 @@ class TranslationService:
             corrected = self._db.correction_get(ctx.profile_name, norm)
             if corrected is not None:
                 self.stats["corrections"] += 1
-                results.append(Translation(seg.region_id, seg.version, corrected, from_cache=True))
+                results.append(
+                    Translation(
+                        seg.region_id, seg.version, clean_display_text(corrected), from_cache=True
+                    )
+                )
                 continue
             cached = self._db.cache_get(self._key(seg.text, ctx))
             if cached is not None:
                 self.stats["cache_hits"] += 1
-                results.append(Translation(seg.region_id, seg.version, cached, from_cache=True))
+                results.append(
+                    Translation(
+                        seg.region_id, seg.version, clean_display_text(cached), from_cache=True
+                    )
+                )
                 continue
             pending.append(seg)
         return results, pending
@@ -94,11 +102,12 @@ class TranslationService:
             # lần sau bộ dịch chính dịch lại.
             cacheable = getattr(self._translator, "last_cacheable", True)
             for seg in batch:
-                text = out.get(seg.region_id)
-                if text is None:
+                raw = out.get(seg.region_id)
+                if raw is None:
                     self.stats["missing"] += 1
                     log.warning("Model bỏ sót đoạn region_id=%s", seg.region_id)
                     continue
+                text = clean_display_text(raw)
                 translated_by_norm[normalize_text(seg.text)] = text
                 if not cacheable:
                     continue
