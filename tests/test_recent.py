@@ -154,3 +154,38 @@ def test_user_message_carries_known_idioms():
     assert '"idioms": ["对牛弹琴 => đàn gảy tai trâu"]' in msg and "thành ngữ" in msg
     plain = build_user_message([Segment(1, 1, "你好")], TranslationContext())
     assert "idioms" not in plain
+
+
+def test_user_message_carries_known_terms():
+    from dichtat.context.prompt import build_user_message
+    from dichtat.context.terms import TERMS_EN, TERMS_ZH, find_terms
+
+    assert all(v and k for k, v in {**TERMS_ZH, **TERMS_EN}.items())
+    assert find_terms(["Senior Brother, the sect master wants the Tang Clan dead."]) == [
+        "Senior Brother => sư huynh",
+        "Sect Master => chưởng môn",
+        "Tang Clan => Đường Môn",
+    ]
+    assert find_terms(["師妹，掌门在等你"]) == ["師妹 => sư muội", "掌门 => chưởng môn"]
+    # nguyên từ, số nhiều, xuống dòng giữa cụm từ
+    assert find_terms(["Ten spirit stones", "a senior\nbrother"]) == [
+        "Senior Brother => sư huynh",
+        "Spirit Stone => linh thạch",
+    ]
+    assert find_terms(["Wudangs", "Shaolinesque", "the sectmaster", "Emeinent"]) == [
+        "Wudang => Võ Đang"
+    ]
+    assert find_terms(["Hello there", "你好", "", "  "]) == []
+    # từ điển của hồ sơ thắng: không gửi thuật ngữ trùng khóa
+    assert find_terms(["Senior Brother!"], skip=["senior brother "]) == []
+    assert len(find_terms(["".join(TERMS_ZH)])) == 8
+
+    msg = build_user_message([Segment(1, 1, "Junior Sister, run!")], TranslationContext())
+    assert '"terms": ["Junior Sister => sư muội"]' in msg and "kiếm hiệp" in msg
+    glossary = TranslationContext(glossary={"Junior Sister": "tiểu sư muội"})
+    assert "terms" not in build_user_message([Segment(1, 1, "Junior Sister, run!")], glossary)
+    assert "terms" not in build_user_message(
+        [Segment(1, 1, "Junior Sister, run!")], TranslationContext(target_lang="en")
+    )
+    plain = build_user_message([Segment(1, 1, "Hello there")], TranslationContext())
+    assert "terms" not in plain and "kiếm hiệp" not in plain

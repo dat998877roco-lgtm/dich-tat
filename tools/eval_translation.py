@@ -4,6 +4,7 @@
     python tools/eval_translation.py --variant both    # so với lời dặn trước (PROMPT_VERSION 5)
     python tools/eval_translation.py --variant all     # bản 2, 3, 4, 5 và bản hiện tại
     python tools/eval_translation.py --variant both --repeat 3   # chạy 3 lần, cộng dồn
+    python tools/eval_translation.py --variant terms   # có/không gửi kèm thuật ngữ kiếm hiệp
     python tools/eval_translation.py --case zh_names   # chỉ một nhóm câu
     python tools/eval_translation.py --engine ollama --gap 0   # chấm model trên máy (Ollama)
 
@@ -364,6 +365,33 @@ CASES = [
         ],
     ),
     Case(
+        # Thuật ngữ có trong bảng thuật ngữ của app (context/terms.py): kiểm app gửi kèm và model
+        # dùng đúng. wuxia_sequence cũng được bảng phủ ("Senior Brother", "Tang Clan").
+        "wuxia_terms_zh",
+        [
+            Line(
+                "师妹，掌门让我们明天去唐门送信。",
+                D,
+                [
+                    Check(any_of=("sư muội",)),
+                    Check(any_of=("chưởng môn",)),
+                    Check(any_of=("Đường Môn",)),
+                ],
+            )
+        ],
+    ),
+    Case(
+        "xianxia_realm",
+        [
+            Line(
+                "After ten years in seclusion, he finally broke through to Foundation "
+                "Establishment and sold his spare spirit stones.",
+                U,
+                [Check(any_of=("Trúc Cơ",)), Check(any_of=("linh thạch",))],
+            )
+        ],
+    ),
+    Case(
         "modern_sister",
         [Line("Sister, wait for me!", D, [NOT_BAN, Check(any_of=("chị",)), Check(any_of=("em",))])],
         hint="phim gia đình hiện đại",
@@ -403,6 +431,8 @@ def call(tr, segments, ctx, retries: int = 3) -> dict[int, str]:  # noqa: ANN001
 
 
 PROMPTS = {"baseline": BASELINE_V2, "v3": V3, "v4": V4, "prev": V5}
+# Lời dặn hiện tại nhưng không gửi kèm thuật ngữ kiếm hiệp (để so tác dụng của bảng thuật ngữ).
+NO_TERMS = "noterms"
 
 
 def run_variant(
@@ -411,8 +441,11 @@ def run_variant(
     settings = load_settings()
     tr = make_translator(settings)
     saved = prompt_mod._BASE_INSTRUCTIONS
+    saved_terms = prompt_mod.find_terms
     if variant in PROMPTS:
         prompt_mod._BASE_INSTRUCTIONS = PROMPTS[variant]
+    if variant == NO_TERMS:
+        prompt_mod.find_terms = lambda *a, **k: []
     pairs = variant != "baseline"  # từ bản 3, ngữ cảnh gửi kèm cả bản dịch câu trước
     passed = total = 0
     try:
@@ -461,6 +494,7 @@ def run_variant(
                 time.sleep(gap)
     finally:
         prompt_mod._BASE_INSTRUCTIONS = saved
+        prompt_mod.find_terms = saved_terms
     print(f"\n== {variant}: đạt {passed}/{total} điều kiện ==", flush=True)
     return passed, total
 
@@ -469,9 +503,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
         "--variant",
-        choices=("new", "prev", "v4", "v3", "baseline", "both", "all"),
+        choices=("new", "prev", "v4", "v3", "baseline", NO_TERMS, "both", "terms", "all"),
         default="new",
-        help="new: lời dặn hiện tại; prev: bản 5; v4, v3: bản 4, 3; baseline: bản 2",
+        help="new: lời dặn hiện tại; prev: bản 5; v4, v3: bản 4, 3; baseline: bản 2; "
+        "noterms: bản hiện tại không gửi kèm thuật ngữ; terms: noterms và new",
     )
     ap.add_argument("--case", action="append", help="chỉ chạy nhóm câu này (lặp lại được)")
     ap.add_argument("--gap", type=float, default=4.0, help="giây nghỉ giữa hai lượt gọi")
@@ -491,6 +526,7 @@ def main() -> int:
         return 2
     variants = {
         "both": ("prev", "new"),
+        "terms": (NO_TERMS, "new"),
         "all": ("baseline", "v3", "v4", "prev", "new"),
     }.get(args.variant, (args.variant,))
     repeat = max(1, args.repeat)

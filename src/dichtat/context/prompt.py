@@ -11,6 +11,7 @@ import json
 from collections.abc import Sequence
 
 from dichtat.context.idioms import find_idioms
+from dichtat.context.terms import find_terms
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 
 LANG_NAMES = {
@@ -97,6 +98,13 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
     idioms = find_idioms(s.text for s in segments)
     if idioms:
         body["idioms"] = idioms
+    terms = (
+        find_terms((s.text for s in segments), skip=ctx.glossary.keys())
+        if ctx.target_lang == "vi"
+        else []
+    )
+    if terms:
+        body["terms"] = terms
     intro = (
         "Dịch các đoạn trong trường segments. recent_context (nếu có) là các câu ngay trước, "
         'cũ đến mới; câu đã dịch có dạng "câu gốc => bản dịch". Chỉ dùng để hiểu ngữ cảnh và '
@@ -111,6 +119,11 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
         intro += (
             " idioms là thành ngữ có trong đoạn cần dịch, kèm câu tiếng Việt tương đương quen "
             "dùng: dịch thành ngữ bằng đúng câu đó, chỉ đổi chút cho xuôi câu."
+        )
+    if terms:
+        intro += (
+            " terms là thuật ngữ kiếm hiệp, tiên hiệp có trong đoạn cần dịch, kèm cách gọi tiếng "
+            "Việt quen dùng: dùng đúng cách gọi đó, không dịch nghĩa từng chữ."
         )
     if any(s.kind is ContentKind.DIALOGUE for s in segments):
         intro += (
