@@ -80,6 +80,14 @@ def _virtual_key(key: str) -> int:
     raise ValueError(f"Phím chính không hỗ trợ: {key!r} (dùng A-Z, 0-9, F1-F24, Space...)")
 
 
+def hotkey_label(text: str) -> str:
+    """Như format_hotkey nhưng không báo lỗi: phím sai thì hiện nguyên văn để người dùng thấy."""
+    try:
+        return format_hotkey(text)
+    except ValueError:
+        return text
+
+
 def format_hotkey(text: str) -> str:
     """Chuẩn hoá cách viết để hiển thị: 'ctrl+alt+d' -> 'Ctrl+Alt+D'."""
     parse_hotkey(text)

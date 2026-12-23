@@ -1,0 +1,107 @@
+"""Biểu tượng ở khay hệ thống (PR-03): bật/tắt nhanh, mở cài đặt, thoát.
+
+Đóng cửa sổ chính thì app thu xuống khay và vẫn nhận phím tắt; muốn tắt hẳn chọn "Thoát".
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+
+from dichtat.platform.hotkey import hotkey_label
+
+
+def app_icon() -> QIcon:
+    """Biểu tượng vẽ bằng code (không cần file ảnh): ô xanh chữ "D"."""
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setBrush(QColor(28, 110, 190))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawRoundedRect(0, 0, size, size, size * 0.22, size * 0.22)
+        font = QFont()
+        font.setBold(True)
+        font.setPixelSize(int(size * 0.7))
+        p.setFont(font)
+        p.setPen(QColor(255, 255, 255))
+        p.drawText(pm.rect(), int(Qt.AlignmentFlag.AlignCenter), "D")
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
+class TrayIcon(QObject):
+    def __init__(
+        self,
+        controller,  # noqa: ANN001 - SnipController (tránh import vòng)
+        show_main: Callable[[], None],
+        open_settings: Callable[[], None],
+        quit_app: Callable[[], None],
+    ) -> None:
+        super().__init__()
+        self._controller = controller
+        self.icon = QSystemTrayIcon(app_icon())
+        self.icon.setToolTip("Dịch Tất")
+        menu = QMenu()
+        self.select_action = QAction("Chọn vùng để dịch", menu)
+        self.select_action.triggered.connect(controller.select_region)
+        self.window_action = QAction("Dịch cả cửa sổ game", menu)
+        self.window_action.setCheckable(True)
+        # Bấm từ menu thì cửa sổ đang chọn là khay/taskbar: đếm ngược để chuyển sang game.
+        self.window_action.triggered.connect(controller.set_window)
+        controller.window_toggled.connect(self._sync(self.window_action))
+        self.overlay_action = QAction("Hiện bản dịch đè lên chữ", menu)
+        self.overlay_action.setCheckable(True)
+        self.overlay_action.setChecked(controller.settings.show_overlay)
+        self.overlay_action.triggered.connect(controller.set_overlay)
+        controller.overlay_toggled.connect(self._sync(self.overlay_action))
+        settings_action = QAction("Cài đặt...", menu)
+        settings_action.triggered.connect(open_settings)
+        show_action = QAction("Mở cửa sổ Dịch Tất", menu)
+        show_action.triggered.connect(show_main)
+        quit_action = QAction("Thoát", menu)
+        quit_action.triggered.connect(quit_app)
+        for a in (self.select_action, self.window_action, self.overlay_action):
+            menu.addAction(a)
+        menu.addSeparator()
+        menu.addAction(settings_action)
+        menu.addAction(show_action)
+        menu.addSeparator()
+        menu.addAction(quit_action)
+        self.menu = menu
+        self.icon.setContextMenu(menu)
+        self.icon.activated.connect(
+            lambda reason: reason == QSystemTrayIcon.ActivationReason.Trigger and show_main()
+        )
+        self.refresh_labels()
+
+    def refresh_labels(self) -> None:
+        s = self._controller.settings
+        self.select_action.setText(f"Chọn vùng để dịch  ({hotkey_label(s.hotkey_select)})")
+        self.window_action.setText(f"Dịch cả cửa sổ game  ({hotkey_label(s.hotkey_window)})")
+        self.overlay_action.setText(f"Hiện bản dịch đè lên chữ  ({hotkey_label(s.hotkey_overlay)})")
+
+    def show(self) -> None:
+        self.icon.show()
+
+    def hide(self) -> None:
+        self.icon.hide()
+
+    def notify(self, text: str) -> None:
+        self.icon.showMessage("Dịch Tất", text, QSystemTrayIcon.MessageIcon.Information, 4000)
+
+    @staticmethod
+    def _sync(action: QAction):  # noqa: ANN205
+        def apply(on: bool) -> None:
+            if action.isChecked() != on:
+                action.blockSignals(True)
+                action.setChecked(on)
+                action.blockSignals(False)
+
+        return apply

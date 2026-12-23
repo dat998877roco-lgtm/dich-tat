@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -49,12 +50,14 @@ from dichtat.app.overlay_items import (
 )
 from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
+from dichtat.app.settings_dialog import SettingsDialog
+from dichtat.app.tray import TrayIcon, app_icon
 from dichtat.app.window_mode import FrameGrabber, MssGrabber, WindowApi, WindowScanner
 from dichtat.config import data_dir
 from dichtat.core.models import Rect
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
-from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey
+from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey, hotkey_label
 from dichtat.render.overlay import DisplayMode, OverlayItem, OverlayWindow
 from dichtat.render.screens import (
     QtScreen,
@@ -240,6 +243,7 @@ class SnipController(QObject):
         self._inflight_since: float | None = None  # đang đọc/dịch: chế độ theo dõi chờ
 
         self.overlay = OverlayWindow(mode=DisplayMode.REPLACE)
+        self._apply_view(settings)
         self._flash_token = 0
         self._watcher = ChangeWatcher()
         self._watch_timer = QTimer(self)
@@ -325,6 +329,39 @@ class SnipController(QObject):
         if lang and lang != self.settings.ocr_lang:
             self.settings.ocr_lang = lang
             self._persist()
+
+    def _apply_view(self, s: Settings) -> None:
+        try:
+            self.overlay.mode = DisplayMode(s.overlay_mode)
+        except ValueError:
+            self.overlay.mode = DisplayMode.REPLACE
+        self.overlay.opacity = max(0.3, min(1.0, s.overlay_opacity_pct / 100))
+        self.overlay.max_font_px = float(max(10, min(72, s.overlay_font_max_px)))
+        self.overlay.update()
+
+    def apply_settings(self, new: Settings) -> None:
+        """Áp dụng cài đặt mới ngay (từ cửa sổ Cài đặt). Phím tắt do cửa sổ chính đăng ký lại."""
+        old = self.settings
+        tr_fields = (
+            "translator",
+            "gemini_model",
+            "gemini_fallback_model",
+            "local_fallback",
+            "ollama_model",
+            "ollama_url",
+        )
+        tr_changed = any(getattr(old, f) != getattr(new, f) for f in tr_fields)
+        self.settings = new
+        self._apply_view(new)
+        self.window_scanner.gate.min_interval_s = new.window_min_call_ms / 1000
+        self._persist()
+        if tr_changed:
+            self.result.set_translator(new.translator)
+            self.reset_translators()
+            if self._window_on:  # luồng dịch cả cửa sổ giữ bộ dịch cũ: khởi động lại
+                hwnd = self.window_scanner.hwnd
+                self.window_scanner.start(hwnd, new.ocr_lang, new.translator)
+        self.status.emit("Đã lưu và áp dụng cài đặt")
 
     def reset_translators(self) -> None:
         """Sau khi nhập key mới hoặc đổi model."""
@@ -704,25 +741,42 @@ class SnipController(QObject):
 # ----------------------------------------------------------------- cửa sổ chính
 
 
+HOTKEY_FIELDS = (
+    "hotkey_select",
+    "hotkey_repeat",
+    "hotkey_overlay",
+    "hotkey_watch",
+    "hotkey_window",
+)
+
+
 class MainWindow(QWidget):
-    def __init__(self, controller: SnipController, hotkey_errors: list[str], langs: list[str]):
+    def __init__(
+        self,
+        controller: SnipController,
+        hotkey_errors: list[str],
+        langs: list[str],
+        hotkeys: GlobalHotkeys | None = None,
+    ):
         super().__init__()
         self.setWindowTitle("Dịch Tất (bản chạy thử)")
+        self.setWindowIcon(app_icon())
         s = controller.settings
         self._controller = controller
+        self._hotkeys = hotkeys
+        self.tray: TrayIcon | None = None
+        self._quitting = False
+        self._tray_hint_shown = False
+        self._settings_dlg: SettingsDialog | None = None
 
-        self.overlay_box = QCheckBox(
-            f"Hiện bản dịch đè lên chữ  ({format_hotkey(s.hotkey_overlay)})"
-        )
+        self.overlay_box = QCheckBox()
         self.overlay_box.setChecked(s.show_overlay)
         self.overlay_box.toggled.connect(controller.set_overlay)
         controller.overlay_toggled.connect(self._sync(self.overlay_box))
-        self.watch_box = QCheckBox(f"Tự đọc lại khi chữ đổi  ({format_hotkey(s.hotkey_watch)})")
+        self.watch_box = QCheckBox()
         self.watch_box.toggled.connect(controller.set_watch)
         controller.watch_toggled.connect(self._sync(self.watch_box))
-        self.game_box = QCheckBox(
-            f"Tự dịch cả cửa sổ game, không cần khoanh vùng  ({format_hotkey(s.hotkey_window)})"
-        )
+        self.game_box = QCheckBox()
         self.game_box.setToolTip(
             "Bấm phím tắt khi đang ở trong game. Bấm ô này thì app đợi 3 giây "
             "để anh chuyển sang cửa sổ game."
@@ -733,10 +787,10 @@ class MainWindow(QWidget):
         self.window_box.setChecked(s.show_result_window)
         self.window_box.toggled.connect(controller.set_show_result_window)
 
-        sel_btn = QPushButton(f"Chọn vùng  ({format_hotkey(s.hotkey_select)})")
-        rep_btn = QPushButton(f"Đọc lại vùng cũ  ({format_hotkey(s.hotkey_repeat)})")
-        sel_btn.clicked.connect(controller.select_region)
-        rep_btn.clicked.connect(controller.repeat_region)
+        self.sel_btn = QPushButton()
+        self.rep_btn = QPushButton()
+        self.sel_btn.clicked.connect(controller.select_region)
+        self.rep_btn.clicked.connect(controller.repeat_region)
 
         self.lang_box = QComboBox()
         if s.ocr_lang not in langs:
@@ -754,6 +808,9 @@ class MainWindow(QWidget):
         key_row = QHBoxLayout()
         key_row.addWidget(self.key_label, 1)
         key_row.addWidget(key_btn)
+        settings_btn = QPushButton("Cài đặt...")
+        settings_btn.setToolTip("Bộ dịch, model, phím tắt, cỡ chữ, độ trong của bản dịch")
+        settings_btn.clicked.connect(self.open_settings)
 
         lang_row = QHBoxLayout()
         lang_row.addWidget(QLabel("Ngôn ngữ chữ cần đọc:"))
@@ -764,19 +821,20 @@ class MainWindow(QWidget):
         controller.status.connect(self.status.setText)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(sel_btn)
-        layout.addWidget(rep_btn)
+        layout.addWidget(self.sel_btn)
+        layout.addWidget(self.rep_btn)
         layout.addWidget(self.overlay_box)
         layout.addWidget(self.watch_box)
         layout.addWidget(self.game_box)
         layout.addWidget(self.window_box)
         layout.addLayout(lang_row)
         layout.addLayout(key_row)
-        for err in hotkey_errors:
-            warn = QLabel(err)
-            warn.setWordWrap(True)
-            warn.setStyleSheet("color: #c0392b")
-            layout.addWidget(warn)
+        layout.addWidget(settings_btn)
+        self.hotkey_warn = QLabel()
+        self.hotkey_warn.setWordWrap(True)
+        self.hotkey_warn.setStyleSheet("color: #c0392b")
+        layout.addWidget(self.hotkey_warn)
+        self._show_hotkey_errors(hotkey_errors)
         hint = QLabel(
             "Game cần chạy ở chế độ cửa sổ hoặc cửa sổ không viền. "
             "Chế độ toàn màn hình độc quyền sẽ che màn chọn vùng."
@@ -785,7 +843,78 @@ class MainWindow(QWidget):
         hint.setStyleSheet("color: gray")
         layout.addWidget(hint)
         layout.addWidget(self.status)
+        self.refresh_labels()
         self.resize(380, 0)
+
+    # ----- nhãn có phím tắt -----
+    def refresh_labels(self) -> None:
+        s = self._controller.settings
+        self.sel_btn.setText(f"Chọn vùng  ({hotkey_label(s.hotkey_select)})")
+        self.rep_btn.setText(f"Đọc lại vùng cũ  ({hotkey_label(s.hotkey_repeat)})")
+        self.overlay_box.setText(f"Hiện bản dịch đè lên chữ  ({hotkey_label(s.hotkey_overlay)})")
+        self.watch_box.setText(f"Tự đọc lại khi chữ đổi  ({hotkey_label(s.hotkey_watch)})")
+        self.game_box.setText(
+            f"Tự dịch cả cửa sổ game, không cần khoanh vùng  ({hotkey_label(s.hotkey_window)})"
+        )
+        if self.tray is not None:
+            self.tray.refresh_labels()
+
+    def _show_hotkey_errors(self, errors: list[str]) -> None:
+        self.hotkey_warn.setText("\n".join(errors))
+        self.hotkey_warn.setVisible(bool(errors))
+
+    # ----- cài đặt -----
+    def open_settings(self) -> None:
+        if self._settings_dlg is not None:  # đang mở (vd bấm từ khay lần nữa): đưa lên trước
+            self._settings_dlg.raise_()
+            self._settings_dlg.activateWindow()
+            return
+        s = self._controller.settings
+
+        def list_local_models() -> list[str]:
+            from dichtat.engines.translate.ollama import OllamaTranslator
+
+            return OllamaTranslator(model=s.ollama_model, base_url=s.ollama_url).available_models()
+
+        dlg = SettingsDialog(s, self, list_local_models=list_local_models)
+        self._settings_dlg = dlg
+        try:
+            accepted = dlg.exec()
+        finally:
+            self._settings_dlg = None
+        new = dlg.result_settings()
+        if accepted and new is not None:
+            self.apply_settings(new)
+
+    def apply_settings(self, new: Settings) -> list[str]:
+        """Áp dụng cài đặt; đăng ký lại phím tắt nếu đổi. Trả về lỗi phím tắt (nếu có)."""
+        old = self._controller.settings
+        self._controller.apply_settings(new)
+        errors: list[str] = []
+        if self._hotkeys is not None and any(
+            getattr(old, f) != getattr(new, f) for f in HOTKEY_FIELDS
+        ):
+            self._hotkeys.unregister_all()
+            errors = register_hotkeys(self._hotkeys, new)
+            for e in errors:
+                log.warning(e)
+            self._show_hotkey_errors(errors)
+        self.refresh_labels()
+        return errors
+
+    # ----- khay hệ thống -----
+    def attach_tray(self, tray: TrayIcon) -> None:
+        self.tray = tray
+        tray.refresh_labels()
+
+    def show_main(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_app(self) -> None:
+        self._quitting = True
+        QApplication.instance().quit()
 
     @staticmethod
     def _sync(box: QCheckBox):  # noqa: ANN205
@@ -808,6 +937,17 @@ class MainWindow(QWidget):
         exclude_widget_from_capture(self)
 
     def closeEvent(self, event) -> None:  # noqa: ANN001, N802
+        if self.tray is not None and not self._quitting:
+            # Có khay: đóng cửa sổ chỉ thu xuống khay, phím tắt vẫn chạy.
+            event.ignore()
+            self.hide()
+            if not self._tray_hint_shown:
+                self._tray_hint_shown = True
+                self.tray.notify(
+                    "Dịch Tất vẫn chạy ở khay hệ thống, phím tắt vẫn dùng được. "
+                    "Bấm chuột phải vào biểu tượng để thoát."
+                )
+            return
         QApplication.instance().quit()
         super().closeEvent(event)
 
@@ -882,7 +1022,20 @@ def main(argv: list[str] | None = None) -> int:
     for e in errors:
         log.warning(e)
 
-    win = MainWindow(controller, errors, available_ocr_langs())
+    app.setWindowIcon(app_icon())
+    win = MainWindow(controller, errors, available_ocr_langs(), hotkeys)
+    if QSystemTrayIcon.isSystemTrayAvailable():
+        tray = TrayIcon(
+            controller,
+            show_main=win.show_main,
+            open_settings=win.open_settings,
+            quit_app=win.quit_app,
+        )
+        win.attach_tray(tray)
+        tray.show()
+        app.setQuitOnLastWindowClosed(False)
+    else:
+        log.info("Không có khay hệ thống: đóng cửa sổ chính là thoát app")
     win.show()
 
     def _cleanup() -> None:

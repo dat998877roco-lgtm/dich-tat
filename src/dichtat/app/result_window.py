@@ -158,6 +158,14 @@ class ResultWindow(QWidget):
         return self.translator_box.currentData()
 
     # ----- nội bộ -----
+    def set_translator(self, code: str) -> None:
+        """Đổi lựa chọn bộ dịch từ bên ngoài (cửa sổ Cài đặt), không phát lại signal."""
+        i = self.translator_box.findData(code)
+        if i >= 0 and i != self.translator_box.currentIndex():
+            self.translator_box.blockSignals(True)
+            self.translator_box.setCurrentIndex(i)
+            self.translator_box.blockSignals(False)
+
     def _set_busy(self, busy: bool) -> None:
         self.reread_btn.setEnabled(not busy)
         self.translate_btn.setEnabled(not busy)

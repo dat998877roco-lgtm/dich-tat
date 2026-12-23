@@ -51,14 +51,16 @@ MIN_FONT_PX = 9.0
 PADDING = 2.0
 
 
-def fit_font(base: QFont, text: str, width: float, height: float) -> tuple[QFont, float]:
+def fit_font(
+    base: QFont, text: str, width: float, height: float, max_px: float = 48.0
+) -> tuple[QFont, float]:
     """Cỡ chữ lớn nhất để text (tự xuống dòng) vừa khung. Trả về (font, chiều cao cần).
 
     Nếu ở cỡ nhỏ nhất vẫn không vừa, trả về chiều cao thật cần dùng (lớn hơn khung).
     """
     flags = int(Qt.TextFlag.TextWordWrap)
     inner_w = max(1.0, width - 2 * PADDING)
-    size = max(MIN_FONT_PX, min(height * 0.8, 48.0))
+    size = max(MIN_FONT_PX, min(height * 0.8, max_px))
     font = QFont(base)
     while True:
         font.setPixelSize(int(size))
@@ -79,6 +81,7 @@ class OverlayWindow(QWidget):
         self._items: list[OverlayItem] = []
         self.mode = mode
         self.opacity = max(0.1, min(1.0, opacity))
+        self.max_font_px = 48.0
         self.base_font = QFont("Segoe UI" if sys.platform == "win32" else "DejaVu Sans")
         self.items_changed.connect(self.set_items)
         self.capture_excluded: bool | None = None
@@ -105,10 +108,12 @@ class OverlayWindow(QWidget):
             if not item.text:
                 continue
             if self.mode is DisplayMode.REPLACE:
-                font, needed = fit_font(self.base_font, item.text, item.w, item.h)
+                font, needed = fit_font(self.base_font, item.text, item.w, item.h, self.max_font_px)
                 box = QRectF(item.x, item.y, item.w, max(item.h, needed))
             else:
-                font, needed = fit_font(self.base_font, item.text, item.w, max(item.h, 16.0))
+                font, needed = fit_font(
+                    self.base_font, item.text, item.w, max(item.h, 16.0), self.max_font_px
+                )
                 box = QRectF(item.x, item.y + item.h + 2, item.w, needed)
             bg = QColor(*item.bg)
             bg.setAlphaF(self.opacity)

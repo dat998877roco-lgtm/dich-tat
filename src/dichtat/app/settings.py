@@ -26,6 +26,9 @@ class Settings:
     hotkey_watch: str = "Ctrl+Alt+W"  # bật/tắt tự đọc lại khi chữ đổi
     hotkey_window: str = "Ctrl+Alt+G"  # bật/tắt dịch cả cửa sổ game đang mở
     show_overlay: bool = True
+    overlay_mode: str = "replace"  # "replace" (che chữ gốc) | "bilingual" (dưới chữ gốc)
+    overlay_opacity_pct: int = 92  # độ đậm của nền bản dịch
+    overlay_font_max_px: int = 48  # chữ tự co cho vừa khung, không lớn hơn cỡ này
     show_result_window: bool = False
     watch_interval_ms: int = 700
     window_interval_ms: int = 800  # nhịp quét cửa sổ game
