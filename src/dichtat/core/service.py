@@ -41,6 +41,9 @@ def _display(source: str, raw: str) -> str | None:
 
 
 class TranslationService:
+    # Dịch lại riêng tối đa chừng này dòng bị bỏ sót mỗi lô (giữ lượt gọi miễn phí của Gemini).
+    MAX_SINGLE_RETRIES = 3
+
     def __init__(
         self,
         translator: Translator,
@@ -126,7 +129,7 @@ class TranslationService:
             if dropped and len(batch) > 1:
                 # Model (nhất là model nhỏ trên máy) đôi khi bỏ sót một dòng trong lô: dịch lại
                 # riêng từng dòng đó một lần, thay vì để khung trống.
-                for seg in dropped:
+                for seg in dropped[: self.MAX_SINGLE_RETRIES]:
                     try:
                         again = self._translator.translate([seg], ctx)
                     except TranslationError as e:
