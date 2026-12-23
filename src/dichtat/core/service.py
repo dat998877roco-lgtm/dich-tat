@@ -14,7 +14,7 @@ import logging
 from collections.abc import Sequence
 
 from dichtat.context.cache_key import make_cache_key
-from dichtat.context.normalize import clean_display_text, normalize_text
+from dichtat.context.normalize import clean_display_text, fix_vi_spelling, normalize_text
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.core.models import Segment, Translation, TranslationContext
 from dichtat.engines.translate.base import Translator
@@ -77,7 +77,10 @@ class TranslationService:
                 self.stats["cache_hits"] += 1
                 results.append(
                     Translation(
-                        seg.region_id, seg.version, clean_display_text(cached), from_cache=True
+                        seg.region_id,
+                        seg.version,
+                        fix_vi_spelling(clean_display_text(cached)),
+                        from_cache=True,
                     )
                 )
                 continue
@@ -107,7 +110,7 @@ class TranslationService:
                     self.stats["missing"] += 1
                     log.warning("Model bỏ sót đoạn region_id=%s", seg.region_id)
                     continue
-                text = clean_display_text(raw)
+                text = fix_vi_spelling(clean_display_text(raw))
                 translated_by_norm[normalize_text(seg.text)] = text
                 if not cacheable:
                     continue

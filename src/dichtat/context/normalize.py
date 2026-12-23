@@ -34,6 +34,52 @@ def clean_display_text(text: str) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
+# Lỗi dấu hỏi/ngã model hay mắc trong cụm từ cố định (gặp khi chấm bản dịch 24/12: "đàn gãy
+# tai trâu"). Chỉ gồm cụm sai không bao giờ đúng trong tiếng Việt, so khớp nguyên cụm.
+_VI_SPELLING = {
+    "đàn gãy tai trâu": "đàn gảy tai trâu",
+    "suy nghỉ": "suy nghĩ",
+    "ngẫm nghỉ": "ngẫm nghĩ",
+    "nghỉ ngợi": "nghĩ ngợi",
+    "nghĩ ngơi": "nghỉ ngơi",
+    "sẳn sàng": "sẵn sàng",
+    "sẳn lòng": "sẵn lòng",
+    "rỏ ràng": "rõ ràng",
+    "kỷ lưỡng": "kỹ lưỡng",
+    "dử dội": "dữ dội",
+    "mãi mải": "mãi mãi",
+    "mải mãi": "mãi mãi",
+    "mải mải": "mãi mãi",
+    "bỡ ngở": "bỡ ngỡ",
+    "bở ngỡ": "bỡ ngỡ",
+    "lỗ mảng": "lỗ mãng",
+    "dổ dành": "dỗ dành",
+    "vĩnh viển": "vĩnh viễn",
+    "giử gìn": "giữ gìn",
+    "sữa chữa": "sửa chữa",
+    "sửa chửa": "sửa chữa",
+}
+_VI_SPELLING_RE = re.compile(
+    r"(?<!\w)("
+    + "|".join(re.escape(k) for k in sorted(_VI_SPELLING, key=len, reverse=True))
+    + r")(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def fix_vi_spelling(text: str) -> str:
+    """Sửa vài lỗi chính tả hỏi/ngã chắc chắn sai, giữ kiểu viết hoa của chữ gốc."""
+
+    def repl(m: re.Match[str]) -> str:
+        found = m.group(0)
+        right = _VI_SPELLING[found.lower()]
+        if found.isupper():
+            return right.upper()
+        return right[0].upper() + right[1:] if found[0].isupper() else right
+
+    return _VI_SPELLING_RE.sub(repl, text)
+
+
 # Số chú thích kiểu Wikipedia "[1]", "[12]" và dạng OCR đọc nhầm "[l", "[I]".
 # Không đụng tới "[E]", "[Space]"... vì game dùng để chỉ phím bấm.
 # Số chú thích kiểu Wikipedia: [1], [12], OCR đọc sai thành [l / [I], ngoặc toàn

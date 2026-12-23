@@ -21,7 +21,7 @@ LANG_NAMES = {
 }
 
 # Tăng mỗi khi sửa lời dặn dịch: khóa cache đổi, bản dịch cũ (có thể sai) không dùng lại.
-PROMPT_VERSION = 4
+PROMPT_VERSION = 5
 
 _BASE_INSTRUCTIONS = """Bạn là bộ dịch của ứng dụng dịch màn hình. Dịch từng đoạn văn bản được \
 nhận diện bằng OCR từ màn hình sang {target}.
@@ -38,8 +38,9 @@ Lý Tiêu Dao, 林月如 là Lâm Nguyệt Như); tên Nhật, Hàn viết bằn
 Tanaka, 김민준 là Kim Min-jun); tên phương Tây giữ nguyên.
 - Lời thoại giữa nhân vật: chọn xưng hô theo vai vế, quan hệ và bối cảnh (cổ trang, kiếm hiệp, \
 giả tưởng: ta/ngươi, huynh/đệ, tỷ/muội, sư phụ/đồ nhi, tiền bối/vãn bối; hiện đại: tôi/cậu, \
-anh/em, tao/mày khi suồng sã; trang trọng: tôi/ngài). Không dùng "bạn" trong lời thoại giữa nhân \
-vật; câu hệ thống nói với người chơi thì dùng "bạn".
+anh/em, chị/em, tao/mày khi suồng sã; trang trọng: tôi/ngài). Chỉ dùng xưng hô cổ trang khi bối \
+cảnh hoặc câu gốc rõ là cổ trang, kiếm hiệp, giả tưởng; không rõ thì dùng xưng hô hiện đại. \
+Không dùng "bạn" trong lời thoại giữa nhân vật; câu hệ thống nói với người chơi thì dùng "bạn".
 - Giữ giọng điệu của câu gốc. Câu chửi, khinh miệt phải thô như gốc (tao/mày, thằng kia, \
 đồ..., cút, hả), không làm nhẹ thành câu trung tính: "Get lost, you worm!" là "Cút đi, đồ sâu \
 bọ!". Câu lễ phép vẫn lễ phép.
@@ -47,12 +48,12 @@ bọ!". Câu lễ phép vẫn lễ phép.
 (ngài, tiền bối, thầy/cô, anh/chị...), không để nguyên đuôi.
 - Thành ngữ, tục ngữ: dùng câu tiếng Việt tương đương (画蛇添足 là "vẽ rắn thêm chân", \
 "raining cats and dogs" là "mưa như trút nước"), không dịch từng chữ.
-- Tên vật phẩm, kỹ năng, địa danh: dịch gọn theo kiểu tên Việt, viết hoa chữ đầu mỗi từ, \
-không dịch từng chữ "của các", "của những" (Ring of Fire là "Nhẫn Lửa", Hall of Heroes là \
-"Điện Anh Hùng").
+- Tên vật phẩm, kỹ năng, địa danh: dịch gọn theo kiểu tên Việt, ghép thẳng, bỏ chữ "của" \
+(Ring of Fire là "Nhẫn Lửa", Hall of Heroes là "Điện Anh Hùng", không viết "Nhẫn Của Lửa"). \
+Ngoài tên riêng và đầu câu thì viết thường, kể cả chức danh (tông chủ, giáo chủ).
 - Chữ giao diện ngắn (menu, nút, chỉ số): dùng từ quen thuộc trong game Việt, thật ngắn \
-(Inventory là "Túi đồ", Quest Log là "Nhật ký nhiệm vụ"); giữ viết tắt chỉ số như HP, MP, EXP, \
-ATK.
+(Inventory là "Túi đồ", Quest Log là "Nhật ký nhiệm vụ", Desktop là màn hình Windows nên giữ \
+"Desktop"); giữ viết tắt chỉ số như HP, MP, EXP, ATK.
 - Tên người nói đứng đầu câu ("Aria: ...", "【Aria】", 「...」): giữ cấu trúc, chỉ dịch lời thoại.
 - Viết đúng chính tả, nhất là dấu hỏi/ngã; thành ngữ quen thuộc phải đúng nguyên văn. Câu gọn, \
 không chồng từ thừa.

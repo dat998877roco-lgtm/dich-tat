@@ -231,3 +231,46 @@ def test_draw_text_layer_matches_direct_drawing(qapp, need_fonts, dpr):
         a = np.nonzero((layered[:, 0::4] > 100).any(axis=axis))[0]
         b = np.nonzero((direct[:, 0::4] > 100).any(axis=axis))[0]
         assert abs(a[0] - b[0]) <= 1 and abs(a[-1] - b[-1]) <= 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "fixed"),
+    [
+        (
+            "Ngươi làm vậy chẳng khác nào đàn gãy tai trâu.",
+            "Ngươi làm vậy chẳng khác nào đàn gảy tai trâu.",
+        ),
+        ("Suy nghỉ kỹ đi!", "Suy nghĩ kỹ đi!"),
+        ("SẲN SÀNG CHIẾN ĐẤU", "SẴN SÀNG CHIẾN ĐẤU"),
+        (
+            "Hãy nghĩ ngơi một chút, rồi sữa chữa áo giáp.",
+            "Hãy nghỉ ngơi một chút, rồi sửa chữa áo giáp.",
+        ),
+        ("Chim sẻ ăn sữa chua, cành cây gãy.", "Chim sẻ ăn sữa chua, cành cây gãy."),  # đúng: giữ
+        ("nghỉ ngơi và suy nghĩ", "nghỉ ngơi và suy nghĩ"),
+        ("", ""),
+    ],
+)
+def test_fix_vi_spelling(raw, fixed):
+    from dichtat.context.normalize import fix_vi_spelling
+
+    assert fix_vi_spelling(raw) == fixed
+
+
+def test_service_fixes_spelling_in_model_output_and_old_cache(db):
+    from dichtat.core.models import Segment, TranslationContext
+    from dichtat.core.service import TranslationService
+
+    class Fixed:
+        model_id = "fixed"
+
+        def translate(self, segments, ctx):
+            return {s.region_id: "Đúng là đàn gãy tai trâu" for s in segments}
+
+    svc = TranslationService(Fixed(), db)
+    ctx = TranslationContext()
+    out = svc.translate([Segment(1, 1, "对牛弹琴")], ctx)
+    assert out[0].text == "Đúng là đàn gảy tai trâu"
+    db.cache_put(svc._key("老兄", ctx), "老兄", "Suy nghỉ đi", "fixed")  # bản dịch cũ đã lưu
+    hits, _ = svc.lookup([Segment(2, 1, "老兄")], ctx)
+    assert hits[0].text == "Suy nghĩ đi"
