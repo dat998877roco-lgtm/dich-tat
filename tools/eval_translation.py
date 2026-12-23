@@ -202,6 +202,7 @@ CASES = [
                             "tỏa sáng",
                             "toả sáng",
                             "cố lên",
+                            "cố gắng lên",
                             "diễn tốt",
                             "diễn thật tốt",
                             "diễn thật hay",

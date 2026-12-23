@@ -241,6 +241,10 @@ def test_draw_text_layer_matches_direct_drawing(qapp, need_fonts, dpr):
             "Ngươi làm vậy chẳng khác nào đàn gảy tai trâu.",
         ),
         ("Suy nghỉ kỹ đi!", "Suy nghĩ kỹ đi!"),
+        (
+            "Chiêu này quả là một tên trúng hai đích.",
+            "Chiêu này quả là một mũi tên trúng hai đích.",
+        ),
         ("SẲN SÀNG CHIẾN ĐẤU", "SẴN SÀNG CHIẾN ĐẤU"),
         (
             "Hãy nghĩ ngơi một chút, rồi sữa chữa áo giáp.",

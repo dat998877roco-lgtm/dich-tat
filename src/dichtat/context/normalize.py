@@ -34,10 +34,12 @@ def clean_display_text(text: str) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
-# Lỗi dấu hỏi/ngã model hay mắc trong cụm từ cố định (gặp khi chấm bản dịch 24/12: "đàn gãy
-# tai trâu"). Chỉ gồm cụm sai không bao giờ đúng trong tiếng Việt, so khớp nguyên cụm.
+# Lỗi model hay mắc trong cụm từ cố định (gặp khi chấm bản dịch 24/12: "đàn gãy tai trâu",
+# "một tên trúng hai đích"), chủ yếu dấu hỏi/ngã. Chỉ gồm cụm sai không bao giờ đúng trong
+# tiếng Việt, so khớp nguyên cụm.
 _VI_SPELLING = {
     "đàn gãy tai trâu": "đàn gảy tai trâu",
+    "một tên trúng hai đích": "một mũi tên trúng hai đích",
     "suy nghỉ": "suy nghĩ",
     "ngẫm nghỉ": "ngẫm nghĩ",
     "nghỉ ngợi": "nghĩ ngợi",
