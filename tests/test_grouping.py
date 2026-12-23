@@ -29,10 +29,11 @@ def test_title_and_body_with_different_heights_are_split():
     assert len(group_lines(lines)) == 2
 
 
-def test_join_cjk_without_spaces_and_dehyphenate():
+def test_join_cjk_without_spaces_and_keep_line_end_hyphen():
     assert join_lines(["你好", "世界"]) == "你好世界"
     assert join_lines(["こんにちは", "世界"], lang="ja") == "こんにちは世界"
-    assert join_lines(["transla-", "tion works"]) == "translation works"
+    assert join_lines(["real-", "time combat"]) == "real-time combat"
+    assert join_lines(["a -", "b"]) == "a - b"
     assert join_lines(["  ", ""]) == ""
 
 

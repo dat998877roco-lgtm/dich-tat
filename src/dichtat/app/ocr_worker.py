@@ -13,11 +13,12 @@ import queue
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
+from dichtat.context.normalize import strip_footnotes
 from dichtat.core.grouping import group_lines
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
@@ -40,6 +41,7 @@ class OcrResult:
     ms: float
     block_rects: tuple[Rect, ...] = ()  # toạ độ trong ảnh vùng chọn (pixel vật lý)
     block_colors: tuple[tuple[RGB, RGB], ...] = ()  # (nền, chữ) cho lớp phủ
+    upscaled: bool = False  # đã đọc lại ở ảnh phóng to 2x
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,30 +85,33 @@ def _char_count(lines: list[OcrLine]) -> int:
     return sum(len(ln.text.strip()) for ln in lines)
 
 
-def recognize_adaptive(engine: OcrEngine, image: np.ndarray, lang: str | None) -> list[OcrLine]:
+def recognize_adaptive(
+    engine: OcrEngine, image: np.ndarray, lang: str | None
+) -> tuple[list[OcrLine], bool]:
     """OCR một lần; nếu chữ nhỏ (chữ game thường 12-16 px) thì đọc lại ở ảnh phóng to 2x.
 
     Giữ kết quả đọc được nhiều ký tự hơn. Toạ độ luôn theo ảnh gốc.
+    Trả về (các dòng, có dùng ảnh phóng to hay không).
     """
     lines = engine.recognize(image, lang)
     heights = sorted(ln.rect.h for ln in lines)
     small = not heights or heights[len(heights) // 2] < SMALL_LINE_PX
     if not small or max(image.shape[:2]) * 2 > 8000:
-        return lines
+        return lines, False
     big = np.repeat(np.repeat(image, 2, axis=0), 2, axis=1)
     try:
         big_lines = engine.recognize(big, lang)
     except Exception:  # noqa: BLE001 - lần đọc thêm lỗi thì giữ kết quả lần đầu
         log.exception("OCR ảnh phóng to lỗi")
-        return lines
+        return lines, False
     if _char_count(big_lines) <= _char_count(lines):
-        return lines
+        return lines, False
     out = []
     for ln in big_lines:
         r = ln.rect
         rect = Rect(r.x // 2, r.y // 2, max(1, r.w // 2), max(1, r.h // 2))
         out.append(OcrLine(ln.text, rect, ln.confidence, ln.lang))
-    return out
+    return out, True
 
 
 def split_paragraphs(text: str) -> list[str]:
@@ -142,9 +147,20 @@ class OcrWorker(QObject):
                 self._engine = self._ocr_factory(lang)
                 self._engine_lang = lang
             t0 = time.perf_counter()
-            lines = recognize_adaptive(self._engine, image, lang)
+            lines, upscaled = recognize_adaptive(self._engine, image, lang)
             ms = (time.perf_counter() - t0) * 1000
-            self.ocr_done.emit(req_id, lines_to_result(lines, lang, ms, image))
+            result = lines_to_result(lines, lang, ms, image)
+            if upscaled:
+                result = replace(result, upscaled=True)
+            log.info(
+                "OCR %dx%d: %d dòng, %.0f ms%s",
+                image.shape[1],
+                image.shape[0],
+                result.line_count,
+                ms,
+                " (đọc lại ở ảnh 2x)" if upscaled else "",
+            )
+            self.ocr_done.emit(req_id, result)
         except Exception as e:  # noqa: BLE001 - báo mọi lỗi lên giao diện
             log.exception("OCR lỗi")
             self.ocr_failed.emit(req_id, str(e) or type(e).__name__)
@@ -167,7 +183,8 @@ class OcrWorker(QObject):
     def translate(self, req_id: int, text: str, lang: str, translator: str) -> None:
         try:
             service = self._service(translator)
-            paragraphs = split_paragraphs(text)
+            paragraphs = [strip_footnotes(p) for p in split_paragraphs(text)]
+            paragraphs = [p for p in paragraphs if p]
             if not paragraphs:
                 self.translate_done.emit(req_id, TranslateResult("", 0, 0, 0, 0.0, translator))
                 return
@@ -176,6 +193,13 @@ class OcrWorker(QObject):
             t0 = time.perf_counter()
             results = {t.region_id: t for t in service.translate(segments, ctx)}
             ms = (time.perf_counter() - t0) * 1000
+            log.info(
+                "Dịch %d đoạn bằng %s: %.0f ms, %d từ bộ nhớ",
+                len(paragraphs),
+                translator,
+                ms,
+                sum(1 for t in results.values() if t.from_cache),
+            )
             missing_text = "(chưa dịch được đoạn này)"
             parts = tuple(
                 results[i].text if i in results else missing_text for i in range(len(paragraphs))

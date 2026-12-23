@@ -42,8 +42,10 @@ def join_lines(lines: Sequence[str], lang: str | None = None) -> str:
         if no_space or (_is_cjk_char(out[-1]) and _is_cjk_char(part[0])):
             out += part
         elif out.endswith("-") and not out.endswith(" -"):
-            # Từ bị ngắt dòng bằng gạch nối: "transla-" + "tion" -> "translation"
-            out = out[:-1] + part
+            # Dòng kết thúc bằng gạch nối: nối liền và GIỮ gạch nối. Trình duyệt và game
+            # hầu như không tự ngắt từ, nên gạch cuối dòng thường là từ ghép thật
+            # ("real-" + "time" -> "real-time"); ngắt âm tiết hiếm gặp thì model vẫn hiểu.
+            out = out + part
         else:
             out += " " + part
     return out

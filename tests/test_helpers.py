@@ -67,3 +67,17 @@ class _W:
 def test_words_rect_scales_back():
     words = [_W(30, 60, 60, 30), _W(120, 60, 90, 36)]
     assert _words_rect(words, 3) == Rect(10, 20, 60, 12)
+
+
+def test_strip_footnotes():
+    from dichtat.context.normalize import strip_footnotes
+
+    assert strip_footnotes("games[l and use") == "games and use"
+    assert strip_footnotes("origins[1] in tabletop[12].") == "origins in tabletop."
+    assert strip_footnotes("text [citation needed] here") == "text here"
+    assert (
+        strip_footnotes("Press [E] to talk, [Space] to skip")
+        == "Press [E] to talk, [Space] to skip"
+    )
+    assert strip_footnotes("Level [10] boss") == "Level boss"
+    assert strip_footnotes("no change") == "no change"

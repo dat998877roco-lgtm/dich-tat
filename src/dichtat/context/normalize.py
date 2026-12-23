@@ -16,3 +16,16 @@ def normalize_text(text: str) -> str:
     trong giao diện game.
     """
     return _WS.sub(" ", unicodedata.normalize("NFKC", text)).strip()
+
+
+# Số chú thích kiểu Wikipedia "[1]", "[12]" và dạng OCR đọc nhầm "[l", "[I]".
+# Không đụng tới "[E]", "[Space]"... vì game dùng để chỉ phím bấm.
+_FOOTNOTE = re.compile(
+    r"\[(?:\d{1,3}|[lI|]\d?|\d[lI|]|citation needed)\]?(?=[\s.,;:!?)\]]|$)", re.IGNORECASE
+)
+
+
+def strip_footnotes(text: str) -> str:
+    """Bỏ số chú thích trước khi dịch để chúng không bị chép vào bản dịch."""
+    out = _FOOTNOTE.sub("", text)
+    return re.sub(r"[ \t]{2,}", " ", out).strip() if out != text else text

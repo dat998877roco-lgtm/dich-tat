@@ -24,7 +24,8 @@ _BASE_INSTRUCTIONS = """Bạn là bộ dịch của ứng dụng dịch màn hì
 nhận diện bằng OCR từ màn hình sang {target}.
 
 Quy tắc:
-- Dịch tự nhiên, đúng ngữ cảnh {hint_or_default}; không dịch từng từ.
+- Dịch tự nhiên, đúng ngữ cảnh {hint_or_default}; không dịch từng từ. Viết như người \
+Việt viết, ví dụ "a defining feature" là "yếu tố đặc trưng", không phải "tính năng xác định".
 - Luôn dùng đúng bản dịch trong TỪ ĐIỂN khi thuật ngữ xuất hiện.
 - Giữ nguyên số, biến, mã, phím tắt, ký hiệu như {{0}}, %s, <b>.
 - Tên riêng không có trong từ điển: giữ nguyên dạng gốc (phiên âm Latinh nếu là chữ Trung/Nhật/Hàn).

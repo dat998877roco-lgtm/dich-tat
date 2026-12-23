@@ -449,7 +449,8 @@ def test_recognize_adaptive_upscales_small_text():
 
     ocr = SizeAwareOcr()
     img = np.zeros((60, 200, 4), dtype=np.uint8)
-    lines = recognize_adaptive(ocr, img, "en")
+    lines, upscaled = recognize_adaptive(ocr, img, "en")
+    assert upscaled
     assert ocr.shapes == [(60, 200), (120, 400)]
     assert [ln.text for ln in lines] == ["Quest accepted"]
     assert lines[0].rect == Rect(4, 4, 60, 12)  # toạ độ chia lại theo ảnh gốc
