@@ -44,6 +44,12 @@ def build_system_prompt(ctx: TranslationContext) -> str:
     target = LANG_NAMES.get(ctx.target_lang, ctx.target_lang)
     hint = ctx.content_hint.strip() or "nội dung trên màn hình"
     parts = [_BASE_INSTRUCTIONS.format(target=target, hint_or_default=hint)]
+    if ctx.address.strip():
+        # Chỉ thêm khi hồ sơ có: prompt mặc định giữ nguyên từng byte (cache cũ vẫn dùng được).
+        parts.append(
+            "XƯNG HÔ: dùng cách xưng hô sau cho lời thoại giữa các nhân vật, giữ thống nhất: "
+            + ctx.address.strip()
+        )
     if ctx.glossary:
         lines = [f"- {src} => {dst}" for src, dst in sorted(ctx.glossary.items())]
         parts.append("TỪ ĐIỂN (bắt buộc dùng):\n" + "\n".join(lines))

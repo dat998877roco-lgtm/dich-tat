@@ -41,6 +41,7 @@ class Settings:
     ollama_model: str = "gemma4:e2b"
     ollama_url: str = "http://127.0.0.1:11434"
     auto_translate: bool = True
+    profile: str = "auto"  # hồ sơ game: "auto" (theo file .exe), "none", hoặc tên hồ sơ
     last_region: Rect | None = field(default=None)
 
 

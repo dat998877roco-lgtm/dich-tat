@@ -19,6 +19,7 @@ import numpy as np
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from dichtat.context.normalize import strip_footnotes
+from dichtat.context.profiles import DEFAULT_GLOSSARY, DEFAULT_GLOSSARY_VERSION
 from dichtat.core.grouping import group_lines
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
@@ -80,8 +81,6 @@ def lines_to_result(
 
 # Từ điển mặc định cho thuật ngữ game model hay dịch sai (tìm được khi thử thật).
 # Đổi nội dung thì tăng version để không dùng lại bản dịch cũ trong bộ nhớ.
-DEFAULT_GLOSSARY = {"tabletop role-playing": "nhập vai trên bàn", "装备": "trang bị"}
-DEFAULT_GLOSSARY_VERSION = 2
 
 SMALL_LINE_PX = 18  # dòng thấp hơn mức này: đọc lại ở ảnh phóng to 2 lần
 
@@ -197,8 +196,15 @@ class OcrWorker(QObject):
         """Gọi khi đổi key hoặc model: lần dịch sau tạo bộ dịch mới."""
         self._services.clear()
 
-    @Slot(int, str, str, str)
-    def translate(self, req_id: int, text: str, lang: str, translator: str) -> None:
+    def translate(
+        self,
+        req_id: int,
+        text: str,
+        lang: str,
+        translator: str,
+        ctx: TranslationContext | None = None,
+    ) -> None:
+        """ctx: ngữ cảnh của hồ sơ game (từ điển, xưng hô). None = hồ sơ mặc định."""
         try:
             service = self._service(translator)
             paragraphs = [strip_footnotes(p) for p in split_paragraphs(text)]
@@ -207,11 +213,12 @@ class OcrWorker(QObject):
                 self.translate_done.emit(req_id, TranslateResult("", 0, 0, 0, 0.0, translator))
                 return
             segments = [Segment(i, 1, p) for i, p in enumerate(paragraphs)]
-            ctx = TranslationContext(
-                source_lang=lang or None,
-                glossary=DEFAULT_GLOSSARY,
-                glossary_version=DEFAULT_GLOSSARY_VERSION,
-            )
+            if ctx is None:
+                ctx = TranslationContext(
+                    source_lang=lang or None,
+                    glossary=DEFAULT_GLOSSARY,
+                    glossary_version=DEFAULT_GLOSSARY_VERSION,
+                )
             t0 = time.perf_counter()
             results = {t.region_id: t for t in service.translate(segments, ctx)}
             ms = (time.perf_counter() - t0) * 1000
@@ -278,8 +285,15 @@ class TranslateQueue:
         self._thread = threading.Thread(target=self._loop, name="translate", daemon=True)
         self._thread.start()
 
-    def submit(self, req_id: int, text: str, lang: str, translator: str) -> None:
-        self._q.put((req_id, text, lang, translator))
+    def submit(
+        self,
+        req_id: int,
+        text: str,
+        lang: str,
+        translator: str,
+        ctx: TranslationContext | None = None,
+    ) -> None:
+        self._q.put((req_id, text, lang, translator, ctx))
 
     def reset(self) -> None:
         self._q.put(self._RESET)

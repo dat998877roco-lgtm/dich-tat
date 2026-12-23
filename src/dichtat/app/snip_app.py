@@ -48,12 +48,21 @@ from dichtat.app.overlay_items import (
     frame_signature,
     items_for_regions,
 )
+from dichtat.app.profile_dialog import ProfileDialog
 from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
 from dichtat.app.settings_dialog import SettingsDialog
 from dichtat.app.tray import TrayIcon, app_icon
 from dichtat.app.window_mode import FrameGrabber, MssGrabber, WindowApi, WindowScanner
 from dichtat.config import data_dir
+from dichtat.context.profiles import (
+    DEFAULT_PROFILE_NAME,
+    PROFILE_AUTO,
+    PROFILE_NONE,
+    GameProfile,
+    ProfileStore,
+    resolve_profile,
+)
 from dichtat.core.models import Rect
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
@@ -226,10 +235,14 @@ class SnipController(QObject):
         window_api: WindowApi | None = None,
         window_grab_factory: Callable[[], FrameGrabber] = MssGrabber,
         window_countdown_ms: int = 3000,
+        profile_store: ProfileStore | None = None,
     ) -> None:
         super().__init__()
         self._app = app
         self.settings = settings
+        self.profiles = profile_store or ProfileStore(data_dir() / "profiles")
+        self._source_hwnd = 0  # cửa sổ game lúc bấm phím chọn vùng (để chọn hồ sơ)
+        self._last_profile = ""
         self._grabber = grabber
         self._screen_maps = screen_maps or (lambda: current_screen_maps(app))
         self._save = save
@@ -301,6 +314,7 @@ class SnipController(QObject):
         if self.selector.active:
             return
         self.stop_window()
+        self._remember_game_window()
         try:
             shot, origin = self._grabber.grab_all()
             maps = self._screen_maps()
@@ -317,6 +331,7 @@ class SnipController(QObject):
             self.status.emit("Chưa có vùng nào. Bấm chọn vùng trước.")
             return
         self.stop_window()
+        self._remember_game_window()
         try:
             image = self._grabber.grab(self._region)
         except Exception as e:  # noqa: BLE001
@@ -324,6 +339,57 @@ class SnipController(QObject):
             self.status.emit(f"Không chụp được vùng cũ: {e}")
             return
         self._run_ocr(self._region, image)
+
+    # ----- hồ sơ game -----
+    def _remember_game_window(self) -> None:
+        """Ghi lại cửa sổ đang được chọn (game) để chọn hồ sơ. Bỏ qua cửa sổ của chính app."""
+        try:
+            api = self.window_scanner.api
+            hwnd = api.foreground_window()
+            if hwnd and not api.is_own(hwnd):
+                self._source_hwnd = hwnd
+        except Exception as e:  # noqa: BLE001 - không phải Windows, cửa sổ vừa đóng...
+            log.debug("Không đọc được cửa sổ đang chọn: %s", e)
+
+    def game_exe(self, hwnd: int | None = None) -> str:
+        """Tên file .exe của game gần nhất (cửa sổ lúc chọn vùng / đang dịch cả cửa sổ)."""
+        if hwnd is None:
+            hwnd = self.window_scanner.hwnd if self._window_on else self._source_hwnd
+        if not hwnd:
+            return ""
+        try:
+            return self.window_scanner.api.exe_name(hwnd)
+        except Exception as e:  # noqa: BLE001 - cửa sổ đã đóng, không phải Windows
+            log.debug("Không đọc được tên file game: %s", e)
+            return ""
+
+    def current_profile(self, hwnd: int | None = None) -> GameProfile:
+        hwnd = self._source_hwnd if hwnd is None else hwnd
+        exe = self.game_exe(hwnd) if hwnd and self.settings.profile == PROFILE_AUTO else ""
+        profile = resolve_profile(self.profiles, self.settings.profile, exe)
+        if profile.name != self._last_profile:
+            self._last_profile = profile.name
+            log.info("Dùng hồ sơ %r (game: %s)", profile.name, exe or "?")
+        return profile
+
+    def set_profile(self, choice: str) -> None:
+        """choice: "auto", "none" hoặc tên hồ sơ."""
+        if not choice or choice == self.settings.profile:
+            return
+        self.settings.profile = choice
+        self._persist()
+        self.profiles_changed()
+
+    def profiles_changed(self) -> None:
+        """Sau khi sửa hồ sơ hoặc đổi lựa chọn: luồng dịch cả cửa sổ dùng hồ sơ mới ngay."""
+        if self._window_on:
+            self._restart_window()
+
+    def _restart_window(self) -> None:
+        hwnd = self.window_scanner.hwnd
+        lang = self.settings.ocr_lang
+        ctx = self.current_profile(hwnd).context(lang)
+        self.window_scanner.start(hwnd, lang, self.settings.translator, ctx)
 
     def set_lang(self, lang: str) -> None:
         if lang and lang != self.settings.ocr_lang:
@@ -359,8 +425,7 @@ class SnipController(QObject):
             self.result.set_translator(new.translator)
             self.reset_translators()
             if self._window_on:  # luồng dịch cả cửa sổ giữ bộ dịch cũ: khởi động lại
-                hwnd = self.window_scanner.hwnd
-                self.window_scanner.start(hwnd, new.ocr_lang, new.translator)
+                self._restart_window()
         self.status.emit("Đã lưu và áp dụng cài đặt")
 
     def reset_translators(self) -> None:
@@ -451,9 +516,12 @@ class SnipController(QObject):
         self._window_notice = None
         self._window_on = True
         self._window_active = False
-        self.window_scanner.start(hwnd, self.settings.ocr_lang, self.settings.translator)
-        log.info("Bật dịch cả cửa sổ: %r (hwnd=%s)", title, hwnd)
-        self.status.emit(f"Đang dịch cả cửa sổ: {title or hwnd}")
+        lang = self.settings.ocr_lang
+        profile = self.current_profile(hwnd)
+        self.window_scanner.start(hwnd, lang, self.settings.translator, profile.context(lang))
+        log.info("Bật dịch cả cửa sổ: %r (hwnd=%s, hồ sơ %r)", title, hwnd, profile.name)
+        note = "" if profile.builtin else f" (hồ sơ {profile.name})"
+        self.status.emit(f"Đang dịch cả cửa sổ: {title or hwnd}{note}")
         self.window_toggled.emit(True)
         return True
 
@@ -615,9 +683,9 @@ class SnipController(QObject):
         self._tr_source = source
         self._tr_id += 1
         self.result.show_translating()
-        self._translations.submit(
-            self._tr_id, text, self.settings.ocr_lang, self.settings.translator
-        )
+        lang = self.settings.ocr_lang
+        ctx = self.current_profile().context(lang)
+        self._translations.submit(self._tr_id, text, lang, self.settings.translator, ctx)
 
     def _on_translate_done(self, tr_id: int, result: TranslateResult) -> None:
         if tr_id != self._tr_id:
@@ -816,6 +884,21 @@ class MainWindow(QWidget):
         lang_row.addWidget(QLabel("Ngôn ngữ chữ cần đọc:"))
         lang_row.addWidget(self.lang_box, 1)
 
+        self.profile_box = QComboBox()
+        self.profile_box.setToolTip(
+            "Hồ sơ game: từ điển, tên riêng, cách xưng hô riêng cho từng game"
+        )
+        self.profile_box.activated.connect(
+            lambda i: controller.set_profile(self.profile_box.itemData(i))
+        )
+        profile_btn = QPushButton("Hồ sơ game...")
+        profile_btn.clicked.connect(self.open_profiles)
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(QLabel("Hồ sơ:"))
+        profile_row.addWidget(self.profile_box, 1)
+        profile_row.addWidget(profile_btn)
+        self.fill_profiles()
+
         self.status = QLabel("Sẵn sàng. Mở game hoặc trang cần đọc rồi bấm phím tắt.")
         self.status.setWordWrap(True)
         controller.status.connect(self.status.setText)
@@ -828,6 +911,7 @@ class MainWindow(QWidget):
         layout.addWidget(self.game_box)
         layout.addWidget(self.window_box)
         layout.addLayout(lang_row)
+        layout.addLayout(profile_row)
         layout.addLayout(key_row)
         layout.addWidget(settings_btn)
         self.hotkey_warn = QLabel()
@@ -862,6 +946,34 @@ class MainWindow(QWidget):
     def _show_hotkey_errors(self, errors: list[str]) -> None:
         self.hotkey_warn.setText("\n".join(errors))
         self.hotkey_warn.setVisible(bool(errors))
+
+    # ----- hồ sơ game -----
+    def fill_profiles(self) -> None:
+        c = self._controller
+        box = self.profile_box
+        box.blockSignals(True)
+        box.clear()
+        box.addItem("Tự chọn theo game", PROFILE_AUTO)
+        box.addItem(f"Không dùng ({DEFAULT_PROFILE_NAME})", PROFILE_NONE)
+        for p in c.profiles.load_all():
+            box.addItem(p.name, p.name)
+        i = box.findData(c.settings.profile)
+        if i < 0:  # hồ sơ đã chọn bị xoá hoặc đổi tên
+            i = 0
+            c.set_profile(PROFILE_AUTO)
+        box.setCurrentIndex(i)
+        box.blockSignals(False)
+
+    def open_profiles(self) -> None:
+        c = self._controller
+        dlg = ProfileDialog(c.profiles, self, current_exe=c.game_exe())
+        try:
+            if dlg.exec() and dlg.saved:
+                self.fill_profiles()
+                self._controller.profiles_changed()
+                self._controller.status.emit("Đã lưu hồ sơ game")
+        finally:
+            dlg.deleteLater()
 
     # ----- cài đặt -----
     def open_settings(self) -> None:

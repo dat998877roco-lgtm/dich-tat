@@ -148,6 +148,7 @@ class TranslationContext:
     source_lang: str | None = None  # None = tự nhận diện
     profile_name: str = "default"  # hồ sơ game/dự án
     content_hint: str = ""  # ví dụ: "game nhập vai, bối cảnh kiếm hiệp"
+    address: str = ""  # cách xưng hô giữa nhân vật, ví dụ "ta - ngươi, huynh - đệ"
     glossary: dict[str, str] = field(default_factory=dict)
     recent_lines: list[str] = field(default_factory=list)  # ngữ cảnh ngắn hạn
     glossary_version: int = 0

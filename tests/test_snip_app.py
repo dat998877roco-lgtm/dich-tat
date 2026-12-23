@@ -469,7 +469,7 @@ def test_translate_queue_latest_only_and_fast_stop(qapp):
     seen = []
 
     class SlowWorker:
-        def translate(self, req_id, text, lang, translator):
+        def translate(self, req_id, text, lang, translator, ctx=None):
             seen.append(req_id)
             gate.wait(5)
 

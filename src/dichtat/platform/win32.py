@@ -197,6 +197,38 @@ def window_pid(hwnd: int) -> int:
     return int(pid.value)
 
 
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def process_exe_name(pid: int) -> str:
+    """Tên file .exe của tiến trình (chữ thường, không có thư mục). '' nếu không đọc được.
+
+    Dùng quyền đọc tối thiểu nên đọc được cả game chạy bằng quyền admin.
+    """
+    _require_windows()
+    if pid <= 0:
+        return ""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(1024)
+        buf = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return ""
+        return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def window_exe_name(hwnd: int) -> str:
+    """Tên file .exe của chương trình sở hữu cửa sổ, vd 'genshinimpact.exe'."""
+    return process_exe_name(window_pid(hwnd))
+
+
 def client_rect(hwnd: int) -> Rect:
     """Vùng nội dung của cửa sổ (bỏ thanh tiêu đề, viền) theo pixel vật lý trên màn hình."""
     user32 = _user32()

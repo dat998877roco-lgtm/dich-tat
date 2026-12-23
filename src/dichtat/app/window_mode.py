@@ -27,8 +27,9 @@ from typing import Protocol
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from dichtat.app.ocr_worker import DEFAULT_GLOSSARY, DEFAULT_GLOSSARY_VERSION, recognize_adaptive
+from dichtat.app.ocr_worker import recognize_adaptive
 from dichtat.context.normalize import strip_footnotes
+from dichtat.context.profiles import default_profile
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.pipeline import ScreenPipeline
 from dichtat.core.service import TranslationService
@@ -148,6 +149,7 @@ class WindowApi(Protocol):
     def is_foreground(self, hwnd: int) -> bool: ...
     def rect(self, hwnd: int) -> Rect | None: ...
     def title(self, hwnd: int) -> str: ...
+    def exe_name(self, hwnd: int) -> str: ...
 
 
 class Win32WindowApi:
@@ -178,6 +180,9 @@ class Win32WindowApi:
 
     def title(self, hwnd: int) -> str:
         return self._w.window_title(hwnd)
+
+    def exe_name(self, hwnd: int) -> str:
+        return self._w.window_exe_name(hwnd)
 
 
 class FrameGrabber(Protocol):
@@ -266,6 +271,7 @@ class WindowScanner(QObject):
         self._wake = threading.Event()
         self._threads: list[threading.Thread] = []
         self.hwnd = 0
+        self.ctx: TranslationContext | None = None
 
     # ----- điều khiển (luồng giao diện) -----
     @property
@@ -278,8 +284,12 @@ class WindowScanner(QObject):
     def running(self) -> bool:
         return any(t.is_alive() for t in self._threads) and not self._stop.is_set()
 
-    def start(self, hwnd: int, lang: str, translator: str) -> None:
+    def start(
+        self, hwnd: int, lang: str, translator: str, ctx: TranslationContext | None = None
+    ) -> None:
+        """ctx: ngữ cảnh hồ sơ game; None = hồ sơ mặc định với ngôn ngữ lang."""
         self.stop()
+        self.ctx = ctx or default_profile().context(lang)
         self.hwnd = hwnd
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -296,7 +306,7 @@ class WindowScanner(QObject):
             ),
             threading.Thread(
                 target=self._translate_loop,
-                args=(lang, translator, stop, wake),
+                args=(self.ctx, translator, stop, wake),
                 name="win-translate",
                 daemon=True,
             ),
@@ -411,7 +421,11 @@ class WindowScanner(QObject):
 
     # ----- luồng dịch -----
     def _translate_loop(
-        self, lang: str, translator: str, stop: threading.Event, wake: threading.Event
+        self,
+        ctx: TranslationContext,
+        translator: str,
+        stop: threading.Event,
+        wake: threading.Event,
     ) -> None:
         try:
             service = TranslationService(
@@ -421,11 +435,6 @@ class WindowScanner(QObject):
             log.exception("Không tạo được bộ dịch")
             self._finish(stop, f"Không tạo được bộ dịch: {e}")
             return
-        ctx = TranslationContext(
-            source_lang=lang or None,
-            glossary=DEFAULT_GLOSSARY,
-            glossary_version=DEFAULT_GLOSSARY_VERSION,
-        )
         timeout = 0.5
         while not stop.is_set():
             wake.wait(timeout)

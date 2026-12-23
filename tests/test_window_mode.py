@@ -123,6 +123,9 @@ class FakeApi:
     def title(self, hwnd):
         return "Game giả"
 
+    def exe_name(self, hwnd):
+        return "game_gia.exe"
+
 
 class FlakyTranslator(MockTranslator):
     """Lần gọi đầu báo 429 kèm số giây cần đợi, sau đó dịch bình thường."""
