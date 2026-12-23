@@ -89,3 +89,51 @@ def test_window_scanner_sends_previous_dialogue(qapp):
     scanner._translate_step(service, ctx, threading.Event())
     assert spy.ctxs[-1].recent_lines == ["Who goes there, stranger? => Kẻ nào đó, lạ mặt?"]
     assert scanner.recent.lines()[-1].startswith("Answer me, or leave this place. =>")
+
+
+def test_window_scanner_sends_speaker_name_on_screen(qapp):
+    from dichtat.core.models import Rect
+    from tests.test_window_mode import Scene, make_scanner, texts, wait
+
+    scene = Scene()
+    name, line1, line2 = "Aria", "Stay behind me, it is not safe.", "I said stay behind me!"
+    far = "Quest: find the lost key"
+    scene.set(
+        {
+            far: Rect(400, 10, 200, 20),
+            name: Rect(20, 130, 80, 24),
+            line1: Rect(20, 200, 420, 30),
+        }
+    )
+    spy = Spy()
+    scanner, _ = make_scanner(scene, spy)
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: f"[vi] {line1}" in texts(scanner))
+        assert spy.ctxs[0].screen_lines == []  # cả ba cùng gửi một lượt: không cần nhắc lại
+        scene.set(
+            {
+                far: Rect(400, 10, 200, 20),
+                name: Rect(20, 130, 80, 24),
+                line2: Rect(20, 200, 420, 30),
+            }
+        )
+        assert wait(qapp, lambda: f"[vi] {line2}" in texts(scanner))
+        last = spy.ctxs[-1]
+        assert [s.text for s in spy.calls[-1]] == [line2]
+        # tên người nói không đổi nên không gửi lại, nhưng đi kèm làm ngữ cảnh, đứng gần nhất
+        assert last.screen_lines[0] == "Aria => [vi] Aria"
+        assert all(not s.startswith(line2) for s in last.screen_lines)
+        assert f"{line1} => [vi] {line1}" in last.recent_lines
+    finally:
+        scanner.stop()
+
+
+def test_user_message_mentions_on_screen_only_when_present():
+    from dichtat.context.prompt import build_user_message
+
+    seg = [Segment(1, 1, "I said stay behind me!")]
+    plain = build_user_message(seg, TranslationContext())
+    assert "on_screen" not in plain
+    msg = build_user_message(seg, TranslationContext(screen_lines=["Aria => Aria"]))
+    assert '"on_screen": ["Aria => Aria"]' in msg and "ai đang nói" in msg

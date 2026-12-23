@@ -79,6 +79,7 @@ class Case:
     sequential: bool = False
     recent_new: list[str] = field(default_factory=list)  # ngữ cảnh có sẵn, dạng mới (kèm dịch)
     recent_old: list[str] = field(default_factory=list)  # cùng ngữ cảnh, dạng cũ (chỉ câu gốc)
+    screen: list[str] = field(default_factory=list)  # chữ ngắn đang hiện gần đó (tên người nói)
 
 
 NOT_BAN = Check(none_of=("bạn",))
@@ -325,6 +326,18 @@ CASES = [
         ],
     ),
     Case(
+        "speaker_on_screen",
+        [
+            Line(
+                "Stay close to me, child. The forest is dangerous at night.",
+                D,
+                [NOT_BAN, Check(any_of=("con", "đồ nhi", "con à")), Check(any_of=("ta", "thầy"))],
+            )
+        ],
+        hint="game kiếm hiệp",
+        screen=["Master Chen => Sư phụ Trần"],
+    ),
+    Case(
         "modern_sister",
         [Line("Sister, wait for me!", D, [NOT_BAN, Check(any_of=("chị",)), Check(any_of=("em",))])],
         hint="phim gia đình hiện đại",
@@ -374,6 +387,7 @@ def run_variant(variant: str, cases: list[Case], gap: float) -> tuple[int, int]:
                     content_hint=base_ctx.content_hint,
                     address=base_ctx.address,
                     recent_lines=recent[-4:],
+                    screen_lines=list(case.screen),
                 )
                 t0 = time.perf_counter()
                 try:

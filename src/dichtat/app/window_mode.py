@@ -484,7 +484,10 @@ class WindowScanner(QObject):
         self.stats["model_calls"] += 1
         self.stats["model_segments"] += len(batch)
         recent = self.recent.lines(exclude={s.text for s in batch})
-        call_ctx = replace(ctx, recent_lines=recent) if recent else ctx
+        nearby = self.nearby_labels(batch)
+        call_ctx = (
+            replace(ctx, recent_lines=recent, screen_lines=nearby) if recent or nearby else ctx
+        )
         t0 = time.perf_counter()
         try:
             results = service.translate(batch, call_ctx)
@@ -514,6 +517,33 @@ class WindowScanner(QObject):
         if ok:
             self.regions_changed.emit()
         return 0.05 if len(misses) > len(batch) else idle
+
+    def nearby_labels(self, batch: list[Segment], limit: int = 4, max_chars: int = 40) -> list[str]:
+        """Chữ ngắn đã dịch đang hiện gần các đoạn sắp gửi, dạng "gốc => dịch".
+
+        Khung tên người nói thường không đổi giữa hai câu thoại (hoặc lấy ngay từ bộ nhớ dịch)
+        nên không nằm trong lượt gửi; thiếu nó, model không biết ai đang nói để chọn xưng hô.
+        """
+        ids = {s.region_id for s in batch}
+        anchors = [r.rect for s in batch if (r := self._tracker.get(s.region_id)) is not None]
+        if not anchors:
+            return []
+
+        def dist(rect: Rect) -> float:
+            cx, cy = rect.x + rect.w / 2, rect.center_y
+            return min(abs(cx - (a.x + a.w / 2)) + abs(cy - a.center_y) for a in anchors)
+
+        found = []
+        for r in self._tracker.regions():
+            if r.region_id in ids or r.needs_translation or not r.translated_text:
+                continue
+            src = strip_footnotes(r.source_text).strip()
+            vi = r.translated_text.strip()
+            if not src or len(src) > max_chars or not worth_translating(src):
+                continue
+            found.append((dist(r.rect), src if src == vi else f"{src} => {vi}"))
+        found.sort(key=lambda t: t[0])
+        return [line for _, line in found[:limit]]
 
     def _ready_segments(self, now: float) -> tuple[list[Segment], float | None]:
         """Đoạn cần dịch và đã đứng yên đủ lâu; kèm thời điểm đoạn kế tiếp sẽ đủ điều kiện."""

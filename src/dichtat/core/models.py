@@ -151,4 +151,6 @@ class TranslationContext:
     address: str = ""  # cách xưng hô giữa nhân vật, ví dụ "ta - ngươi, huynh - đệ"
     glossary: dict[str, str] = field(default_factory=dict)
     recent_lines: list[str] = field(default_factory=list)  # ngữ cảnh ngắn hạn
+    # chữ ngắn khác đang hiện gần đoạn cần dịch (tên người nói, tiêu đề), dạng "gốc => dịch"
+    screen_lines: list[str] = field(default_factory=list)
     glossary_version: int = 0

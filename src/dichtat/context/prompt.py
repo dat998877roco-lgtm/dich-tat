@@ -90,11 +90,18 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
         body["source_lang"] = ctx.source_lang
     if ctx.recent_lines:
         body["recent_context"] = ctx.recent_lines[-10:]
+    if ctx.screen_lines:
+        body["on_screen"] = ctx.screen_lines[:6]
     intro = (
         "Dịch các đoạn trong trường segments. recent_context (nếu có) là các câu ngay trước, "
         'cũ đến mới; câu đã dịch có dạng "câu gốc => bản dịch". Chỉ dùng để hiểu ngữ cảnh và '
         "giữ thống nhất xưng hô, tên riêng, thuật ngữ với bản dịch trước; không dịch lại."
     )
+    if ctx.screen_lines:
+        intro += (
+            " on_screen là chữ ngắn khác đang hiện gần đó (tên người nói, tiêu đề, nút), dạng "
+            '"chữ gốc => bản dịch": dùng để biết ai đang nói, ở đâu; không dịch lại.'
+        )
     if any(s.kind is ContentKind.DIALOGUE for s in segments):
         intro += (
             " Đoạn kind=dialogue là lời thoại nói trong game/video (phụ đề): dịch như lời nói "
