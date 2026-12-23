@@ -118,8 +118,7 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
     if idioms:
         intro += (
             " idioms là thành ngữ có trong đoạn cần dịch, kèm câu tiếng Việt tương đương quen "
-            "dùng: dịch thành ngữ bằng đúng câu đó, chỉ đổi chút cho xuôi câu; không dịch thêm "
-            "nghĩa đen hay câu giải thích bên cạnh câu đó."
+            "dùng: dịch thành ngữ bằng đúng câu đó, chỉ đổi chút cho xuôi câu."
         )
     if terms:
         intro += (
