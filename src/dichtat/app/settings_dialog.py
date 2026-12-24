@@ -55,6 +55,7 @@ VOICE_SOURCE_CHOICES = (
 )
 VOICE_MODEL_CHOICES = (
     ("sensevoice", "Rất nhanh (SenseVoice, tải ~163 MB; chỉ Anh, Trung, Nhật, Hàn)"),
+    ("cohere-nano", "Chính xác, khá nhanh (Cohere Nano, tải ~480 MB, 14 thứ tiếng)"),
     ("base", "Nhanh (Whisper base, tải ~145 MB, kém chính xác hơn)"),
     ("small", "Cân bằng (Whisper small, tải ~480 MB)"),
     ("medium", "Chính xác (Whisper medium, tải ~1.5 GB, cần máy mạnh)"),

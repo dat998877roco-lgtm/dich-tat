@@ -52,7 +52,8 @@ class Settings:
     auto_translate: bool = True
     # cách nghe: "whisper" (thu tiếng loa, Whisper trên máy) | "livecaptions" (Live Captions Win 11)
     voice_source: str = "whisper"
-    # bộ nhận giọng: "sensevoice" hoặc model Whisper: tiny | base | small | medium | large-v3-turbo
+    # bộ nhận giọng: "sensevoice", "cohere-nano" hoặc model Whisper: tiny | base | small | medium |
+    # large-v3-turbo
     # SenseVoice mặc định: trên laptop nhận mỗi câu ~0,1 s (Whisper small 3-4 s), CPU 2-12%.
     voice_model: str = "sensevoice"
     voice_lang: str = "auto"  # ngôn ngữ nói: "auto" (tự nhận) hoặc mã Whisper: en, ja, zh, ko...
