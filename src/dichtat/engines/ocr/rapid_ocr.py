@@ -142,6 +142,73 @@ def to_bgr(image: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(image[:, :, :3])
 
 
+# Khoảng trắng giữa hai chữ (cột không có nét) từ chừng này lần chiều cao nét chữ của dòng thì coi
+# là dấu cách. Thử 24/12 trên chữ Hàn in (một phông, WenQuanYi Zen Hei) cỡ 20-44 px, 10 câu: không
+# thêm thì đúng hệt 6/80 dòng; 0,33 -> 72/80 (7 dấu cách thừa), 0,36 -> 76/80 (thừa 2, thiếu 2),
+# 0,40 -> 74/80 (thiếu 6); khe giữa chữ lệch ngẫu nhiên tới 0,08, khe giữa từ 0,28-0,45 cỡ chữ.
+WORD_GAP = 0.36
+_NO_SPACE_BEFORE = set(".,!?~…)]}」』:;%")
+
+
+def _blank_run(cols: np.ndarray) -> int:
+    """Số cột trống liền nhau dài nhất."""
+    best = run = 0
+    for has_ink in cols:
+        run = 0 if has_ink else run + 1
+        best = max(best, run)
+    return best
+
+
+def add_word_spaces(text: str, chars: list[tuple[str, Any]], gray: np.ndarray) -> str:
+    """Thêm dấu cách vào chỗ khe giữa hai chữ rộng như khe giữa hai từ.
+
+    Model chữ Hàn viết tay gần như không ra dấu cách ("코모나가정말좋았어!"; laptop 24/12: câu
+    dính liền nên dịch sai). `chars` là từng chữ (không kể dấu cách) với hộp 4 điểm của nó như
+    RapidOCR trả về khi bật return_single_char_box. Đo khe trên chính ảnh (cột không có nét
+    chữ), không trên hộp của model (hộp đó chia theo bước 8 px của model). Dấu cách có sẵn được
+    giữ. Dòng dọc, dòng không đo được hoặc số chữ không khớp: trả về nguyên văn."""
+    plain = [c for c in text if not c.isspace()]
+    if len(chars) < 2 or [c for c, _ in chars] != plain:
+        return text
+    pts = np.asarray([b for _, b in chars], dtype=np.float64).reshape(-1, 2)
+    x0, y0 = np.maximum(np.floor(pts.min(axis=0)).astype(int), 0)
+    x1, y1 = np.ceil(pts.max(axis=0)).astype(int)
+    crop = gray[y0:y1, x0:x1].astype(np.int16)
+    if crop.size == 0 or crop.shape[0] > 1.5 * crop.shape[1]:
+        return text
+    # Màu nền: trung vị viền quanh dòng (nới ra một chút), không phải trung vị trong dòng: chữ đậm
+    # có thể phủ quá nửa khung chữ.
+    pad = max(2, round(0.2 * crop.shape[0]))
+    ya, xa = max(0, y0 - pad), max(0, x0 - pad)
+    around = gray[ya : y1 + pad, xa : x1 + pad]
+    border = np.concatenate(
+        [around[:2].ravel(), around[-2:].ravel(), around[:, :2].ravel(), around[:, -2:].ravel()]
+    )
+    diff = np.abs(crop - int(np.median(border)))
+    ink = diff > max(40, int(0.4 * diff.max()))
+    rows = np.flatnonzero(ink.any(axis=1))
+    if rows.size == 0 or rows[-1] - rows[0] + 1 < 6:
+        return text
+    min_gap = WORD_GAP * (rows[-1] - rows[0] + 1)
+    cols = ink.any(axis=0)
+    centres = [
+        int(np.asarray(b, dtype=np.float64).reshape(-1, 2)[:, 0].mean()) - x0 for _, b in chars
+    ]
+    out: list[str] = []
+    k = 0  # chữ thứ k (không kể dấu cách)
+    for ch in text:
+        if ch.isspace():
+            out.append(ch)
+            continue
+        if k > 0 and out and not out[-1].isspace() and ch not in _NO_SPACE_BEFORE:
+            a, b = sorted((centres[k - 1], centres[k]))
+            if b > a and _blank_run(cols[a:b]) >= min_gap:
+                out.append(" ")
+        out.append(ch)
+        k += 1
+    return "".join(out)
+
+
 class RapidOcr:
     name = "rapidocr"
     # Mô hình đọc tốt chữ 14 px: không cần đọc lại ở ảnh phóng 2x (tốn gấp đôi thời gian).
@@ -262,15 +329,26 @@ class RapidOcr:
     def _read(self, image: np.ndarray, engine: str, code: str) -> list[OcrLine]:
         if image.size == 0:
             return []
-        result = self._engine(engine)(to_bgr(image))
+        bgr = to_bgr(image)
+        hw = engine == "ko-hw"
+        if hw:  # cần hộp từng chữ để thêm lại dấu cách (add_word_spaces)
+            result = self._engine(engine)(bgr, return_word_box=True, return_single_char_box=True)
+        else:
+            result = self._engine(engine)(bgr)
         boxes = getattr(result, "boxes", None)
         txts = getattr(result, "txts", None) or ()
         scores = getattr(result, "scores", None) or ()
         if boxes is None or not len(txts):
             return []
+        words = getattr(result, "word_results", None) or () if hw else ()
+        gray = bgr.mean(axis=2).astype(np.uint8) if words else None
         lines: list[OcrLine] = []
-        for box, text, score in zip(boxes, txts, scores, strict=False):
-            text = clean_cjk_spaces(str(text)).strip()
+        for i, (box, text, score) in enumerate(zip(boxes, txts, scores, strict=False)):
+            text = str(text)
+            if gray is not None and i < len(words) and words[i]:
+                chars = [(str(w[0]), w[2]) for w in words[i] if len(w) >= 3]
+                text = add_word_spaces(text, chars, gray)
+            text = clean_cjk_spaces(text).strip()
             if not text or float(score) < self._min_score:
                 continue
             lines.append(OcrLine(text, polygon_rect(box), float(score), code))

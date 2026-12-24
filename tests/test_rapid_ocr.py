@@ -1,5 +1,6 @@
 """RapidOCR với ảnh chữ Nhật/Trung vẽ bằng font CJK có sẵn trên máy (bỏ qua nếu thiếu font)."""
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -172,7 +173,7 @@ def _fake_engine(monkeypatch, tmp_path, fetch=None):
 
     def engine(self, lang):
         built.append(lang)
-        return lambda image: _Result("viết tay" if lang == "ko-hw" else "thường")
+        return lambda image, **kw: _Result("viết tay" if lang == "ko-hw" else "thường")
 
     monkeypatch.setattr(mod.RapidOcr, "_engine", engine)
     return mod.RapidOcr("ko", hw_dir=tmp_path / "hw", fetch=fetch), built
@@ -270,3 +271,55 @@ def test_handwriting_model_load_is_logged(monkeypatch, tmp_path, caplog):
         ocr._engine("ko-hw")
     assert caplog.text.count("Đã nạp model chữ Hàn viết tay") == 1
     assert made[1]["Rec.model_path"].endswith("rec_korean_hw.onnx")
+
+
+def _char_strip(widths_gaps, height=30):
+    """Ảnh xám nền trắng với các khối đen giả làm chữ; trả về (ảnh, danh sách hộp 4 điểm)."""
+    total = sum(w + g for w, g in widths_gaps) + 20
+    img = np.full((height + 20, total), 245, np.uint8)
+    boxes, x = [], 10
+    for w, g in widths_gaps:
+        img[10 : 10 + height, x : x + w] = 20
+        boxes.append([[x, 10], [x + w, 10], [x + w, 10 + height], [x, 10 + height]])
+        x += w + g
+    return img, boxes
+
+
+def test_add_word_spaces_from_ink_gaps():
+    """Model chữ Hàn viết tay bỏ dấu cách ("코모나가정말좋았어!"): thêm lại theo khe trên ảnh."""
+    from dichtat.engines.ocr.rapid_ocr import add_word_spaces
+
+    # chữ cao 30 px: khe 4-8 px trong từ, 14 px giữa hai từ (ngưỡng 0,36 x 30 = 10,8 px)
+    img, boxes = _char_strip([(26, 4), (26, 8), (26, 14), (26, 5), (26, 3), (10, 0)])
+    chars = list(zip("코모나가정!", boxes, strict=True))
+    assert add_word_spaces("코모나가정!", chars, img) == "코모나 가정!"
+    # dấu cách có sẵn được giữ, không thêm lần nữa
+    assert add_word_spaces("코모나 가정!", chars, img) == "코모나 가정!"
+    # không thêm dấu cách trước dấu câu dù khe rộng
+    img2, boxes2 = _char_strip([(26, 4), (26, 16), (10, 0)])
+    assert add_word_spaces("코모!", list(zip("코모!", boxes2, strict=True)), img2) == "코모!"
+    # số chữ không khớp hộp, dòng dọc, ảnh trống: giữ nguyên văn
+    assert add_word_spaces("코모나", chars[:2], img) == "코모나"
+    tall, tall_boxes = _char_strip([(10, 30), (10, 0)], height=200)
+    assert add_word_spaces("가나", list(zip("가나", tall_boxes, strict=True)), tall) == "가나"
+    blank = np.full_like(img, 245)
+    assert add_word_spaces("코모나가정!", chars, blank) == "코모나가정!"
+    # chữ sáng trên nền tối cũng đo được
+    assert add_word_spaces("코모나가정!", chars, 255 - img) == "코모나 가정!"
+
+
+@pytest.mark.skipif(not os.environ.get("DICHTAT_TEST_KOHW"), reason="cần model chữ Hàn viết tay")
+def test_handwriting_model_output_gets_word_spaces():
+    from PIL import Image, ImageDraw, ImageFont
+
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    font_path = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
+    if not os.path.exists(font_path):
+        pytest.skip("thiếu phông chữ Hàn")
+    font = ImageFont.truetype(font_path, 30)
+    ocr = mod.RapidOcr("ko", hw_dir=Path(os.environ["DICHTAT_TEST_KOHW"]), fetch=lambda u, d: None)
+    for text in ["코모나가 정말 좋았어!", "시장님이 오셨어요 어서 가자", "안 돼, 그건 내 거야"]:
+        img = Image.new("RGB", (480, 80), (250, 248, 240))
+        ImageDraw.Draw(img).text((12, 20), text, fill=(30, 30, 40), font=font)
+        assert [ln.text for ln in ocr._read(np.asarray(img), "ko-hw", "ko")] == [text]
