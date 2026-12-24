@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError
 
@@ -104,27 +105,7 @@ def install_model(
         shutil.rmtree(work, ignore_errors=True)
 
 
-_SPLIT = re.compile(r"(?<=[.!?…])[\"'”’)\]]*\s+(?=[\"'“‘(\[]*[^\sa-z])|(?<=[。！？])(?![」』”’）])")
 _FLOAT32, _INTGEMM8, _CHAR = 0x404, 0x4101, 0x101
-
-
-_ABBREV = re.compile(
-    r"(?:^|[\s\"'“‘(])(?:Mr|Mrs|Ms|Dr|St|Prof|Sr|Jr|Lt|Capt|Col|Gen|No|vs|[A-Z])\.$"
-)
-
-
-def split_sentences(text: str) -> list[str]:
-    """Tách câu, giữ dấu đóng ngoặc ở câu trước. Không tách sau "Mr.", "Mrs.", "J."..."""
-    out, start = [], 0
-    for m in _SPLIT.finditer(text):
-        if _ABBREV.search(text[start : m.start()]):
-            continue
-        piece = text[start : m.end()].strip()
-        if piece:
-            out.append(piece)
-        start = m.end()
-    tail = text[start:].strip()
-    return out + [tail] if tail else out
 
 
 def _read_model(path: Path) -> tuple[dict[str, np.ndarray], dict[str, str]]:

@@ -32,7 +32,8 @@ from dichtat.app.trace import WindowTrace
 from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
-from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
+from dichtat.core.chunks import LONG_TEXT_CHARS, split_chunks
+from dichtat.core.models import OcrLine, Rect, Segment, Translation, TranslationContext
 from dichtat.core.pipeline import ScreenPipeline
 from dichtat.core.service import TranslationService
 from dichtat.core.tracker import RegionTracker, overlap
@@ -58,7 +59,27 @@ DRAFT_BATCH = 1
 DRAFT_POLL_S = 0.15  # không có gì để dịch nháp: xem lại sau chừng này giây
 # Đã có bản nháp thì chỉ gọi model chính khi trang đứng yên chừng này giây: lúc đang cuộn, đa số
 # bản dịch của model chính về thì đoạn đã trôi qua (laptop 24/12: dùng được 5/13), chỉ tốn CPU.
-READING_IDLE_S = 1.2
+# 1,2 s không đủ: người đọc cuộn mỗi ~3 s thì giữa hai lần cuộn vẫn quá 1,2 s, Ollama vẫn bị gọi
+# liên tục và lượt thứ 4-10 không dùng được gì (laptop 24/12, lượt E).
+READING_IDLE_S = 2.5
+
+
+@dataclass
+class _Chunked:
+    """Đoạn văn dài (đọc trang) dịch dần từng nhóm câu: phần nào có bản dịch của model chính thì
+    hiện bản đó, chưa có thì bản nháp, chưa có nháp thì chữ gốc."""
+
+    version: int
+    text: str
+    parts: list[str]
+    final: list[str | None]
+    draft: list[str | None]
+
+    def next_draft(self) -> int | None:
+        for i, (f, d) in enumerate(zip(self.final, self.draft, strict=True)):
+            if f is None and d is None:
+                return i
+        return None
 
 
 def take_batch(segments: list[Segment], max_segments: int, max_chars: int) -> list[Segment]:
@@ -487,6 +508,9 @@ class WindowScanner(QObject):
         # màu nền, màu chữ, ảnh nền đã lấy cho từng vùng (chỉ luồng giao diện dùng)
         self._looks: dict[int, tuple] = {}
         self._attempts: dict[tuple[int, int], int] = {}
+        # Đoạn dài đang dịch dần (đọc trang), theo region_id; luồng dịch và luồng nháp cùng dùng.
+        self._chunks: dict[int, _Chunked] = {}
+        self._chunk_lock = threading.Lock()
         self._last_covered: list[Rect] = []  # phần game bị cửa sổ khác che (luồng quét)
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -551,6 +575,8 @@ class WindowScanner(QObject):
             self._frame, self._origin = None, None
             self._settle.clear()
             self._attempts.clear()
+        with self._chunk_lock:
+            self._chunks.clear()
         stop, wake = self._stop, self._wake
         self._threads = [
             threading.Thread(
@@ -867,21 +893,44 @@ class WindowScanner(QObject):
             return min(1.0, wait)
         # Đọc trang: lô nhỏ để đoạn trên cùng hiện sớm thay vì đợi cả trang dịch xong.
         current = [s for s in misses if self._is_current(s)]
+        chunk: tuple[Segment, _Chunked, list[int]] | None = None
         if self.follow_scroll:
             chars = READING_BATCH_CHARS.get(self.translator_name, READING_BATCH_CHARS_DEFAULT)
-            batch = take_batch(current, min(self._batch_max, READING_BATCH), chars)
+            state = self._chunked(current[0]) if current else None
+            if state is not None:
+                # Đoạn văn dài nhất trên cùng: dịch vài nhóm câu kế tiếp của nó, không cả đoạn.
+                head = current[0]
+                picked = self._pick_parts(service, ctx, head, state, chars)
+                if not picked:
+                    return 0.05
+                chunk = (head, state, picked)
+                batch = [
+                    Segment(k, head.version, state.parts[i], head.kind)
+                    for k, i in enumerate(picked)
+                ]
+            else:
+                plain: list[Segment] = []
+                for seg in current:  # dừng trước đoạn dài kế tiếp: nó đi đường riêng
+                    if self._chunked(seg) is not None:
+                        break
+                    plain.append(seg)
+                batch = take_batch(plain, min(self._batch_max, READING_BATCH), chars)
         else:
             batch = current[: self._batch_max]
         if not batch:
             return idle
-        for seg in batch:
-            key = (seg.region_id, seg.version)
+        keys = (
+            [(chunk[0].region_id, chunk[0].version)]
+            if chunk is not None
+            else [(s.region_id, s.version) for s in batch]
+        )
+        for key in keys:
             self._attempts[key] = self._attempts.get(key, 0) + 1
         self.gate.on_call(self._clock())
         self.stats["model_calls"] += 1
         self.stats["model_segments"] += len(batch)
         recent = self.recent.lines(exclude={s.text for s in batch})
-        nearby = self.nearby_labels(batch)
+        nearby = self.nearby_labels([chunk[0]] if chunk is not None else batch)
         call_ctx = (
             replace(ctx, recent_lines=recent, screen_lines=nearby) if recent or nearby else ctx
         )
@@ -889,8 +938,7 @@ class WindowScanner(QObject):
         try:
             results = service.translate(batch, call_ctx)
         except TranslationError as e:
-            for seg in batch:  # lỗi tạm thời không tính là một lần thử của đoạn
-                key = (seg.region_id, seg.version)
+            for key in keys:  # lỗi tạm thời không tính là một lần thử của đoạn
                 self._attempts[key] = max(0, self._attempts.get(key, 1) - 1)
             delay = self.gate.on_error(self._clock(), e)
             log.warning("Dịch cả cửa sổ lỗi: %s (đợi %s s)", e, delay)
@@ -905,6 +953,8 @@ class WindowScanner(QObject):
         for t in results:
             if t.region_id in src:
                 self.recent.add(src[t.region_id], t.text)
+        if chunk is not None:
+            return self._finish_chunk(chunk, batch, results, t0, misses, idle)
         ok = [t for t in results if self._tracker.accept(t)]
         ms = (time.perf_counter() - t0) * 1000
         log.info(
@@ -919,6 +969,115 @@ class WindowScanner(QObject):
         if ok:
             self.regions_changed.emit()
         return 0.05 if len(misses) > len(batch) else idle
+
+    # ----- đoạn văn dài dịch dần từng nhóm câu (đọc trang) -----
+    def _chunked(self, seg: Segment) -> _Chunked | None:
+        """Trạng thái dịch dần của một đoạn văn dài khi đọc trang; None nếu đoạn không cần chia."""
+        if not self.follow_scroll or len(seg.text) <= LONG_TEXT_CHARS:
+            return None
+        with self._chunk_lock:
+            state = self._chunks.get(seg.region_id)
+        if state is None or state.version != seg.version or state.text != seg.text:
+            parts = split_chunks(seg.text)
+            n = len(parts)
+            state = _Chunked(seg.version, seg.text, parts, [None] * n, [None] * n)
+            alive = {r.region_id: r.version for r in self._tracker.regions()}
+            with self._chunk_lock:
+                for rid in [k for k, v in self._chunks.items() if alive.get(k) != v.version]:
+                    del self._chunks[rid]
+                self._chunks[seg.region_id] = state
+        return state if len(state.parts) > 1 else None
+
+    def _pick_parts(
+        self,
+        service: TranslationService,
+        ctx: TranslationContext,
+        seg: Segment,
+        state: _Chunked,
+        max_chars: int,
+    ) -> list[int]:
+        """Các nhóm câu liền nhau chưa có bản dịch thật, tới max_chars ký tự (ít nhất một nhóm).
+        Nhóm đã có trong bộ nhớ dịch thì điền luôn, không gửi."""
+        with self._chunk_lock:
+            todo = [i for i, f in enumerate(state.final) if f is None]
+        hit = False
+        for i in todo:
+            cached, _ = service.lookup([Segment(0, seg.version, state.parts[i], seg.kind)], ctx)
+            if cached:
+                with self._chunk_lock:
+                    state.final[i] = cached[0].text
+                hit = True
+        if hit:
+            if self._publish_chunks(seg.region_id, state):
+                self.stats["cache_hits"] += 1
+                self.regions_changed.emit()
+            with self._chunk_lock:
+                todo = [i for i, f in enumerate(state.final) if f is None]
+        picked: list[int] = []
+        total = 0
+        for i in todo:
+            size = len(state.parts[i])
+            if picked and (i != picked[-1] + 1 or total + size > max_chars):
+                break
+            picked.append(i)
+            total += size
+        return picked
+
+    def _publish_chunks(self, region_id: int, state: _Chunked) -> bool:
+        """Ghép các nhóm câu rồi đưa vào tracker: đủ bản dịch thật thì là bản dịch thật, còn thiếu
+        thì là bản nháp (nhóm chưa dịch giữ chữ gốc, vì lớp phủ che mất chữ gốc bên dưới)."""
+        with self._chunk_lock:  # giữ khóa tới lúc ghi: hai luồng không ghi đè bản ghép mới hơn
+            if all(f is not None for f in state.final):
+                text = " ".join(f.strip() for f in state.final if f is not None)
+                return self._tracker.accept(Translation(region_id, state.version, text))
+            shown = [
+                (f if f is not None else d if d is not None else p).strip()
+                for f, d, p in zip(state.final, state.draft, state.parts, strict=True)
+            ]
+            if all(f is None and d is None for f, d in zip(state.final, state.draft, strict=True)):
+                return False
+            text = Translation(region_id, state.version, " ".join(shown))
+            return self._tracker.accept(text, draft=True, refine=True)
+
+    def _finish_chunk(
+        self,
+        chunk: tuple[Segment, _Chunked, list[int]],
+        batch: list[Segment],
+        results: list[Translation],
+        t0: float,
+        misses: list[Segment],
+        idle: float,
+    ) -> float:
+        head, state, picked = chunk
+        got = []
+        with self._chunk_lock:
+            for t in results:
+                if 0 <= t.region_id < len(picked) and t.text.strip():
+                    state.final[picked[t.region_id]] = t.text
+                    got.append(t)
+        published = bool(got) and self._publish_chunks(head.region_id, state)
+        if got:  # mỗi nhóm dịch được là một bước tiến: không tính là một lần thử hỏng
+            self._attempts.pop((head.region_id, head.version), None)
+        ms = (time.perf_counter() - t0) * 1000
+        log.info(
+            "Cửa sổ game: đoạn dài %d, gửi %d/%d nhóm câu, nhận %d, %.0f ms (lượt gọi thứ %d)",
+            head.region_id,
+            len(batch),
+            len(state.parts),
+            len(got),
+            ms,
+            self.stats["model_calls"],
+        )
+        trace = self.trace
+        if trace is not None:
+            sent = Segment(head.region_id, head.version, " ".join(s.text for s in batch), head.kind)
+            res = Translation(head.region_id, head.version, " ".join(t.text for t in got))
+            trace.translated([sent], [res], [res] if published else [], ms, cached=False)
+        if published:
+            self.regions_changed.emit()
+        with self._chunk_lock:
+            left = any(f is None for f in state.final)
+        return 0.05 if left or len(misses) > 1 else idle
 
     def nearby_labels(self, batch: list[Segment], limit: int = 4, max_chars: int = 40) -> list[str]:
         """Chữ ngắn đã dịch đang hiện gần các đoạn sắp gửi, dạng "gốc => dịch".
@@ -1001,6 +1160,10 @@ class WindowScanner(QObject):
             busy = bool(batch)
             if not batch:
                 continue
+            part = self._draft_part(batch[0])
+            if part is not None:  # đoạn dài: nháp từng nhóm câu, hiện dần
+                state, index = part
+                batch = [Segment(batch[0].region_id, state.version, state.parts[index])]
             t0 = time.perf_counter()
             try:
                 results = service.translate(batch, ctx)
@@ -1011,7 +1174,18 @@ class WindowScanner(QObject):
             self._drafting = True
             if stop.is_set():
                 return
-            ok = [t for t in results if self._tracker.accept(t, draft=True)]
+            if part is not None:
+                state, index = part
+                with self._chunk_lock:
+                    for t in results:
+                        state.draft[index] = t.text
+                ok = (
+                    [t for t in results if self._publish_chunks(t.region_id, state)]
+                    if results
+                    else []
+                )
+            else:
+                ok = [t for t in results if self._tracker.accept(t, draft=True)]
             ms = (time.perf_counter() - t0) * 1000
             self.stats["drafts"] += len(ok)
             log.debug("Bản nháp: %d/%d đoạn, %.0f ms", len(ok), len(batch), ms)
@@ -1028,16 +1202,29 @@ class WindowScanner(QObject):
             if ok:
                 self.regions_changed.emit()
 
+    def _draft_part(self, seg: Segment) -> tuple[_Chunked, int] | None:
+        """Đoạn dài: nhóm câu kế tiếp chưa có bản dịch nào (để dịch nháp riêng nhóm đó)."""
+        state = self._chunked(seg)
+        if state is None:
+            return None
+        with self._chunk_lock:
+            index = state.next_draft()
+        return None if index is None else (state, index)
+
     def _draft_candidates(self) -> list[Segment]:
-        """Vùng chưa có bản dịch nào cho chữ hiện tại, từ trên xuống như người đọc."""
+        """Vùng chưa có bản dịch nào cho chữ hiện tại (hoặc đoạn dài còn nhóm câu chưa có), từ
+        trên xuống như người đọc."""
         out = []
         for r in self._tracker.regions():  # đã xếp theo (y, x)
-            if not r.needs_translation:
+            if not r.needs_final:
                 continue
             text = strip_footnotes(r.source_text)
             if not worth_translating(text):
                 continue
-            out.append(Segment(r.region_id, r.version, text, r.kind))
+            seg = Segment(r.region_id, r.version, text, r.kind)
+            if not r.needs_translation and self._draft_part(seg) is None:
+                continue  # đã có bản nháp đủ cả đoạn
+            out.append(seg)
             if len(out) >= DRAFT_BATCH:
                 break
         return out

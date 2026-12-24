@@ -11,12 +11,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from dichtat.app.settings import Settings  # noqa: E402
 from dichtat.app.window_mode import (  # noqa: E402
+    READING_IDLE_S,
     AdaptiveOcr,
     RateGate,
     WindowScanner,
     take_batch,
     worth_translating,
 )
+from dichtat.core.chunks import split_chunks  # noqa: E402
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext  # noqa: E402
 from dichtat.core.service import TranslationService  # noqa: E402
 from dichtat.engines.translate.base import TranslationError  # noqa: E402
@@ -796,7 +798,7 @@ def test_worth_translating_skips_hud_numbers_and_player_handles():
 
 def test_reading_waits_for_page_to_stop_before_main_model_when_drafts_exist(qapp):
     """Có bản nháp thì lúc trang còn cuộn không gọi model chính (kết quả về thì đoạn đã trôi qua,
-    chỉ tốn CPU); trang đứng yên 1,2 giây mới gọi. Không có bản nháp thì vẫn gọi như cũ."""
+    chỉ tốn CPU); trang đứng yên READING_IDLE_S giây mới gọi. Không có bản nháp thì gọi như cũ."""
     spy = MockTranslator()
     now = [100.0]
     scanner, db = make_scanner([], spy, clock=lambda: now[0])
@@ -807,8 +809,8 @@ def test_reading_waits_for_page_to_stop_before_main_model_when_drafts_exist(qapp
     scanner.follow_scroll, scanner.translator_name = True, "ollama"
     scanner._drafting, scanner._last_scroll_t = True, 99.8
     wait_s = scanner._translate_step(service, TranslationContext(), threading.Event())
-    assert spy.calls == [] and wait_s == pytest.approx(1.0)
-    now[0] = 101.1
+    assert spy.calls == [] and wait_s == pytest.approx(READING_IDLE_S - 0.2)
+    now[0] = 99.8 + READING_IDLE_S + 0.1
     scanner._translate_step(service, TranslationContext(), threading.Event())
     assert len(spy.calls) == 1
     scanner._drafting, scanner._last_scroll_t = False, now[0]
@@ -816,3 +818,86 @@ def test_reading_waits_for_page_to_stop_before_main_model_when_drafts_exist(qapp
     scanner._ready_segments = lambda t: (segs, {(2, 1)}, None)
     scanner._translate_step(service, TranslationContext(), threading.Event())
     assert len(spy.calls) == 2
+
+
+# Câu khác nhau bằng chữ, không chỉ bằng số (bộ nhớ dịch coi câu chỉ khác số là cùng một câu).
+LONG_SENTENCES = [
+    f"The {w} sentence is long enough to fill a good part of the line on this page."
+    for w in ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
+]
+LONG_PARAGRAPH = " ".join(LONG_SENTENCES)
+LONG_PARTS = [
+    " ".join(LONG_SENTENCES[0:3]),
+    " ".join(LONG_SENTENCES[3:6]),
+    " ".join(LONG_SENTENCES[6:8]),
+]
+
+
+def test_split_chunks_groups_sentences_and_leaves_short_text_whole():
+    assert split_chunks(LONG_PARAGRAPH) == LONG_PARTS
+    assert all(len(p) <= 300 for p in LONG_PARTS)
+    assert split_chunks("Short one. Another.") == ["Short one. Another."]
+    assert split_chunks("") == []
+    one = "word " * 120  # không có dấu câu: không cắt giữa câu
+    assert split_chunks(one) == [one.strip()]
+    long_sentence = "x" * 400 + ". Tail sentence here."
+    assert split_chunks(long_sentence, min_total=100) == ["x" * 400 + ".", "Tail sentence here."]
+
+
+def test_reading_long_paragraph_is_translated_part_by_part(qapp):
+    """Laptop 24/12: đoạn 1.570-2.111 ký tự gửi một lần làm Ollama bận 13-18 s, không hiện gì và
+    chặn cả chương mới. Giờ dịch từng nhóm câu: phần đầu hiện trước (phần sau tạm giữ chữ gốc),
+    rồi thay dần đến đủ cả đoạn."""
+    scene = Scene()
+    scene.set({LONG_PARAGRAPH: Rect(20, 200, 1500, 30)})
+    tr = SlowTranslator(0.4)
+    scanner, db = make_scanner(scene, tr)
+    scanner.start(42, "en", "ollama", follow_scroll=True)
+    try:
+        partial = f"[vi] {LONG_PARTS[0]} {LONG_PARTS[1]} {LONG_PARTS[2]}"
+        assert wait(qapp, lambda: texts(scanner) == {partial}, 3.0)
+        final = " ".join(f"[vi] {p}" for p in LONG_PARTS)
+        assert wait(qapp, lambda: texts(scanner) == {final}, 4.0)
+        assert [[s.text for s in call] for call in tr.calls] == [[p] for p in LONG_PARTS]
+        region = scanner._tracker.regions()[0]
+        assert not region.needs_final
+    finally:
+        scanner.stop()
+    # Lần sau gặp lại cùng đoạn: các nhóm câu lấy từ bộ nhớ dịch, không gọi model.
+    tr2 = MockTranslator()
+    scanner2, _ = make_scanner(scene, tr2)
+    scanner2._db_factory = lambda: db
+    scanner2.start(42, "en", "ollama", follow_scroll=True)
+    try:
+        assert wait(qapp, lambda: texts(scanner2) == {final}, 3.0)
+        assert tr2.calls == []
+    finally:
+        scanner2.stop()
+
+
+def test_reading_long_paragraph_drafts_part_by_part_then_final_replaces(qapp):
+    scene = Scene()
+    scene.set({LONG_PARAGRAPH: Rect(20, 200, 1500, 30)})
+    drafter = DraftTranslator()
+    scanner, _ = make_scanner(scene, SlowTranslator(0.8), draft_factory=lambda lang: drafter)
+    scanner.start(42, "en", "ollama", follow_scroll=True)
+    try:
+        drafts = " ".join(f"[nháp] {p}" for p in LONG_PARTS)
+        assert wait(qapp, lambda: texts(scanner) == {drafts}, 1.5)
+        mixed = f"[vi] {LONG_PARTS[0]} " + " ".join(f"[nháp] {p}" for p in LONG_PARTS[1:])
+        assert wait(qapp, lambda: texts(scanner) == {mixed}, 2.0)
+        final = " ".join(f"[vi] {p}" for p in LONG_PARTS)
+        assert wait(qapp, lambda: texts(scanner) == {final}, 4.0)
+        assert drafter.calls == [[p] for p in LONG_PARTS]
+    finally:
+        scanner.stop()
+
+
+def test_game_mode_sends_long_text_whole():
+    """Game không dời theo cuộn: hộp thoại dài vẫn gửi cả đoạn như cũ (đủ ngữ cảnh)."""
+    scanner, _ = make_scanner(Scene(), MockTranslator())
+    seg = Segment(1, 1, LONG_PARAGRAPH)
+    assert scanner._chunked(seg) is None
+    scanner.follow_scroll = True
+    assert scanner._chunked(seg).parts == LONG_PARTS
+    assert scanner._chunked(Segment(2, 1, "Short text.")) is None
