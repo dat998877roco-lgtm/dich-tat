@@ -513,9 +513,16 @@ def test_translate_step_error_backoff_and_block():
     voice._pending = [VoiceLine(1, "hi there", "en", now[0])]
     assert voice.translate_step(service, stop) == 1.0
     assert notices == [("bận", False)] and len(voice._pending) == 1  # thử lại sau
-    bad = FailingTranslator(TranslationError("sai key", retryable=False))
-    service = TranslationService(bad, Database(":memory:"))
+    # Một lượt hỏng (JSON hỏng): không khóa, câu vẫn chờ và lượt sau dịch được
+    broken = FailingTranslator(TranslationError("Phản hồi JSON không hợp lệ."))
+    service = TranslationService(broken, Database(":memory:"))
     now[0] += 10  # hết thời gian lùi sau lỗi bận, câu vẫn chưa quá cũ
+    voice.translate_step(service, stop)
+    assert notices[-1][0] == "Phản hồi JSON không hợp lệ." and len(voice._pending) == 1
+    assert voice.gate.blocked_reason is None
+    bad = FailingTranslator(TranslationError("sai key", fatal=True))
+    service = TranslationService(bad, Database(":memory:"))
+    now[0] += 10
     voice.translate_step(service, stop)
     assert notices[-1] == ("sai key", True)
     voice.translate_step(service, stop)  # bị chặn: bỏ câu chờ, chỉ còn chữ gốc
@@ -527,7 +534,166 @@ def test_push_audio_drops_oldest_when_backlogged():
     for i in range(4):
         voice._push_audio(np.full(4, i, dtype=np.float32))
     assert voice.stats["dropped_audio"] == 2
-    assert [voice._audio_q.get_nowait()[0] for _ in range(2)] == [2, 3]
+    assert [a[0] for _, a in voice._audio] == [2, 3]
+
+
+def test_next_batch_groups_waiting_audio_and_drops_stale(monkeypatch):
+    import dichtat.app.voice_mode as vm
+
+    voice, _ = make_voice(FakeSource([]), FakeEngine([]), stale_s=20.0)
+    stop = threading.Event()
+    sec = 16000
+    for n in (2, 3, 4, 20):  # giây
+        voice._push_audio(np.zeros(n * sec, dtype=np.float32))
+    # 2 + 0,5 + 3 + 0,5 + 4 = 10 s; thêm câu 20 s thì quá 24 s: để lượt sau
+    assert [a.size // sec for a in voice._next_batch(stop, 24.0)] == [2, 3, 4]
+    assert [a.size // sec for a in voice._next_batch(stop, 24.0)] == [20]
+    # max_s = 0: từng câu một (bộ nhận giọng không gộp được)
+    voice._push_audio(np.zeros(sec, dtype=np.float32))
+    voice._push_audio(np.zeros(sec, dtype=np.float32))
+    assert len(voice._next_batch(stop, 0.0)) == 1
+    assert len(voice._next_batch(stop, 0.0)) == 1
+    # Câu chờ quá stale_s thì bỏ
+    t = [1000.0]
+    monkeypatch.setattr(vm.time, "monotonic", lambda: t[0])
+    voice._push_audio(np.zeros(sec, dtype=np.float32))
+    t[0] += 25
+    voice._push_audio(np.full(sec, 0.5, dtype=np.float32))
+    batch = voice._next_batch(stop, 24.0)
+    assert len(batch) == 1 and batch[0][0] == 0.5
+    assert voice.stats["dropped_audio"] == 1
+    assert voice._next_batch(stop, 24.0) == []  # trống: đợi 0,3 s rồi trả rỗng
+
+
+class BatchEngine(FakeEngine):
+    """Bộ nhận giọng giả có transcribe_many: ghi lại mỗi lượt nhận bao nhiêu câu."""
+
+    max_batch_s = 24.0
+
+    def __init__(self, texts, lang="en", prob=0.9, delay=0.0):
+        super().__init__(texts, lang=lang)
+        self.prob = prob
+        self.delay = delay
+        self.batches = []
+
+    def transcribe_many(self, audios, language):
+        self.batches.append(len(audios))
+        self.langs.append(language)
+        time.sleep(self.delay)
+        out = []
+        for a in audios:
+            text = self.texts.pop(0) if self.texts else "..."
+            out.append(Transcript(text, self.lang, 0.05, -0.2, a.size / 16000, self.prob))
+        return out
+
+    def transcribe(self, audio, language):
+        return self.transcribe_many([audio], language)[0]
+
+
+def test_voice_batches_backlog_instead_of_dropping(qapp):
+    from dichtat.core.models import TranslationContext
+
+    # 8 câu tới cùng lúc, máy nhận giọng mất 0,3 s mỗi lượt: trước đây hàng đợi 3 câu bỏ mất
+    # câu cũ; giờ gộp lại, không mất câu nào.
+    chunks = [np.ones(16000, dtype=np.float32) for _ in range(8)]
+    engine = BatchEngine([f"Line {i}." for i in range(8)], delay=0.3)
+    voice, _ = make_voice(FakeSource(chunks), engine)
+    heard = []
+    voice.line_heard.connect(lambda i, t: heard.append(t))
+    voice.start("mock", TranslationContext(), "en")
+    try:
+        assert wait_for(qapp, lambda: len(heard) == 8)
+    finally:
+        voice.stop()
+    assert heard == [f"Line {i}." for i in range(8)]
+    assert voice.stats["dropped_audio"] == 0
+    assert max(engine.batches) > 1 and sum(engine.batches) == 8
+
+
+def test_voice_auto_language_locks_after_votes(qapp):
+    from dichtat.core.models import TranslationContext
+
+    class SlowSource(FakeSource):  # một câu mỗi 0,15 s: không câu nào bị gộp
+        def read(self, timeout):
+            if timeout:
+                time.sleep(0.15)
+            return super().read(timeout)
+
+    chunks = [np.ones(24000, dtype=np.float32) for _ in range(5)]
+    engine = BatchEngine([f"Line {i}." for i in range(5)], lang="en", prob=0.8)
+    voice, _ = make_voice(SlowSource(chunks), engine)
+    heard = []
+    voice.line_heard.connect(lambda i, t: heard.append(t))
+    voice.start("mock", TranslationContext(), None)
+    try:
+        assert wait_for(qapp, lambda: len(heard) == 5)
+    finally:
+        voice.stop()
+    # Ba lượt đầu tự nhận; đủ ba phiếu "en" thì khóa, các lượt sau gửi "en"
+    assert engine.langs[:3] == [None, None, None]
+    assert engine.langs[3:] and set(engine.langs[3:]) == {"en"}
+
+
+def test_voice_language_vote_needs_confidence():
+    voice, _ = make_voice(FakeSource([]), FakeEngine([]))
+    voice.language = None
+    for lang, p in [("cy", 0.51), ("en", 0.9), ("de", 0.21), ("en", 0.95)]:
+        voice._vote_language(Transcript("x", lang, 0.0, -0.2, 2.0, p))
+    assert voice._auto_lang is None  # mới 2 phiếu "en"
+    voice._vote_language(Transcript("x", "en", 0.0, -0.2, 0.5, 0.9))  # câu quá ngắn: không tính
+    assert voice._auto_lang is None
+    voice._vote_language(Transcript("x", "en", 0.0, -0.2, 2.0, 0.9))
+    assert voice._auto_lang == "en"
+    shaky, _ = make_voice(FakeSource([]), FakeEngine([]))
+    shaky.language = None
+    for _ in range(3):
+        shaky._vote_language(Transcript("x", "pt", 0.0, -0.2, 2.0, 0.3))
+    assert shaky._auto_lang is None  # đoán không chắc thì không khóa
+
+
+class SilentAfterSource(FakeSource):
+    """Phát một đoạn rồi không gửi mẫu nào (WASAPI khi loa ngừng phát)."""
+
+    def __init__(self, chunks):
+        super().__init__(chunks)
+        self.restarts = 0
+
+    def restart(self):
+        self.restarts += 1
+        self.name = f"loa {self.restarts}"
+
+
+def test_listen_loop_fills_silence_and_reopens_idle_source(qapp, monkeypatch):
+    import dichtat.app.voice_mode as vm
+    from dichtat.core.models import TranslationContext
+
+    monkeypatch.setattr(vm, "REOPEN_AFTER_S", (0.6, 5.0))
+    # Câu nói rồi loa im hẳn: không bơm im lặng thì câu cuối treo mãi trong bộ cắt câu
+    probs = [0.9] * 20
+    source = SilentAfterSource([np.full(20 * WINDOW, 0.3, dtype=np.float32)])
+    engine = FakeEngine(["Last words."])
+    from dichtat.app.voice_mode import VoiceTranslator
+    from dichtat.engines.translate.mock import MockTranslator
+
+    voice = VoiceTranslator(
+        source_factory=lambda: source,
+        engine_factory=lambda: engine,
+        translator_factory=lambda name: MockTranslator(),
+        db_factory=lambda: Database(":memory:"),
+        segmenter_factory=lambda: UtteranceSegmenter(ScriptVad(probs), pad_ms=0),
+        min_call_s=0.0,
+    )
+    heard, notices = [], []
+    voice.line_heard.connect(lambda i, t: heard.append(t))
+    voice.notice.connect(lambda t, s: notices.append(t))
+    voice.start("mock", TranslationContext(), "en")
+    try:
+        assert wait_for(qapp, lambda: heard == ["Last words."], timeout=3.0)
+        assert wait_for(qapp, lambda: source.restarts >= 1, timeout=3.0)
+    finally:
+        voice.stop()
+    assert voice.stats["reopened"] >= 1
+    assert any("loa 1" in n for n in notices)  # đổi loa thì báo đang nghe loa nào
 
 
 # ----------------------------------------------------------------- phụ đề
@@ -743,3 +909,82 @@ def test_segmenter_cuts_long_speech_at_shorter_pause():
     seg = UtteranceSegmenter(vad, silence_ms=700, long_after_s=3.0, long_silence_ms=400, pad_ms=0)
     out = seg.feed(frames(123))
     assert len(out) == 1 and out[0].size == (110 + round(400 / 32)) * WINDOW
+
+
+def test_whisper_transcribe_many_splits_by_timestamps(monkeypatch, tmp_path):
+    from dichtat.engines.stt.whisper import BATCH_GAP_S, FasterWhisperEngine, span_index
+
+    def seg(text, start, end, ns=0.1, lp=-0.3):
+        return types.SimpleNamespace(
+            text=text, start=start, end=end, no_speech_prob=ns, avg_logprob=lp
+        )
+
+    # Hai câu 2 s và 1 s, cách 0,5 s: câu 1 là [0, 2], câu 2 là [2,5, 3,5]
+    calls = install_fake_whisper(
+        monkeypatch,
+        [seg(" Where are you", 0.0, 1.2), seg("going?", 1.2, 2.0), seg("Home.", 2.6, 3.4, 0.2)],
+    )
+    eng = FasterWhisperEngine("small", download_root=tmp_path)
+    a, b = np.zeros(32000, dtype=np.float32), np.zeros(16000, dtype=np.float32)
+    out = eng.transcribe_many([a, b], None)
+    assert [t.text for t in out] == ["Where are you going?", "Home."]
+    assert [t.duration_s for t in out] == [2.0, 1.0]
+    assert out[1].no_speech_prob == 0.2
+    run = calls["run"]
+    assert run["without_timestamps"] is False  # gộp thì cần mốc thời gian để tách
+    assert run["temperature"] == 0.0
+    total_s = 3.0 + BATCH_GAP_S
+    assert run["max_new_tokens"] == int(10 * total_s) + 30
+    # Một câu: không cần mốc thời gian; câu không ra chữ thì coi như im lặng
+    install_fake_whisper(monkeypatch, [])
+    (empty,) = FasterWhisperEngine("small", download_root=tmp_path).transcribe_many([a], "en")
+    assert empty.text == "" and empty.no_speech_prob == 1.0 and empty.language_prob == 1.0
+    assert span_index([(0.0, 2.0), (2.5, 3.5)], 2.0, 2.4) == 0  # giữa khoảng lặng: câu gần hơn
+    assert span_index([(0.0, 2.0), (2.5, 3.5)], 2.3, 2.6) == 1
+
+
+def test_segmenter_cuts_overlong_speech_at_quietest_frame():
+    # 70 khung nói liền (quá 2 s), khung 55 gần như lặng: cắt ở đó, phần sau mở câu kế tiếp
+    probs = [0.9] * 70
+    probs[55] = 0.4
+    vad = ScriptVad(probs + [0.0] * 30)
+    seg = UtteranceSegmenter(vad, max_s=2.0, pad_ms=0, silence_ms=500, cut_window_s=1.5)
+    out = seg.feed(frames(100))
+    assert out[0].size == 56 * WINDOW
+    assert len(out) == 2 and out[1].size == (70 - 56 + 16) * WINDOW
+
+
+def test_wav_file_source_paces_in_real_time_and_goes_silent(tmp_path):
+    import wave
+
+    from dichtat.app.dialogue_test import WavFileSource, load_wav_16k
+
+    path = tmp_path / "a.wav"
+    with wave.open(str(path), "wb") as w:  # 0,3 s stereo 32 kHz
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(32000)
+        w.writeframes((np.full((9600, 2), 8000, dtype=np.int16)).tobytes())
+    audio = load_wav_16k(path)
+    assert abs(audio.size - 4800) <= 40 and abs(float(np.median(audio)) - 8000 / 32768) < 1e-3
+    src = WavFileSource(audio, chunk_s=0.1)
+    src.start()
+    t0 = time.monotonic()
+    got = 0
+    while got < audio.size and time.monotonic() - t0 < 2.0:
+        got += src.read(0.25).size
+    assert got == audio.size
+    assert 0.25 <= time.monotonic() - t0 <= 0.6  # đúng nhịp thời gian thật
+    assert src.read(0.05).size == 0  # hết tệp: không gửi mẫu nào, như loa ngừng phát
+
+
+def test_live_min_call_spacing_depends_on_translator():
+    from dataclasses import replace
+
+    from dichtat.app.settings import Settings
+    from dichtat.app.snip_app import live_min_call_s
+
+    s = Settings()
+    assert live_min_call_s(replace(s, translator="gemini", window_min_call_ms=4000)) == 2.0
+    assert live_min_call_s(replace(s, translator="ollama", window_min_call_ms=4000)) == 0.3
+    assert live_min_call_s(replace(s, translator="gemini", window_min_call_ms=1000)) == 1.0

@@ -1,0 +1,301 @@
+"""Thử nghe một cuộc hội thoại dài, không phát ra loa: `--voice-dialogue-test`.
+
+Windows đọc một đoạn hội thoại hai giọng (câu ngắn, nói liền nhau như người thật) ra tệp WAV,
+rồi tệp được đưa vào bộ dịch giọng nói đúng nhịp thời gian thật như đang nghe loa. Whisper và
+bộ dịch là thật (theo Cài đặt), bộ nhớ dịch thì không dùng.
+
+Chạy hai lượt để so: "kiểu cũ" (từng câu một, hàng chờ 3 câu như bản trước 24/12) và "kiểu
+mới" (gộp câu đang chờ). Hết tệp thì nguồn không gửi mẫu nào nữa, giống loa ngừng phát: câu
+cuối phải vẫn được chốt.
+"""
+
+from __future__ import annotations
+
+import time
+import wave
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtWidgets import QApplication
+
+from dichtat.app.settings import Settings
+from dichtat.engines.audio.capture import StreamResampler
+from dichtat.engines.audio.vad import SAMPLE_RATE
+
+# Hội thoại mẫu: câu ngắn đan xen, chỗ khó nhất với bản cũ (mỗi câu tốn 3-4 s nhận giọng).
+DIALOGUE = (
+    ("David", "Hey, are you still at the office?"),
+    ("Zira", "Yes, I'm finishing the report. Why?"),
+    ("David", "The client called again."),
+    ("Zira", "Again? What did they want this time?"),
+    ("David", "They want the meeting moved to Friday morning."),
+    ("Zira", "Friday is fine for me."),
+    ("David", "Great. Can you send them the new numbers before then?"),
+    ("Zira", "Sure. Which numbers exactly?"),
+    ("David", "The sales from last month, and the plan for next quarter."),
+    ("Zira", "Okay. I'll send them tonight."),
+    ("David", "Thanks. Did you eat yet?"),
+    ("Zira", "Not yet. I'm starving."),
+    ("David", "Let's get noodles after work."),
+    ("Zira", "Good idea. The place near the station?"),
+    ("David", "No, that one closed last week."),
+    ("Zira", "Really? That's too bad."),
+    ("David", "There's a new one across the street from the bank."),
+    ("Zira", "I've seen it. Is it expensive?"),
+    ("David", "Not really. About the same price."),
+    ("Zira", "All right. Meet me downstairs at seven."),
+    ("David", "Seven is a bit early. How about seven thirty?"),
+    ("Zira", "Fine. Don't be late this time."),
+    ("David", "I promise I won't."),
+    ("Zira", "You said that last time too."),
+    ("David", "That was the traffic, not me."),
+    ("Zira", "Sure it was. See you later."),
+)
+
+
+def synth_dialogue_wav(lines: tuple[tuple[str, str], ...], path: Path, pause_ms: int = 300) -> str:
+    """Đọc hội thoại bằng các giọng tiếng Anh có sẵn của Windows ra WAV 16 kHz mono.
+
+    Mỗi câu một giọng theo tên (David, Zira...); không có giọng đó thì dùng giọng đầu tiên.
+    Trả về "" nếu được, không thì lý do lỗi.
+    """
+    import subprocess
+
+    from dichtat.app.self_test import _ps_quote
+
+    text_file = path.with_suffix(".txt")
+    text_file.write_text("\n".join(f"{who}|{text}" for who, text in lines), encoding="utf-8")
+    ps = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$vs = @($s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo } | "
+        "Where-Object { $_.Culture.Name -eq 'en-US' }); "
+        "if ($vs.Count -eq 0) { exit 3 }; "
+        "$p = New-Object System.Speech.Synthesis.PromptBuilder; "
+        f"$lines = [IO.File]::ReadAllLines({_ps_quote(str(text_file))}, [Text.Encoding]::UTF8); "
+        "foreach ($l in $lines) { $parts = $l.Split('|', 2); "
+        "$vi = $vs | Where-Object { $_.Name -like ('*' + $parts[0] + '*') } | "
+        "Select-Object -First 1; if (-not $vi) { $vi = $vs[0] }; "
+        "$p.StartVoice($vi); $p.AppendText($parts[1]); $p.EndVoice(); "
+        f"$p.AppendBreak([TimeSpan]::FromMilliseconds({pause_ms})) }}; "
+        "$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, "
+        "[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, "
+        "[System.Speech.AudioFormat.AudioChannel]::Mono); "
+        f"$s.SetOutputToWaveFile({_ps_quote(str(path))}, $fmt); $s.Speak($p); $s.Dispose()"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=180
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"không chạy được PowerShell: {e}"
+    if res.returncode == 3:
+        return "Windows chưa có giọng đọc tiếng Anh"
+    if res.returncode != 0 or not path.exists() or path.stat().st_size < 1000:
+        return f"tạo giọng đọc lỗi (mã {res.returncode})"
+    return ""
+
+
+def load_wav_16k(path: Path) -> np.ndarray:
+    """Đọc WAV PCM 16-bit, trộn về một kênh, đổi về 16 kHz float32."""
+    with wave.open(str(path), "rb") as w:
+        if w.getsampwidth() != 2:
+            raise ValueError("chỉ đọc WAV 16-bit")
+        channels, rate = w.getnchannels(), w.getframerate()
+        raw = w.readframes(w.getnframes())
+    data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        data = data[: data.size - data.size % channels].reshape(-1, channels).mean(axis=1)
+    return StreamResampler(rate)(data) if rate != SAMPLE_RATE else data
+
+
+class WavFileSource:
+    """Nguồn âm thanh từ mảng có sẵn, nhả từng mẩu `chunk_s` đúng nhịp thời gian thật.
+
+    Hết dữ liệu thì không trả mẫu nào nữa (như WASAPI khi loa ngừng phát).
+    """
+
+    name = "tệp hội thoại thử"
+
+    def __init__(self, audio: np.ndarray, chunk_s: float = 0.1) -> None:
+        self.audio = audio.astype(np.float32)
+        self.chunk = max(1, int(chunk_s * SAMPLE_RATE))
+        self.pos = 0
+        self.t0: float | None = None
+
+    @property
+    def length_s(self) -> float:
+        return self.audio.size / SAMPLE_RATE
+
+    def start(self) -> None:
+        self.pos = 0
+        self.t0 = None  # bắt đầu tính giờ ở lần đọc thật đầu tiên (sau khi nạp xong model)
+
+    def read(self, timeout: float) -> np.ndarray:
+        empty = np.zeros(0, dtype=np.float32)
+        if timeout <= 0:
+            return empty
+        if self.t0 is None:
+            self.t0 = time.monotonic()
+        if self.pos >= self.audio.size:
+            time.sleep(timeout)
+            return empty
+        end = min(self.audio.size, self.pos + self.chunk)
+        wait = self.t0 + end / SAMPLE_RATE - time.monotonic()
+        if wait > timeout:
+            time.sleep(timeout)
+            return empty
+        if wait > 0:
+            time.sleep(wait)
+        out = self.audio[self.pos : end]
+        self.pos = end
+        return out
+
+    def stop(self) -> None:
+        pass
+
+
+class _OneByOne:
+    """Bọc bộ nhận giọng, giấu transcribe_many: nhận từng câu một như bản cũ."""
+
+    def __init__(self, engine) -> None:  # noqa: ANN001
+        self._engine = engine
+        self.name = engine.name
+
+    def load(self) -> None:
+        self._engine.load()
+
+    def transcribe(self, audio, language):  # noqa: ANN001
+        return self._engine.transcribe(audio, language)
+
+
+def _run_once(app: QApplication, settings: Settings, audio: np.ndarray, engine, old: bool) -> dict:  # noqa: ANN001
+    from dichtat.app.self_test import wait_until
+    from dichtat.app.snip_app import build_translator, live_min_call_s
+    from dichtat.app.voice_mode import VoiceTranslator
+    from dichtat.context.profiles import default_profile
+    from dichtat.storage.db import Database
+
+    source = WavFileSource(audio)
+    voice = VoiceTranslator(
+        source_factory=lambda: source,
+        engine_factory=(lambda: _OneByOne(engine)) if old else (lambda: engine),
+        translator_factory=lambda name: build_translator(name, settings),
+        db_factory=lambda: Database(":memory:"),
+        min_call_s=live_min_call_s(settings),
+        **({"max_pending_audio": 3} if old else {}),
+    )
+    heard: dict[int, tuple[str, float]] = {}
+    translated: dict[int, tuple[str, float]] = {}
+    states: list[str] = []
+    finished: list[str] = []
+    voice.line_heard.connect(lambda i, t: heard.__setitem__(i, (t, time.monotonic())))
+    voice.line_translated.connect(lambda i, t: translated.__setitem__(i, (t, time.monotonic())))
+    voice.state_changed.connect(states.append)
+    voice.finished.connect(finished.append)
+    max_backlog = 0.0
+    try:
+        voice.start(settings.translator, default_profile().context("en"), "en")
+        if not wait_until(app, lambda: "listening" in states or bool(finished), 120_000):
+            return {"error": "không bắt đầu nghe được"}
+        if finished:
+            return {"error": finished[0]}
+        deadline = time.monotonic() + source.length_s + 60
+        while time.monotonic() < deadline:
+            app.processEvents()
+            now = time.monotonic()
+            with voice._audio_cv:
+                oldest = voice._audio[0][0] if voice._audio else None
+            if oldest is not None:
+                max_backlog = max(max_backlog, now - oldest)
+            ended = source.t0 is not None and now > source.t0 + source.length_s + 3.0
+            idle = not voice._audio and not voice._pending
+            last = max((t for _, t in heard.values()), default=0.0)
+            if ended and idle and now > last + 2.0 and all(i in translated for i in heard):
+                break
+            time.sleep(0.05)
+        end_at = source.t0 + source.length_s if source.t0 is not None else time.monotonic()
+        last_tr = max((t for _, t in translated.values()), default=end_at)
+    finally:
+        voice.stop()
+    return {
+        "lines": [heard[i][0] for i in sorted(heard)],
+        "translated": sum(1 for i in heard if i in translated),
+        "dropped": voice.stats["dropped_audio"],
+        "filtered": voice.stats["filtered"],
+        "stt_calls": voice.stats["stt_calls"],
+        "utterances": voice.stats["utterances"],
+        "max_backlog": max_backlog,
+        "tail": max(0.0, last_tr - end_at),
+        "samples": [(heard[i][0], translated.get(i, ("", 0))[0]) for i in sorted(heard)][:4],
+    }
+
+
+def run_dialogue_test(app: QApplication, settings: Settings) -> int:
+    import shutil
+    import tempfile
+
+    from dichtat.app.self_test import _Report, word_accuracy
+    from dichtat.config import data_dir
+    from dichtat.engines.stt.whisper import FasterWhisperEngine
+
+    r = _Report()
+    print("== Dịch Tất: thử nghe hội thoại dài (không phát ra loa) ==", flush=True)
+    data_dir().mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="dialogue-test-", dir=data_dir()))
+    try:
+        wav = tmp / "hoi-thoai.wav"
+        err = synth_dialogue_wav(DIALOGUE, wav)
+        if not r.check("Tạo hội thoại mẫu bằng giọng Windows", not err, err):
+            return 1
+        audio = load_wav_16k(wav)
+        r.info(f"Hội thoại {len(DIALOGUE)} câu, dài {audio.size / SAMPLE_RATE:.1f} s")
+        engine = FasterWhisperEngine(model=settings.voice_model)
+        t0 = time.perf_counter()
+        try:
+            engine.load()
+        except Exception as e:  # noqa: BLE001
+            r.check(f"Nạp Whisper {settings.voice_model}", False, str(e))
+            return 1
+        r.info(f"Nạp Whisper {settings.voice_model}: {time.perf_counter() - t0:.1f} s")
+        expected = " ".join(text for _, text in DIALOGUE)
+        results = {}
+        for label, old in (("kiểu cũ", True), ("kiểu mới", False)):
+            r.info(f"--- Lượt {label} ---")
+            res = _run_once(app, settings, audio, engine, old)
+            if "error" in res:
+                r.check(f"[{label}] Nghe được", False, res["error"])
+                continue
+            acc = word_accuracy(" ".join(res["lines"]), expected)
+            res["acc"] = acc
+            results[label] = res
+            r.info(
+                f"[{label}] {len(res['lines'])} dòng, đúng {acc:.0%} số từ, bỏ vì máy chậm "
+                f"{res['dropped']}, nghi bịa {res['filtered']}, {res['stt_calls']} lượt nhận "
+                f"cho {res['utterances']} câu, chờ lâu nhất {res['max_backlog']:.1f} s, dịch xong "
+                f"{res['tail']:.1f} s sau khi hết tiếng, có bản dịch {res['translated']}/"
+                f"{len(res['lines'])}"
+            )
+            for src, vi in res["samples"]:
+                r.info(f"  {src} => {vi}")
+        new = results.get("kiểu mới")
+        if new is None:
+            return 1
+        r.check("Không bỏ câu nào vì máy chậm", new["dropped"] == 0, f"bỏ {new['dropped']}")
+        r.check("Nghe đúng hội thoại", new["acc"] >= 0.85, f"đúng {new['acc']:.0%} số từ")
+        r.check(
+            "Câu nào nghe được cũng có bản dịch",
+            new["translated"] == len(new["lines"]) and new["lines"],
+            f"{new['translated']}/{len(new['lines'])}",
+        )
+        r.check("Dịch xong ngay sau khi hết tiếng", new["tail"] <= 12.0, f"{new['tail']:.1f} s")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(
+        "== Kết quả:",
+        "TẤT CẢ ĐẠT ==" if not r.failed else f"{len(r.failed)} mục lỗi ==",
+        flush=True,
+    )
+    for name in r.failed:
+        print(f"   - {name}", flush=True)
+    return 0 if not r.failed else 1

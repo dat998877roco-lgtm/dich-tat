@@ -9,15 +9,18 @@ Ba luồng nền, nối với nhau bằng hàng đợi:
 Nguồn chữ (SOURCE_TEXT, chế độ dịch clipboard): không có luồng nghe, chữ được đưa vào bằng
 `add_text()` từ luồng giao diện, phần dịch và phụ đề dùng chung.
 
-Phụ đề chỉ có ích khi kịp lúc: câu nào chờ quá `stale_s` mà chưa dịch được thì bỏ, còn
-hàng đợi nhận giọng bị dồn (máy chậm) thì bỏ câu cũ, giữ câu mới.
+Phụ đề chỉ có ích khi kịp lúc: câu nào chờ quá `stale_s` mà chưa dịch được thì bỏ.
+
+Nghe hội thoại dài (24/12): Whisper tốn gần như nhau cho câu 1 s hay 8 s (laptop 3,3-4,6 s),
+nên khi người nói nhanh hơn máy nghe, các câu đang chờ được gộp vào một lượt nhận thay vì
+bỏ câu cũ như trước. Loa ngừng phát (WASAPI không gửi mẫu nào) thì coi như im lặng để chốt
+câu đang dở; lâu không có tiếng thì mở lại loa mặc định (đã cắm tai nghe, đổi loa).
 """
 
 from __future__ import annotations
 
 import logging
 import math
-import queue
 import threading
 import time
 from collections import deque
@@ -33,13 +36,25 @@ from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.audio.capture import AudioSource
 from dichtat.engines.audio.vad import SAMPLE_RATE, UtteranceSegmenter
-from dichtat.engines.stt.base import SttEngine, SttError, is_hallucination
+from dichtat.engines.stt.base import (
+    SttEngine,
+    SttError,
+    Transcript,
+    is_hallucination,
+    transcribe_batch,
+)
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
 
 SOURCE_WHISPER = "whisper"  # thu tiếng loa + Whisper chạy trên máy
 SOURCE_CAPTIONS = "livecaptions"  # đọc chữ từ Live Captions của Windows 11
 SOURCE_TEXT = "text"  # chữ đưa vào bằng add_text() (chép từ game, công cụ móc chữ)
+
+SILENCE_FILL_S = 0.3  # loa không gửi mẫu nào quá lâu chừng này: bơm im lặng cho VAD
+SOUND_FLOOR = 1e-4  # mẫu nhỏ hơn mức này coi là im lặng (loa vẫn gửi mẫu toàn số 0)
+REOPEN_AFTER_S = (4.0, 8.0, 16.0, 30.0)  # im lặng bấy lâu thì mở lại loa mặc định, lùi dần
+LANG_VOTES = 5  # tự nhận ngôn ngữ: xét chừng ấy lượt gần nhất
+LANG_LOCK_HITS = 3  # ... cùng một tiếng từ chừng ấy lượt thì khóa luôn tiếng đó
 
 
 class CaptionReader(Protocol):
@@ -88,7 +103,7 @@ class VoiceTranslator(QObject):
         min_call_s: float = 4.0,
         batch_max: int = 6,
         stale_s: float = 20.0,
-        max_pending_audio: int = 3,
+        max_pending_audio: int = 24,
         clock: Callable[[], float] = time.monotonic,
         label: str = "Giọng nói",
     ) -> None:
@@ -104,7 +119,14 @@ class VoiceTranslator(QObject):
         self._stale_s = stale_s
         self._clock = clock
         self.gate = RateGate(min_interval_s=min_call_s)
-        self._audio_q: queue.Queue[np.ndarray] = queue.Queue(maxsize=max_pending_audio)
+        # Câu âm thanh chờ nhận giọng: (lúc cắt xong, âm thanh). Không dùng queue.Queue vì
+        # cần lấy nhiều câu một lượt và xem tổng độ dài trước khi lấy.
+        self._max_pending_audio = max(1, max_pending_audio)
+        self._audio: deque[tuple[float, np.ndarray]] = deque()
+        self._audio_cv = threading.Condition()
+        self._last_drop_log = 0.0
+        self._auto_lang: str | None = None  # tiếng đã khóa khi để "tự nhận"
+        self._lang_votes: deque[tuple[str, float]] = deque(maxlen=LANG_VOTES)
         self._pending: list[VoiceLine] = []
         self._pending_lock = threading.Lock()
         self._wake = threading.Event()
@@ -120,6 +142,8 @@ class VoiceTranslator(QObject):
         self.stats = {
             "utterances": 0,
             "dropped_audio": 0,
+            "stt_calls": 0,
+            "reopened": 0,
             "lines": 0,
             "filtered": 0,
             "model_calls": 0,
@@ -149,7 +173,10 @@ class VoiceTranslator(QObject):
         self.gate.reset()
         self._stop = stop = threading.Event()
         self._wake = threading.Event()
-        self._audio_q = queue.Queue(maxsize=self._audio_q.maxsize)
+        with self._audio_cv:
+            self._audio.clear()
+        self._auto_lang = None
+        self._lang_votes.clear()
         with self._pending_lock:
             self._pending = []
         self.state_changed.emit("loading")
@@ -213,12 +240,27 @@ class VoiceTranslator(QObject):
         was_running = self.running
         self._stop.set()
         self._wake.set()
+        with self._audio_cv:
+            self._audio_cv.notify_all()
         deadline = time.monotonic() + join_s
         for t in self._threads:
             if t is not threading.current_thread():
                 t.join(max(0.0, deadline - time.monotonic()))
         self._threads = []
         if was_running:
+            s = self.stats
+            log.info(
+                "%s tắt: nghe %d câu (%d lượt nhận, bỏ %d vì máy chậm, %d nghi bịa), "
+                "dịch %d, %d quá hạn, mở lại loa %d lần",
+                self.label,
+                s["lines"],
+                s["stt_calls"],
+                s["dropped_audio"],
+                s["filtered"],
+                s["translated"],
+                s["stale"],
+                s["reopened"],
+            )
             self.state_changed.emit("stopped")
 
     def _finish(self, stop: threading.Event, reason: str) -> None:
@@ -227,6 +269,8 @@ class VoiceTranslator(QObject):
             return
         stop.set()
         self._wake.set()
+        with self._audio_cv:
+            self._audio_cv.notify_all()
         self.finished.emit(reason)
         self.state_changed.emit("stopped")
 
@@ -244,10 +288,33 @@ class VoiceTranslator(QObject):
                     return
                 source.read(0.0)
             source.read(0.0)
+            reopen = getattr(source, "restart", None)
+            now = time.monotonic()
+            last_audio = last_sound = last_reopen = now
+            idle_step = 0
             while not stop.is_set():
                 audio = source.read(0.25)
+                now = time.monotonic()
+                if audio.size:
+                    last_audio = now
+                    if float(np.max(np.abs(audio))) > SOUND_FLOOR:
+                        last_sound = now
+                        idle_step = 0
+                elif getattr(segmenter, "active", False) and now - last_audio >= SILENCE_FILL_S:
+                    # Loa ngừng phát thì WASAPI không gửi mẫu nào: không bơm im lặng thì câu
+                    # đang dở cứ treo tới khi có tiếng lại.
+                    gap = min(now - last_audio, 1.0)
+                    audio = np.zeros(int(gap * SAMPLE_RATE), dtype=np.float32)
+                    last_audio = now
                 for utt in segmenter.feed(audio):
                     self._push_audio(utt)
+                if reopen is None or getattr(segmenter, "active", False):
+                    continue
+                wait = REOPEN_AFTER_S[min(idle_step, len(REOPEN_AFTER_S) - 1)]
+                if now - max(last_sound, last_reopen) >= wait:
+                    last_reopen = now
+                    idle_step += 1
+                    self._reopen_source(source, reopen)
             tail = segmenter.flush()
             if tail is not None and tail.size >= SAMPLE_RATE // 2:
                 self._push_audio(tail)
@@ -261,18 +328,70 @@ class VoiceTranslator(QObject):
                 except Exception:  # noqa: BLE001
                     log.exception("Lỗi khi tắt nguồn âm thanh")
 
+    def _reopen_source(self, source: AudioSource, reopen: Callable[[], None]) -> None:
+        """Lâu không có tiếng: mở lại loa mặc định. Đã cắm tai nghe hay đổi loa thì từ giờ
+        nghe loa mới; mở không được (loa vừa rút) thì để lượt sau thử lại, không tắt nghe."""
+        before = getattr(source, "name", "")
+        try:
+            reopen()
+        except Exception as e:  # noqa: BLE001
+            log.warning("Mở lại loa lỗi (%s), sẽ thử lại", e)
+            return
+        self.stats["reopened"] += 1
+        after = getattr(source, "name", "")
+        if after != before:
+            log.info("Loa mặc định đổi: '%s' -> '%s'", before, after)
+            self.notice.emit(f"Đang nghe loa: {after}", False)
+
     def _push_audio(self, utt: np.ndarray) -> None:
         self.stats["utterances"] += 1
-        while True:
-            try:
-                self._audio_q.put_nowait(utt)
-                return
-            except queue.Full:
-                try:  # máy nhận giọng chậm hơn người nói: bỏ câu cũ nhất, giữ câu mới
-                    self._audio_q.get_nowait()
-                    self.stats["dropped_audio"] += 1
-                except queue.Empty:
-                    pass
+        dropped = 0
+        with self._audio_cv:
+            self._audio.append((time.monotonic(), utt))
+            # Câu được gộp khi nhận, nên chỉ bỏ khi dồn quá nhiều (máy treo, model đang nạp).
+            while len(self._audio) > self._max_pending_audio:
+                self._audio.popleft()
+                dropped += 1
+            self._audio_cv.notify()
+        if dropped:
+            self._note_dropped(dropped)
+
+    def _note_dropped(self, n: int) -> None:
+        self.stats["dropped_audio"] += n
+        now = time.monotonic()
+        if now - self._last_drop_log >= 10.0:
+            self._last_drop_log = now
+            log.warning(
+                "%s: máy nghe chậm, đã bỏ tổng cộng %d câu", self.label, self.stats["dropped_audio"]
+            )
+
+    def _next_batch(self, stop: threading.Event, max_s: float) -> list[np.ndarray]:
+        """Đợi câu kế tiếp rồi lấy luôn các câu đang chờ sau nó, tổng tối đa `max_s` giây
+        (`max_s` = 0: từng câu một). Câu chờ quá `stale_s` thì bỏ: phụ đề trễ vậy là vô ích."""
+        from dichtat.engines.stt.whisper import BATCH_GAP_S
+
+        with self._audio_cv:
+            if not self._audio and not stop.is_set():
+                self._audio_cv.wait(0.3)
+            if not self._audio or stop.is_set():
+                return []
+            now = time.monotonic()
+            old = 0
+            while self._audio and now - self._audio[0][0] > self._stale_s:
+                self._audio.popleft()
+                old += 1
+            batch: list[np.ndarray] = []
+            total = 0.0
+            while self._audio:
+                size = self._audio[0][1].size / SAMPLE_RATE
+                extra = size + (BATCH_GAP_S if batch else 0.0)
+                if batch and total + extra > max_s:
+                    break
+                batch.append(self._audio.popleft()[1])
+                total += extra
+        if old:
+            self._note_dropped(old)
+        return batch
 
     # ----- luồng nhận giọng -----
     def _stt_loop(self, stop: threading.Event, engine_ready: threading.Event) -> None:
@@ -290,14 +409,18 @@ class VoiceTranslator(QObject):
             return
         self.state_changed.emit("listening")
         errors = 0
+        max_s = (
+            float(getattr(engine, "max_batch_s", 0.0))
+            if hasattr(engine, "transcribe_many")
+            else 0.0
+        )
         while not stop.is_set():
-            try:
-                utt = self._audio_q.get(timeout=0.3)
-            except queue.Empty:
+            batch = self._next_batch(stop, max_s)
+            if not batch:
                 continue
             t0 = time.perf_counter()
             try:
-                tr = engine.transcribe(utt, self.language)
+                results = transcribe_batch(engine, batch, self.language or self._auto_lang)
                 errors = 0
             except SttError as e:
                 errors += 1
@@ -306,19 +429,50 @@ class VoiceTranslator(QObject):
                     self._finish(stop, f"Bộ nhận giọng lỗi liên tục: {e}")
                     return
                 continue
+            self.stats["stt_calls"] += 1
             ms = (time.perf_counter() - t0) * 1000
-            if is_hallucination(tr):
-                self.stats["filtered"] += 1
+            if len(batch) > 1:
                 log.info(
-                    "Bỏ câu nghi bịa: %r (%.1f s, no_speech %.2f, logprob %.2f)",
-                    tr.text,
-                    tr.duration_s,
-                    tr.no_speech_prob,
-                    tr.avg_logprob,
+                    "Nhận %d câu một lượt (%.1f s âm thanh, %.0f ms)",
+                    len(batch),
+                    sum(a.size for a in batch) / SAMPLE_RATE,
+                    ms,
                 )
-                continue
-            log.info("Nghe %.1f s -> %r (%s, %.0f ms)", tr.duration_s, tr.text, tr.language, ms)
-            self._add_line(tr.text, tr.language)
+            voted = False
+            for tr in results:
+                if is_hallucination(tr):
+                    self.stats["filtered"] += 1
+                    log.info(
+                        "Bỏ câu nghi bịa: %r (%.1f s, no_speech %.2f, logprob %.2f)",
+                        tr.text,
+                        tr.duration_s,
+                        tr.no_speech_prob,
+                        tr.avg_logprob,
+                    )
+                    continue
+                log.info("Nghe %.1f s -> %r (%s, %.0f ms)", tr.duration_s, tr.text, tr.language, ms)
+                if not voted:  # cả lượt chỉ nhận ngôn ngữ một lần: một phiếu
+                    voted = True
+                    self._vote_language(tr)
+                self._add_line(tr.text, tr.language)
+
+    def _vote_language(self, tr: Transcript) -> None:
+        """Để "tự nhận" thì Whisper hay đoán nhầm câu ngắn (tiếng Anh thành tiếng Wales, tiếng
+        Đức). Khi đa số lượt gần đây cùng một tiếng thì khóa tiếng đó cho tới lúc tắt nghe."""
+        if self.language is not None or self._auto_lang is not None:
+            return
+        if not tr.language or tr.duration_s < 1.0:
+            return
+        self._lang_votes.append((tr.language, tr.language_prob))
+        langs = [lang for lang, _ in self._lang_votes]
+        top = max(set(langs), key=langs.count)
+        probs = [p for lang, p in self._lang_votes if lang == top]
+        if len(probs) < LANG_LOCK_HITS:
+            return
+        if any(p > 0 for p in probs) and sum(probs) / len(probs) < 0.5:
+            return
+        self._auto_lang = top
+        log.info("%s: tự nhận là tiếng '%s', từ giờ nghe theo tiếng này", self.label, top)
 
     def _add_line(self, text: str, language: str | None) -> None:
         """Câu vừa nghe được: hiện chữ gốc ngay, xếp hàng chờ dịch."""

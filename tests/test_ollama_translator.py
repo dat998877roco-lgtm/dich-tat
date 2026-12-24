@@ -185,10 +185,20 @@ def test_fallback_skip_durations_and_errors():
     tr.translate(SEGS[:1], CTX)
     assert len(primary.calls) == 2
 
-    # Sai key (không thử lại được): báo lên, không dịch dự phòng
-    bad = FallbackTranslator(Failing(TranslationError("sai key")), MockTranslator())
+    # Sai key (lỗi cài đặt): báo lên, không dịch dự phòng
+    bad = FallbackTranslator(Failing(TranslationError("sai key", fatal=True)), MockTranslator())
     with pytest.raises(TranslationError, match="sai key"):
         bad.translate(SEGS[:1], CTX)
+
+    # Một lượt hỏng (bị chặn nội dung, JSON hỏng): lượt đó dịch trên máy, lượt sau vẫn gọi
+    # bộ dịch chính, không bỏ qua nó
+    broken = Failing(TranslationError("Phản hồi JSON không hợp lệ."))
+    once = FallbackTranslator(broken, MockTranslator(prefix="[local] "), clock=lambda: 0.0)
+    assert once.translate(SEGS[:1], CTX) == {0: "[local] 鍛冶屋"}
+    assert not once.last_cacheable
+    broken.error = None
+    assert once.translate(SEGS[:1], CTX) == {0: "[gemini] 鍛冶屋"}
+    assert len(broken.calls) == 3  # lượt hỏng + lượt dịch được (MockTranslator ghi thêm một)
 
     # Cả hai đều lỗi: báo cả hai lý do
     both = FallbackTranslator(

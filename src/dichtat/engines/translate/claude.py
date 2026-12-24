@@ -81,11 +81,13 @@ class ClaudeTranslator:
                 messages=[{"role": "user", "content": build_user_message(segments, ctx)}],
             )
         except anthropic.AuthenticationError as e:
-            raise TranslationError("API key không hợp lệ. Kiểm tra lại trong Cài đặt.") from e
+            raise TranslationError(
+                "API key không hợp lệ. Kiểm tra lại trong Cài đặt.", fatal=True
+            ) from e
         except anthropic.PermissionDeniedError as e:
-            raise TranslationError("API key không có quyền dùng model này.") from e
+            raise TranslationError("API key không có quyền dùng model này.", fatal=True) from e
         except anthropic.NotFoundError as e:
-            raise TranslationError(f"Không tìm thấy model {self._model}.") from e
+            raise TranslationError(f"Không tìm thấy model {self._model}.", fatal=True) from e
         except anthropic.RateLimitError as e:
             raise TranslationError("Vượt giới hạn tốc độ API, thử lại sau.", retryable=True) from e
         except anthropic.APITimeoutError as e:

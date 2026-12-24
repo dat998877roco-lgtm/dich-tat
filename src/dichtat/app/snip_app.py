@@ -190,6 +190,19 @@ def available_ocr_langs() -> list[str]:
     return list(dict.fromkeys(langs)) or ["en"]
 
 
+def live_min_call_s(s: Settings) -> float:
+    """Khoảng cách tối thiểu giữa hai lượt dịch của phụ đề (giọng nói, clipboard).
+
+    Người nghe hội thoại hay bấm qua từng câu thoại: chờ 4 s như chế độ cả cửa sổ thì phụ đề
+    trễ thấy rõ. 2 s/lượt vẫn dưới giới hạn mỗi phút của bản miễn phí; vượt thì RateGate tự
+    lùi theo retryDelay của Gemini. Ai đặt thấp hơn trong Cài đặt thì theo Cài đặt. Bộ dịch
+    trên máy (Ollama) không có giới hạn lượt: chỉ giãn 0,3 s để gom câu đến sát nhau.
+    """
+    if s.translator == "ollama":
+        return min(s.window_min_call_ms / 1000, 0.3)
+    return min(s.window_min_call_ms / 1000, 2.0)
+
+
 def build_translator(name: str, settings: Settings) -> Translator:
     if name == "mock":
         from dichtat.engines.translate.mock import MockTranslator
@@ -341,7 +354,7 @@ class SnipController(QObject):
             engine_factory=self._voice_engine,
             translator_factory=tr_factory,
             db_factory=db_factory,
-            min_call_s=settings.window_min_call_ms / 1000,
+            min_call_s=self._clip_min_call_s(settings),
         )
         self.voice.line_heard.connect(self._on_voice_heard)
         self.voice.line_translated.connect(self._on_voice_translated)
@@ -525,7 +538,7 @@ class SnipController(QObject):
         self.settings = new
         self._apply_view(new)
         self.window_scanner.gate.min_interval_s = new.window_min_call_ms / 1000
-        self.voice.gate.min_interval_s = new.window_min_call_ms / 1000
+        self.voice.gate.min_interval_s = self._clip_min_call_s(new)
         self.clip.gate.min_interval_s = self._clip_min_call_s(new)
         self._persist()
         if tr_changed:
@@ -879,10 +892,7 @@ class SnipController(QObject):
     # ----- dịch chữ chép vào clipboard (công cụ móc chữ, Ctrl+C) -----
     @staticmethod
     def _clip_min_call_s(s: Settings) -> float:
-        # Người đọc bấm qua từng câu thoại: chờ 4 s như chế độ cả cửa sổ thì phụ đề trễ thấy rõ.
-        # 2 s/lượt vẫn dưới giới hạn mỗi phút của bản miễn phí; vượt thì RateGate tự lùi theo
-        # retryDelay của Gemini. Ai đặt thấp hơn trong Cài đặt thì theo Cài đặt.
-        return min(s.window_min_call_ms / 1000, 2.0)
+        return live_min_call_s(s)
 
     def clipboard_mode(self) -> bool:
         return self._clip_on
@@ -1619,6 +1629,11 @@ def main(argv: list[str] | None = None) -> int:
         help="thử dịch giọng nói: Windows đọc câu mẫu qua loa, app nghe và dịch",
     )
     ap.add_argument(
+        "--voice-dialogue-test",
+        action="store_true",
+        help="thử nghe hội thoại dài từ tệp (không phát ra loa), so kiểu cũ và kiểu mới",
+    )
+    ap.add_argument(
         "--clip-test",
         action="store_true",
         help="thử dịch clipboard: một tiến trình khác chép câu mẫu vào clipboard, app dịch",
@@ -1664,6 +1679,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.voice_source:
             settings = replace(settings, voice_source=args.voice_source)
         return run_voice_test(app, settings)
+    if args.voice_dialogue_test:
+        from dichtat.app.dialogue_test import run_dialogue_test
+
+        return run_dialogue_test(app, settings)
     if args.render_test:
         from dichtat.app.self_test import run_render_test
 

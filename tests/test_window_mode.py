@@ -203,15 +203,24 @@ def test_rate_gate_spacing_backoff_and_block():
     g2.on_success()
     assert g2.on_error(0.0, TranslationError("x", retryable=True)) == 15.0
 
-    # Hết lượt trong ngày hoặc sai key: dừng hẳn tới khi reset
+    # Hết lượt trong ngày: đợi 1 giờ rồi thử lại, không khóa hẳn
+    g5 = RateGate()
+    daily = TranslationError("hết ngày", retryable=True, daily_quota=True)
+    assert g5.on_error(0.0, daily) == 3600.0
+    assert g5.wait_time(10.0) == pytest.approx(3590.0) and g5.blocked_reason is None
+    assert g5.wait_time(3600.0) == 0.0
+    # Lỗi cài đặt (sai key): dừng hẳn tới khi reset
     g3 = RateGate()
-    assert g3.on_error(0.0, TranslationError("hết ngày", retryable=True, daily_quota=True)) == (
-        math.inf
-    )
-    assert g3.wait_time(1e9) == math.inf and g3.blocked_reason == "hết ngày"
+    assert g3.on_error(0.0, TranslationError("sai key", fatal=True)) == math.inf
+    assert g3.wait_time(1e9) == math.inf and g3.blocked_reason == "sai key"
     g3.reset()
     assert g3.wait_time(0.0) == 0.0
-    assert RateGate().on_error(0.0, TranslationError("sai key")) == math.inf
+    # Một lượt hỏng (bị chặn nội dung, JSON hỏng): đợi ngắn rồi dịch tiếp, không khóa.
+    # Trước đây lỗi này khóa luôn: giọng nói chỉ dịch được 2-3 câu đầu.
+    g6 = RateGate(min_interval_s=0)
+    bad = TranslationError("Phản hồi JSON không hợp lệ.")
+    assert [g6.on_error(0.0, bad) for _ in range(3)] == [2.0, 4.0, 6.0]
+    assert g6.blocked_reason is None and g6.wait_time(6.0) == 0.0
     with pytest.raises(ValueError):
         RateGate(min_interval_s=-1)
 

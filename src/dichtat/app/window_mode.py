@@ -47,6 +47,10 @@ log = logging.getLogger("dichtat.window")
 # ----------------------------------------------------------------- giãn nhịp gọi model
 
 
+DAILY_QUOTA_WAIT_S = 3600.0
+BAD_RESPONSE_WAIT_S = 2.0  # lượt dịch hỏng (phản hồi lỗi): đợi chút rồi dịch tiếp
+
+
 class RateGate:
     """Quyết định khi nào được gọi model tiếp.
 
@@ -55,7 +59,11 @@ class RateGate:
       dần 15 s, 30 s, 60 s... tối đa `backoff_max_s`.
     - Máy chủ bận (503) hoặc mất mạng: lùi ngắn hơn, 3 s, 6 s, 12 s... (bộ dịch đã thử
       model dự phòng trước khi báo lỗi).
-    - Hết lượt trong ngày hoặc lỗi không thử lại được (sai key): dừng gọi tới khi `reset()`.
+    - Hết lượt trong ngày: đợi 1 giờ rồi thử lại (bộ dịch thường đã tự chuyển model khác).
+    - Lỗi cài đặt (sai/thiếu key, sai model): dừng gọi tới khi `reset()`.
+    - Lỗi khác không thử lại được (phản hồi hỏng, model từ chối một đoạn): chỉ lượt đó hỏng,
+      đợi ngắn rồi dịch tiếp. Trước đây loại lỗi này cũng dừng hẳn: dịch giọng nói, dịch cả
+      cửa sổ chỉ dịch được một đoạn rồi thôi cho tới khi tắt bật lại.
     """
 
     def __init__(
@@ -100,10 +108,18 @@ class RateGate:
 
     def on_error(self, now: float, error: TranslationError) -> float:
         """Ghi nhận lỗi, trả về số giây sẽ đợi trước lượt sau (vô cực nếu dừng hẳn)."""
-        if error.daily_quota or not error.retryable:
+        if error.fatal:
             self.blocked_reason = str(error)
             return math.inf
         self._failures += 1
+        if error.daily_quota:
+            delay = DAILY_QUOTA_WAIT_S
+            self._not_before = now + delay
+            return delay
+        if not error.retryable:
+            delay = min(self._backoff_max, BAD_RESPONSE_WAIT_S * self._failures)
+            self._not_before = now + delay
+            return delay
         if error.retry_after_s is not None and error.retry_after_s > 0:
             delay = min(self._backoff_max, error.retry_after_s + 1.0)
         else:

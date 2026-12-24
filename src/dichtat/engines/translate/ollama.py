@@ -69,7 +69,8 @@ class OllamaTranslator:
             if e.code == 404 or "not found" in detail.lower():
                 raise TranslationError(
                     f"Máy chưa có model {self._model}. "
-                    f"Mở cửa sổ lệnh chạy: ollama pull {self._model}"
+                    f"Mở cửa sổ lệnh chạy: ollama pull {self._model}",
+                    fatal=True,
                 ) from e
             raise TranslationError(
                 f"Ollama lỗi ({e.code}){': ' + detail if detail else ''}.",
@@ -190,7 +191,8 @@ class FallbackTranslator:
     - Bộ dịch chính chưa trả lời sau `hedge_s` giây (mạng chập chờn, máy chủ treo tới 20 s):
       dịch song song bằng bộ dịch trên máy, bên nào xong trước thì dùng (cùng xong thì ưu tiên
       bộ dịch chính). Lượt gọi chính còn treo thì lượt sau dùng thẳng bộ dịch trên máy.
-    Lỗi không thử lại được của bộ dịch chính (sai key) vẫn báo lên để người dùng sửa.
+    Lỗi cài đặt của bộ dịch chính (sai key, sai model) vẫn báo lên để người dùng sửa. Lỗi chỉ
+    hỏng một lượt (bị chặn nội dung, phản hồi hỏng) thì lượt đó dùng bộ dịch trên máy.
     `last_cacheable` = False khi bản dịch vừa rồi do bộ dịch dự phòng làm: không ghi bộ nhớ.
     """
 
@@ -263,9 +265,15 @@ class FallbackTranslator:
             self.last_used = self.primary.model_id
             return call.out
         e = call.err
-        if not isinstance(e, TranslationError) or not e.retryable:
+        if not isinstance(e, TranslationError) or e.fatal:
             raise e
-        self._note_failure(e)
+        if e.retryable:
+            self._note_failure(e)
+        else:
+            # Chỉ lượt này hỏng (bị chặn nội dung, JSON hỏng): dịch lượt này bằng bộ dịch trên
+            # máy, lượt sau vẫn gọi bộ dịch chính.
+            self.last_reason = str(e)
+            log.warning("Bộ dịch chính trả lỗi cho lượt này (%s), dùng bộ dịch trên máy", e)
         return None
 
     def _late_primary(self, call: _Call) -> None:
@@ -275,7 +283,7 @@ class FallbackTranslator:
         if e is None:
             with self._lock:
                 self._failures = 0
-        elif isinstance(e, TranslationError) and e.retryable:
+        elif isinstance(e, TranslationError) and e.retryable and not e.fatal:
             self._note_failure(e)
         else:
             log.warning("Bộ dịch chính lỗi: %s", e)

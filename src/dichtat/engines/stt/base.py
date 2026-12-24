@@ -25,6 +25,7 @@ class Transcript:
     no_speech_prob: float = 0.0
     avg_logprob: float = 0.0
     duration_s: float = 0.0
+    language_prob: float = 0.0  # độ chắc của ngôn ngữ tự nhận (1.0 khi đã chỉ định)
 
 
 class SttEngine(Protocol):
@@ -33,6 +34,19 @@ class SttEngine(Protocol):
     def transcribe(self, audio: np.ndarray, language: str | None) -> Transcript:
         """audio: 16 kHz mono float32. language: None = tự nhận."""
         ...
+
+
+def transcribe_batch(
+    engine: SttEngine, audios: list[np.ndarray], language: str | None
+) -> list[Transcript]:
+    """Nhận nhiều câu một lượt nếu bộ nhận giọng hỗ trợ (`transcribe_many`), không thì
+    từng câu một. Trả về đúng một Transcript cho mỗi câu, theo thứ tự."""
+    many = getattr(engine, "transcribe_many", None)
+    if many is not None and len(audios) > 1:
+        out = list(many(audios, language))
+        if len(out) == len(audios):
+            return out
+    return [engine.transcribe(a, language) for a in audios]
 
 
 # Câu Whisper hay bịa ra, lấy từ dữ liệu phụ đề YouTube nó học. So sánh sau khi chuẩn hóa.

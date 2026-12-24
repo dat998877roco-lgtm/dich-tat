@@ -130,6 +130,11 @@ class LoopbackSource:
         self.name = str(dev.get("name", "loa mặc định"))
         log.info("Bắt đầu nghe '%s' (%d Hz, %d kênh)", self.name, rate, channels)
 
+    def restart(self) -> None:
+        """Mở lại loa mặc định. stop() trả PortAudio về trạng thái chưa khởi động nên lần mở
+        này đọc lại danh sách loa: tai nghe vừa cắm, loa mặc định vừa đổi đều thấy."""
+        self.start()
+
     def read(self, timeout: float) -> np.ndarray:
         try:
             first = self._q.get(timeout=timeout)

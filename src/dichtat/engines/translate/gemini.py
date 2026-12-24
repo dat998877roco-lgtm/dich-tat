@@ -86,12 +86,17 @@ def map_api_error(
             retry_after_s=parse_retry_after(full),
         )
     if "api key" in text or "api_key" in text:
-        return TranslationError("API key Gemini không hợp lệ. Bấm 'Nhập key Gemini' để nhập lại.")
+        return TranslationError(
+            "API key Gemini không hợp lệ. Bấm 'Nhập key Gemini' để nhập lại.", fatal=True
+        )
     if code in (401, 403):
-        return TranslationError("Key Gemini không có quyền dùng model này hoặc chưa bật API.")
+        return TranslationError(
+            "Key Gemini không có quyền dùng model này hoặc chưa bật API.", fatal=True
+        )
     if code == 404:
         return TranslationError(
-            f"Không tìm thấy model {model}. Chạy tools/check_gemini.py để xem model dùng được."
+            f"Không tìm thấy model {model}. Chạy tools/check_gemini.py để xem model dùng được.",
+            fatal=True,
         )
     if code >= 500:
         return TranslationError(
@@ -130,7 +135,8 @@ class GeminiTranslator:
             key = api_key if api_key is not None else resolve_api_key("gemini")
             if not key:
                 raise TranslationError(
-                    "Chưa có API key Gemini. Bấm 'Nhập key Gemini' trong cửa sổ chính."
+                    "Chưa có API key Gemini. Bấm 'Nhập key Gemini' trong cửa sổ chính.",
+                    fatal=True,
                 )
             client = genai.Client(
                 api_key=key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000))

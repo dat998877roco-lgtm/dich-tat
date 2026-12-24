@@ -19,12 +19,17 @@ class TranslationError(Exception):
         retry_after_s: float | None = None,
         daily_quota: bool = False,
         server_busy: bool = False,
+        fatal: bool = False,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.retry_after_s = retry_after_s  # máy chủ báo nên đợi bao lâu (nếu có)
         self.daily_quota = daily_quota  # hết hạn mức trong ngày: gọi lại vô ích tới hôm sau
         self.server_busy = server_busy  # máy chủ quá tải/lỗi tạm (5xx): thử lại sớm được
+        # Lỗi cài đặt, người dùng phải sửa mới hết (sai/thiếu key, không có quyền, sai tên
+        # model): ngừng gọi. Lỗi khác không thử lại được (phản hồi hỏng, model từ chối một đoạn)
+        # chỉ hỏng lượt đó: bỏ qua lượt đó và dịch tiếp, không được làm tắt chức năng dịch.
+        self.fatal = fatal
 
 
 @runtime_checkable

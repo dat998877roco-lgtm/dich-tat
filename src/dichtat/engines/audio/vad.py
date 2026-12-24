@@ -111,7 +111,9 @@ class UtteranceSegmenter:
       cắt giữa câu (mất "last night" khi giọng đọc ngắt hơi), nên mặc định 700 ms. Nhưng 700 ms
       lại gộp hai câu liền nhau thành một đoạn 6 s (phụ đề đầu chậm thêm 2,5 s), nên khi câu đã
       dài quá `long_after_s` thì chỉ cần lặng `long_silence_ms`.
-    - Câu dài quá `max_s` thì cắt ép (người nói liền mạch, nhạc có lời...).
+    - Câu dài quá `max_s` thì cắt ép (người nói liền mạch, nhạc có lời...), nhưng cắt ở khung
+      nhỏ tiếng nhất trong `cut_window_s` giây cuối để không đứt giữa từ; phần sau chỗ cắt mở
+      đầu câu kế tiếp (ý tưởng quietest_cut của bilingual-subtitle-app, MIT, viết lại).
     - Bỏ câu ngắn hơn `min_speech_ms` (tiếng click, tiếng súng ngắn bị nhận nhầm).
     - Giữ `pad_ms` âm thanh trước khi bắt đầu để không mất âm đầu.
     """
@@ -127,6 +129,7 @@ class UtteranceSegmenter:
         min_speech_ms: int = 250,
         pad_ms: int = 200,
         on_level: Callable[[float], None] | None = None,
+        cut_window_s: float = 1.5,
     ) -> None:
         self._vad = vad or default_vad()
         self._on = threshold
@@ -139,6 +142,7 @@ class UtteranceSegmenter:
             1, min(self._silence_frames, round(long_silence_ms / frame_ms))
         )
         self._max_frames = max(1, round(max_s * 1000 / frame_ms))
+        self._cut_frames = max(1, min(self._max_frames - 1, round(cut_window_s * 1000 / frame_ms)))
         self._min_frames = max(1, round(min_speech_ms / frame_ms))
         self._pad = deque(maxlen=max(0, round(pad_ms / frame_ms)))
         self._on_level = on_level
@@ -148,6 +152,7 @@ class UtteranceSegmenter:
         self._vad.reset()
         self._buf = np.zeros(0, dtype=np.float32)
         self._frames: list[np.ndarray] = []
+        self._probs: list[float] = []
         self._speech_frames = 0
         self._silence = 0
         self._active = False
@@ -187,6 +192,7 @@ class UtteranceSegmenter:
             if prob >= self._on:
                 self._active = True
                 self._frames = [*self._pad, frame]
+                self._probs = [0.0] * len(self._pad) + [prob]
                 self._speech_frames = 1
                 self._silence = 0
                 self._pad.clear()
@@ -194,6 +200,7 @@ class UtteranceSegmenter:
                 self._pad.append(frame)
             return None
         self._frames.append(frame)
+        self._probs.append(prob)
         if prob >= self._off:
             self._speech_frames += 1
             self._silence = 0
@@ -204,13 +211,47 @@ class UtteranceSegmenter:
             if len(self._frames) - self._silence >= self._long_frames
             else self._silence_frames
         )
-        if self._silence >= need or len(self._frames) >= self._max_frames:
+        if self._silence >= need:
             return self._finish()
+        if len(self._frames) >= self._max_frames:
+            return self._cut_quietest()
         return None
+
+    def _cut_quietest(self) -> np.ndarray | None:
+        """Câu quá dài: cắt ở khung ít tiếng nói nhất (rồi nhỏ tiếng nhất) trong đoạn cuối,
+        phần sau chỗ cắt giữ lại làm đầu câu kế tiếp."""
+        n = len(self._frames)
+        start = n - self._cut_frames
+        best = min(
+            range(start, n),
+            # Hòa nhau thì lấy khung muộn nhất: tiếng đều thì cắt ở cuối như trước.
+            key=lambda i: (
+                round(self._probs[i], 2),
+                round(float(np.mean(np.abs(self._frames[i]))), 4),
+                -i,
+            ),
+        )
+        head_frames, head_probs = self._frames[: best + 1], self._probs[: best + 1]
+        tail_frames, tail_probs = self._frames[best + 1 :], self._probs[best + 1 :]
+        self._frames, self._probs = head_frames, head_probs
+        self._speech_frames = sum(1 for p in head_probs if p >= self._off)
+        done = self._finish()
+        if tail_frames:
+            self._active = True
+            self._frames, self._probs = tail_frames, tail_probs
+            self._speech_frames = sum(1 for p in tail_probs if p >= self._off)
+            silence = 0
+            for p in reversed(tail_probs):
+                if p >= self._off:
+                    break
+                silence += 1
+            self._silence = silence
+        return done
 
     def _finish(self) -> np.ndarray | None:
         frames, speech = self._frames, self._speech_frames
         self._frames = []
+        self._probs = []
         self._speech_frames = 0
         self._silence = 0
         self._active = False
