@@ -146,9 +146,10 @@ class SettingsDialog(QDialog):
             "tên giống hệt. Tên trong Từ điển của hồ sơ luôn được ưu tiên."
         )
         self.learn_names.setChecked(s.learn_names)
-        self.fast_draft = QCheckBox("Đọc web tiếng Anh: hiện ngay bản dịch nháp khi cuộn trang")
+        self.fast_draft = QCheckBox("Đọc web: hiện ngay bản dịch nháp khi cuộn trang")
         self.fast_draft.setToolTip(
-            "Dùng model dịch của Firefox chạy trên máy (tải ~32 MB lần đầu, không gửi chữ đi đâu). "
+            "Dùng model dịch của Firefox chạy trên máy (không gửi chữ đi đâu): tiếng Anh tải "
+            "~32 MB lần đầu; Trung giản thể, Nhật, Hàn dịch qua tiếng Anh, thêm ~44 MB mỗi tiếng. "
             "Bản nháp dịch sát chữ; bản dịch của bộ dịch chính thay vào khi trang đứng yên."
         )
         self.fast_draft.setChecked(s.fast_draft)

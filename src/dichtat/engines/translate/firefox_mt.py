@@ -13,6 +13,10 @@ biết xưng hô hay tên trong hồ sơ, nên không ghi vào bộ nhớ dịch
 - Phần chạy model (Marian, bộ giải mã SSRU) viết bằng numpy trong dự án này. Cách đọc tệp model và
   thứ tự các phép tính theo xxnuo/MTranServer (Apache-2.0), src/converter/release.ts và graph.ts.
 - Cần thêm gói sentencepiece (Apache-2.0) để tách từ.
+- Trung (giản thể), Nhật, Hàn: dịch qua tiếng Anh bằng model "base-memory" xx-en của Mozilla
+  (~44 MB mỗi hướng, cùng giấy phép), rồi Anh sang Việt. Container 24/12: 300-450 ms một câu cả
+  hai bước; giữ đúng ý câu thoại, nhưng tên riêng và từ như 마왕 (ma vương) rơi nghĩa ("Nhà vua").
+  Chữ Trung phồn thể đọc sai nghĩa nên không dùng.
 """
 
 from __future__ import annotations
@@ -37,11 +41,10 @@ from dichtat.engines.translate.base import TranslationError
 log = logging.getLogger(__name__)
 
 MODEL_NAME = "firefox-en-vi"
-SOURCE_LANGS = ("en",)
-BASE_URL = (
-    "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/"
-    "models/en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported/"
-)
+# Tiếng nguồn có bản nháp: tiếng Anh dịch thẳng, các tiếng khác qua tiếng Anh (PIVOTS).
+SOURCE_LANGS = ("en", "zh", "ja", "ko")
+_STORE = "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/"
+BASE_URL = _STORE + "models/en-vi/test_prompsit_Ep8JhBQ3QRizDT91JVy8KQ/exported/"
 # Tệp cần dùng và mã SHA256 sau khi giải nén. Mã của model lấy từ models.json của Mozilla, mã của
 # từ vựng đo từ bản tải về ngày 24/12/2026. Khác là tệp hỏng hoặc bị thay: xoá, báo lỗi, không chạy.
 FILES = {
@@ -50,14 +53,49 @@ FILES = {
     ),
     "vocab.envi.spm": "76daa9a49e393e50c865c889290e4dc36e9453e5e1ec9df7b9f3bc39ea782537",
 }
+# Model xx-en: (địa chỉ thư mục, tệp và mã SHA256). Mã model lấy từ models.json của Mozilla, mã
+# từ vựng đo từ bản tải về ngày 24/12/2026.
+PIVOTS: dict[str, tuple[str, dict[str, str]]] = {
+    "zh": (
+        _STORE + "models/zh-en/cjk_retrain_base-memory_cNY_yaJCStGwnTeXgW8A5w/exported/",
+        {
+            "model.zhen.intgemm.alphas.bin": (
+                "5cd149601802fc8a18124a1c1306144dbbedc058630c4ddb2d53aa76fa9c7c06"
+            ),
+            "vocab.zhen.spm": "dff594318ab7d8b7b60b844ab98ebe6b932ae8045fab15235404c787715965b3",
+        },
+    ),
+    "ja": (
+        _STORE + "models/ja-en/cjk_retrain_base-memory_NLRJLD_pQFyrvgKtbie2nA/exported/",
+        {
+            "model.jaen.intgemm.alphas.bin": (
+                "3a603e20bfe1be86071913f9e23ab5129075bc0a8490151020ac4821e4f17302"
+            ),
+            "vocab.jaen.spm": "5cb217758bae05877bb3f0c2f612e4e7c1e4cb03c10db11f4a47098d7ae62919",
+        },
+    ),
+    "ko": (
+        _STORE + "models/ko-en/cjk_retrain_base-memory_QgYNtG3BTzKBFSV1wl06Pg/exported/",
+        {
+            "model.koen.intgemm.alphas.bin": (
+                "7cb30cbc0a86e242084756445268a2346136771c92b884d9b4ebb077f67d5507"
+            ),
+            "vocab.koen.spm": "1c72b740ab793cdc3a8f16913dd6b4e806c77421077dd2d85edeb7be38418598",
+        },
+    ),
+}
 _CHUNK = 1 << 20
 MAX_TOKENS = 255  # câu dài hơn bị cắt (model học trên câu tới chừng đó)
 
 
-def model_dir() -> Path:
+def model_dir(name: str = MODEL_NAME) -> Path:
     from dichtat.config import data_dir
 
-    return data_dir() / "models" / MODEL_NAME
+    return data_dir() / "models" / name
+
+
+def pivot_name(source: str) -> str:
+    return f"firefox-{source}-en"
 
 
 def _sha256(path: Path) -> str:
@@ -83,15 +121,16 @@ def install_model(
     target: Path,
     base_url: str = BASE_URL,
     fetch: Callable[[str, Path], None] = _download_gz,
+    files: dict[str, str] | None = None,
 ) -> None:
     """Tải hai tệp model, kiểm mã rồi mới đặt vào `target`. Tệp tạm nằm cạnh `target` (cùng ổ với
-    dữ liệu app, không dùng thư mục Temp trên ổ C)."""
+    dữ liệu app, không dùng thư mục Temp trên ổ C). `files` mặc định là model Anh sang Việt."""
     target.parent.mkdir(parents=True, exist_ok=True)
     work = target.parent / (target.name + ".tai-ve")
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     try:
-        for name, digest in FILES.items():
+        for name, digest in (files or FILES).items():
             fetch(base_url + name + ".gz", work / name)
             if _sha256(work / name) != digest:
                 raise TranslationError(f"Tệp {name} của model dịch nhanh bị hỏng (sai mã kiểm tra)")
@@ -285,39 +324,86 @@ class FirefoxDraftTranslator:
         root: Path | None = None,
         download: bool = True,
         installer: Callable[[Path], None] = install_model,
+        source: str = "en",
+        pivot_root: Path | None = None,
+        pivot_installer: Callable[[Path], None] | None = None,
     ) -> None:
+        if source != "en" and source not in PIVOTS:
+            raise ValueError(f"Chưa có model dịch nhanh cho tiếng '{source}'")
         self._root = root or model_dir()
         self._download = download
         self._installer = installer
+        self._source = source
         self._model: MarianModel | None = None
+        self._pivot_model: MarianModel | None = None
+        self._pivot_root: Path | None = None
+        self._pivot_installer = pivot_installer
+        if source != "en":
+            self._pivot_root = pivot_root or model_dir(pivot_name(source))
+            url, files = PIVOTS[source]
+            self._pivot_installer = pivot_installer or (
+                lambda target: install_model(target, base_url=url, files=files)
+            )
         self._lock = threading.Lock()
 
     @property
     def model_id(self) -> str:
-        return MODEL_NAME
+        return MODEL_NAME if self._source == "en" else f"firefox-{self._source}-en-vi"
 
     def is_downloaded(self) -> bool:
-        return all((self._root / name).is_file() for name in FILES)
+        if not all((self._root / name).is_file() for name in FILES):
+            return False
+        if self._pivot_root is None:
+            return True
+        return all((self._pivot_root / n).is_file() for n in PIVOTS[self._source][1])
+
+    def _ensure(self, root: Path, files: dict[str, str], installer, label: str) -> MarianModel:  # noqa: ANN001
+        if not all((root / name).is_file() for name in files):
+            if not self._download:
+                raise TranslationError("Chưa tải model dịch nhanh", fatal=True)
+            log.info("Tải model dịch nhanh (Firefox, %s) lần đầu", label)
+            installer(root)
+        try:
+            return MarianModel(root)
+        except (OSError, ValueError, KeyError, StopIteration) as e:
+            raise TranslationError(f"Không nạp được model dịch nhanh: {e}", fatal=True) from e
 
     def load(self) -> MarianModel:
         with self._lock:
             if self._model is None:
-                if not self.is_downloaded():
-                    if not self._download:
-                        raise TranslationError("Chưa tải model dịch nhanh", fatal=True)
-                    log.info("Tải model dịch nhanh (Firefox, Anh sang Việt, ~32 MB) lần đầu")
-                    self._installer(self._root)
-                try:
-                    self._model = MarianModel(self._root)
-                except (OSError, ValueError, KeyError, StopIteration) as e:
-                    raise TranslationError(
-                        f"Không nạp được model dịch nhanh: {e}", fatal=True
-                    ) from e
+                self._model = self._ensure(
+                    self._root, FILES, self._installer, "Anh sang Việt, ~32 MB"
+                )
                 log.info("Đã nạp model dịch nhanh %s", MODEL_NAME)
             return self._model
+
+    def load_pivot(self) -> MarianModel | None:
+        """Model dịch sang tiếng Anh cho tiếng nguồn không phải Anh (None với tiếng Anh)."""
+        if self._pivot_root is None or self._pivot_installer is None:
+            return None
+        with self._lock:
+            if self._pivot_model is None:
+                self._pivot_model = self._ensure(
+                    self._pivot_root,
+                    PIVOTS[self._source][1],
+                    self._pivot_installer,
+                    f"{self._source} sang Anh, ~44 MB",
+                )
+                log.info("Đã nạp model dịch nhanh %s", pivot_name(self._source))
+            return self._pivot_model
 
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:  # noqa: ARG002
         if not segments:
             return {}
-        out = self.load().translate([s.text for s in segments])
+        texts = [s.text for s in segments]
+        pivot = self.load_pivot()
+        if pivot is not None:  # Trung/Nhật/Hàn: sang tiếng Anh trước
+            texts = pivot.translate(texts)
+        model = self.load()
+        keep = [i for i, t in enumerate(texts) if t.strip()]
+        out = [""] * len(texts)
+        for i, text in zip(
+            keep, model.translate([texts[i] for i in keep]) if keep else [], strict=True
+        ):
+            out[i] = text
         return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}

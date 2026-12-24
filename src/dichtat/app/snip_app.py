@@ -369,7 +369,8 @@ class SnipController(QObject):
         self._history_db: Database | None = None
         self._stt = None  # bộ nhận giọng, giữ lại giữa các lần bật để khỏi nạp model lại
         self._denoise_failed = False  # đã thử tải model lọc nhạc mà không được (mất mạng...)
-        self._draft: Translator | None = None  # bộ dịch nháp khi đọc web (nạp model một lần)
+        # bộ dịch nháp khi đọc web theo tiếng nguồn (nạp model một lần mỗi tiếng)
+        self._drafts: dict[str, Translator] = {}
         self._comic = None  # bộ cấp model dò bong bóng thoại (tạo khi bật lần đầu)
         self.voice = voice or VoiceTranslator(
             source_factory=default_audio_source,
@@ -891,17 +892,20 @@ class SnipController(QObject):
 
     def _draft_translator(self, lang: str) -> Translator | None:
         """Bộ dịch nháp khi đọc trang (gọi từ luồng dịch nháp của bộ quét). None khi tắt trong
-        Cài đặt, chữ không phải tiếng Anh, hoặc bộ dịch giả (bài thử, chạy mẫu)."""
+        Cài đặt, tiếng chưa có model (Trung phồn thể: model đọc sai nghĩa), hoặc bộ dịch giả."""
         from dichtat.engines.translate.firefox_mt import SOURCE_LANGS, FirefoxDraftTranslator
 
         s = self.settings
         if not s.fast_draft or s.translator == "mock":
             return None
-        if (lang or "").split("-")[0].lower() not in SOURCE_LANGS:
+        code = (lang or "").lower()
+        source = code.split("-")[0]
+        if code == "zh-tw" or source not in SOURCE_LANGS:
             return None
-        if self._draft is None:
-            self._draft = FirefoxDraftTranslator()
-        return self._draft
+        draft = self._drafts.get(source)
+        if draft is None:
+            draft = self._drafts[source] = FirefoxDraftTranslator(source=source)
+        return draft
 
     def _comic_detector(self):  # noqa: ANN202 - gọi từ luồng quét
         """Bộ dò bong bóng thoại khi bật Đọc truyện tranh; None khi tắt hoặc model đang tải (tải

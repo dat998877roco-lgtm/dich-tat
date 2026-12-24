@@ -118,6 +118,67 @@ def test_draft_translator_downloads_once_and_maps_segments(tmp_path):
         off.load()
 
 
+def test_pivot_draft_goes_through_english_and_downloads_each_model_once(tmp_path):
+    """Trung/Nhật/Hàn: model xx-en của Mozilla dịch sang tiếng Anh, rồi model Anh-Việt."""
+    installs = []
+
+    class Pivot:
+        def translate(self, texts):
+            return [f"en:{t}" if t != "trống" else "" for t in texts]
+
+    class EnVi:
+        def __init__(self):
+            self.seen = []
+
+        def translate(self, texts):
+            self.seen.append(list(texts))
+            return [f"vi:{t}" for t in texts]
+
+    tr = FirefoxDraftTranslator(
+        root=tmp_path / "envi",
+        source="zh",
+        pivot_root=tmp_path / "zhen",
+        installer=lambda root: installs.append(("envi", root)),
+        pivot_installer=lambda root: installs.append(("zhen", root)),
+    )
+    assert tr.model_id == "firefox-zh-en-vi" and not tr.is_downloaded()
+    with pytest.raises(TranslationError, match="nạp"):  # cài giả không tạo tệp
+        tr.load_pivot()
+    assert installs == [("zhen", tmp_path / "zhen")]
+    tr._pivot_model, envi = Pivot(), EnVi()
+    tr._model = envi
+    segs = [Segment(1, 1, "他来了。"), Segment(2, 1, "trống")]
+    assert tr.translate(segs, TranslationContext()) == {1: "vi:en:他来了。"}
+    assert envi.seen == [["en:他来了。"]]  # câu tiếng Anh rỗng không đưa sang Anh-Việt
+    with pytest.raises(ValueError):
+        FirefoxDraftTranslator(source="vi")
+    assert FirefoxDraftTranslator(root=tmp_path / "x").load_pivot() is None
+
+
+def test_pivot_model_files_are_pinned():
+    for source, (url, files) in firefox_mt.PIVOTS.items():
+        assert url.startswith(firefox_mt._STORE) and f"/{source}-en/" in url
+        assert len(files) == 2 and all(len(h) == 64 for h in files.values())
+        assert any(n.startswith("model.") for n in files) and any(n.endswith(".spm") for n in files)
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("DICHTAT_FX_MODEL") and os.environ.get("DICHTAT_FX_ZH")),
+    reason="cần thư mục model thật",
+)
+def test_real_chinese_draft_through_english():
+    tr = FirefoxDraftTranslator(
+        root=Path(os.environ["DICHTAT_FX_MODEL"]),
+        source="zh",
+        pivot_root=Path(os.environ["DICHTAT_FX_ZH"]),
+        download=False,
+    )
+    out = tr.translate(
+        [Segment(1, 1, "他看着她，轻声说：“别怕，我会保护你。”")], TranslationContext()
+    )
+    assert "Đừng sợ" in out[1]
+
+
 @pytest.mark.skipif(not os.environ.get("DICHTAT_FX_MODEL"), reason="cần thư mục model thật")
 def test_real_model_translates_story_lines():
     tr = FirefoxDraftTranslator(root=Path(os.environ["DICHTAT_FX_MODEL"]), download=False)

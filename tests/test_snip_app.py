@@ -701,7 +701,7 @@ def test_test_commands_log_to_their_own_file(monkeypatch, tmp_path):
     assert seen == [["dichtat-test.log"], ["dichtat.log"]]
 
 
-def test_draft_translator_only_for_english_with_a_real_translator(qapp):
+def test_draft_translator_per_source_language_with_a_real_translator(qapp):
     from dichtat.app.snip_app import SnipController
 
     m = screen_map(qapp)
@@ -717,7 +717,10 @@ def test_draft_translator_only_for_english_with_a_real_translator(qapp):
     try:
         d = c._draft_translator("en")
         assert d is not None and c._draft_translator("en-US") is d  # nạp model một lần
-        assert c._draft_translator("ja") is None
+        ja = c._draft_translator("ja")  # Nhật, Trung giản thể, Hàn: qua tiếng Anh
+        assert ja is not None and ja is not d and ja.model_id == "firefox-ja-en-vi"
+        assert c._draft_translator("zh-tw") is None  # phồn thể: model đọc sai nghĩa
+        assert c._draft_translator("vi") is None
         c.settings.fast_draft = False
         assert c._draft_translator("en") is None
         c.settings.fast_draft, c.settings.translator = True, "mock"

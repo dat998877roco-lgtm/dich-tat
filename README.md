@@ -199,7 +199,7 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [whisper_streaming](https://github.com/ufal/whisper_streaming) | MIT | Tham khảo cho hướng phụ đề hiện dần từng chữ (chưa làm) |
 | [Textractor](https://github.com/Artikash/Textractor) | GPL-3.0 | Chỉ tham khảo ý tưởng (không lấy code): tiện ích "Copy to Clipboard" để nối với app, cách gỡ ký tự/câu lặp trong `app/clipboard_mode.py` |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), Silero VAD | MIT | Thư viện dùng trực tiếp |
-| [Firefox Translations](https://github.com/mozilla/translations) (model Anh sang Việt của Mozilla) | MPL-2.0 | Bản dịch nháp tức thì khi đọc web `engines/translate/firefox_mt.py`; model tải về lần đầu dùng (~32 MB) |
+| [Firefox Translations](https://github.com/mozilla/translations) (model Anh sang Việt, Trung/Nhật/Hàn sang Anh của Mozilla) | MPL-2.0 | Bản dịch nháp tức thì khi đọc web `engines/translate/firefox_mt.py`; model tải về lần đầu dùng (Anh-Việt ~32 MB, mỗi model xx-Anh ~44 MB) |
 | [MTranServer](https://github.com/xxnuo/MTranServer) | Apache-2.0 | Cách đọc tệp model Marian và thứ tự phép tính (src/converter/release.ts, graph.ts), viết lại bằng numpy trong `firefox_mt.py` |
 | [sentencepiece](https://github.com/google/sentencepiece) | Apache-2.0 | Thư viện dùng trực tiếp (tách từ cho model dịch nháp) |
 | [comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector) (ogkalu) | Apache-2.0 | Model dò bong bóng thoại cho chế độ truyện tranh `engines/detect/comic.py`; tải về lần đầu bật (168 MB) |

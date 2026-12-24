@@ -61,8 +61,9 @@ class Settings:
     voice_denoise: bool = True
     # tự nhớ tên riêng (người, nơi, chiêu thức) model đã dịch, giữ cách viết thống nhất
     learn_names: bool = True
-    # Đọc web tiếng Anh: hiện ngay bản nháp của model dịch Firefox (chạy trên máy, tải ~32 MB lần
-    # đầu), bản dịch của bộ dịch chính thay vào khi trang đứng yên.
+    # Đọc web: hiện ngay bản nháp của model dịch Firefox (chạy trên máy, tải ~32 MB lần đầu; Trung
+    # giản thể, Nhật, Hàn qua tiếng Anh, thêm ~44 MB mỗi tiếng), bản dịch của bộ dịch chính thay
+    # vào khi trang đứng yên.
     fast_draft: bool = True
     # Truyện tranh (đọc web, vùng chọn): dò từng bong bóng thoại rồi mới đọc chữ, khi trang đứng
     # yên. Tải model 168 MB lần đầu bật.
