@@ -112,3 +112,76 @@ def test_ocr_miss_on_unchanged_pixels_keeps_region_and_quick_check_removes_gone(
     f3 = blank()
     assert pipe.quick_check(f3, ORIGIN) == [rid]
     assert pipe.tracker.get(rid) is None
+
+
+def _story_page(height=2400, width=320, seed=3):
+    """Trang truyện: dòng chữ cao 16, cách 30; mỗi dòng nét riêng (ngẫu nhiên)."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    page = np.full((height, width), 240, dtype=np.uint8)
+    lines = []
+    for i, y in enumerate(range(10, height - 20, 30)):
+        length = int(rng.integers(120, 280)) // 4 * 4
+        ink = rng.integers(0, 2, size=(16, length // 4)).repeat(4, axis=1).astype(np.uint8)
+        page[y : y + 16, 20 : 20 + length] = 240 - ink * 200
+        lines.append((f"Story line {i}.", Rect(20, y, length, 16)))
+    return page, lines
+
+
+def _story_view(page, lines, top, h=200):
+    import numpy as np
+
+    v = page[top : top + h]
+    frame = np.ascontiguousarray(np.dstack([v, v, v, np.full_like(v, 255)]))
+    visible = [(text, r.offset(0, -top)) for text, r in lines if r.y >= top and r.bottom <= top + h]
+    return frame, visible
+
+
+def test_scroll_moves_translations_with_text_and_reads_only_new_strip(db):
+    page, lines = _story_page()
+    f1, vis1 = _story_view(page, lines, 300)
+    ocr = FakeOcr(vis1)
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db), follow_scroll=True)
+    ocr.frame = f1
+    first = pipe.scan(f1, ORIGIN)
+    pipe.translate(first.segments, TranslationContext())
+    ocr.frame = f1b = f1.copy()
+    pipe.scan(f1b, ORIGIN)  # chữ mới đọc lại một lần
+    before = {r.source_text: (r.region_id, r.rect) for r in pipe.tracker.regions()}
+    assert len(before) == len(vis1)
+
+    # Cuộn xuống 60 px: chữ chạy lên 60 px
+    f2, vis2 = _story_view(page, lines, 360)
+    ocr.lines, ocr.frame = vis2, f2
+    removed = pipe.quick_check(f2, ORIGIN)
+    after = {r.source_text: (r.region_id, r.rect) for r in pipe.tracker.regions()}
+    kept = [t for t, _ in vis2 if t in before]
+    assert kept and set(pipe.last_moved) == {before[t][0] for t in kept}
+    for t in kept:  # cùng vùng, cùng bản dịch, khung dời lên đúng 60 px
+        rid, rect = after[t]
+        assert rid == before[t][0] and rect == before[t][1].offset(0, -60)
+        assert pipe.tracker.get(rid).translated_text == f"[vi] {t}"
+    # Dòng đã cuộn ra khỏi khung bị xoá ngay, không nằm lại
+    assert all(before[t][0] in removed for t in before if t not in dict(vis2))
+
+    # Lần quét đầy đủ sau đó chỉ đọc dải mới lộ ra ở mép dưới
+    calls = ocr.calls
+    res = pipe.scan(f2, ORIGIN)
+    new = [t for t, _ in vis2 if t not in before]
+    assert sorted(pipe.tracker.get(s.region_id).source_text for s in res.segments) == sorted(new)
+    assert all(a.y >= 200 - 60 - 40 - 8 for a in res.scanned)  # chỉ dải dưới (cộng phần nới)
+    assert ocr.calls - calls <= 2
+
+
+def test_scroll_follow_off_for_games_by_default(db):
+    page, lines = _story_page()
+    f1, vis1 = _story_view(page, lines, 300)
+    ocr = FakeOcr(vis1)
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = f1
+    pipe.scan(f1, ORIGIN)
+    f2, vis2 = _story_view(page, lines, 360)
+    ocr.lines, ocr.frame = vis2, f2
+    pipe.quick_check(f2, ORIGIN)
+    assert pipe.last_moved == []

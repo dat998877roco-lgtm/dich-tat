@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 
 import numpy as np
@@ -370,44 +371,100 @@ class ChangingGrabber(FakeGrabber):
         return np.full((rect.h, rect.w, 4), v, dtype=np.uint8)
 
 
-def test_watch_mode_reads_only_after_change_settles(qapp):
+class RegionScene:
+    """Vùng chọn giả cho bộ quét: mỗi dòng chữ là một ô có giá trị điểm ảnh riêng, OCR giả
+    nhận chữ theo giá trị đó (như Scene của test_window_mode)."""
+
+    def __init__(self, region):
+        self.region = region
+        self.items = {}
+        self.values = {}
+        self.lock = threading.Lock()
+
+    def set(self, items):
+        with self.lock:
+            self.items = dict(items)
+
+    def render(self):
+        frame = np.zeros((self.region.h, self.region.w, 4), dtype=np.uint8)
+        frame[:, :, 3] = 255
+        with self.lock:
+            for text, r in self.items.items():
+                value = 40 + (sum(map(ord, text)) * 7) % 200
+                self.values[value] = text
+                frame[r.y : r.bottom, r.x : r.right, :3] = value
+        return frame
+
+
+class RegionSceneGrabber:
+    def __init__(self, scene):
+        self.scene = scene
+
+    def grab(self, rect):
+        assert rect == self.scene.region
+        return self.scene.render(), rect
+
+    def close(self):
+        pass
+
+
+class RegionSceneOcr:
+    name = "scene"
+
+    def __init__(self, scene):
+        self.scene = scene
+
+    def recognize(self, image, lang=None):
+        out = []
+        channel = image[:, :, 0]
+        for value in np.unique(channel):
+            text = self.scene.values.get(int(value))
+            if text is None:
+                continue
+            ys, xs = np.nonzero(channel == value)
+            rect = Rect(int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1)
+            out.append(OcrLine(text, rect))
+        return out
+
+    def close(self):
+        pass
+
+
+def test_region_scan_clears_old_text_at_once_and_reads_new_page(qapp):
+    """Vùng chọn quét liên tục bằng bộ quét chung: trang đổi là bản dịch cũ biến mất ngay (không
+    giữ tới khi có bản mới như trước), chữ mới tự đọc và dịch, không cần trang đứng yên."""
     from dichtat.app.snip_app import SnipController
 
     m = screen_map(qapp)
-    ocr = StaticOcr()
-    region = Rect(m.physical.x, m.physical.y, 60, 40)
-    # lần đọc đầu: 0; rồi 0 (không đổi), 100 (đang đổi), 100 (đứng yên -> đọc), 100, 100
-    grabber = ChangingGrabber(m.physical, [0, 0, 100, 100, 100, 100])
+    region = Rect(m.physical.x + 20, m.physical.y + 20, 300, 160)
+    scene = RegionScene(region)
+    scene.set({"Chapter one begins.": Rect(10, 10, 200, 20)})
     toggles = []
     c = SnipController(
         qapp,
-        Settings(translator="mock", last_region=region),
-        grabber,
-        ocr_factory=lambda lang: ocr,
+        Settings(translator="mock", last_region=region, window_min_call_ms=0),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: RegionSceneOcr(scene),
         screen_maps=lambda: [m],
         save=lambda _s: None,
         db_factory=lambda: Database(":memory:"),
+        window_grab_factory=lambda: RegionSceneGrabber(scene),
     )
     c.watch_toggled.connect(toggles.append)
+
+    def shown():
+        return [i.text for i in c.overlay._items]
+
     try:
-        c.repeat_region()
-        assert wait(qapp, lambda: len(c.overlay._items) == 2)
-        assert len(ocr.images) == 1
         c.set_watch(True)
-        assert toggles == [True]
-        c._watch_timer.stop()  # gọi tick bằng tay cho chắc chắn
-        c._watch_tick()  # 0: không đổi
-        c._watch_tick()  # 100: đổi nhưng chưa đứng yên
-        assert len(ocr.images) == 1
-        c._watch_tick()  # 100: đứng yên -> đọc
-        assert wait(qapp, lambda: len(ocr.images) == 2)
-        assert wait(qapp, lambda: c._inflight_since is None)
-        c._watch_tick()  # 100: giống lần đọc trước -> không đọc
-        qapp.processEvents()
-        assert len(ocr.images) == 2
-        c._watch_timer.start()
+        assert toggles == [True] and c.watching
+        assert wait(qapp, lambda: shown() == ["[vi] Chapter one begins."], 5000)
+        scene.set({})  # sang chương mới: trang trắng lúc đang tải
+        assert wait(qapp, lambda: shown() == [], 1500)
+        scene.set({"Chapter two starts here.": Rect(10, 40, 220, 20)})
+        assert wait(qapp, lambda: shown() == ["[vi] Chapter two starts here."], 5000)
         c.toggle_watch()
-        assert toggles == [True, False] and not c.watching
+        assert toggles == [True, False] and not c.watching and shown() == []
     finally:
         c.stop()
 
@@ -419,20 +476,39 @@ def test_select_region_starts_watching(qapp):
     m = screen_map(qapp)
     toggles = []
     for on in (True, False):
+        scene = RegionScene(Rect(0, 0, 1, 1))
+        scene.set({"Hello there, traveler.": Rect(5, 5, 150, 20), "Quest": Rect(5, 60, 60, 20)})
+
+        class SceneOrBlank:
+            """Bộ quét (chọn vùng xong tự quét) chụp vùng đã chọn từ cảnh giả."""
+
+            def __init__(self, scene=scene):
+                self.scene = scene
+
+            def grab(self, rect):
+                self.scene.region = rect
+                return self.scene.render(), rect
+
+            def close(self):
+                pass
+
         c = SnipController(
             qapp,
-            Settings(translator="mock", watch_after_select=on),
+            Settings(translator="mock", watch_after_select=on, window_min_call_ms=0),
             FakeGrabber(m.physical),
-            ocr_factory=lambda lang: StaticOcr(),
+            ocr_factory=(lambda lang, s=scene: RegionSceneOcr(s))
+            if on
+            else (lambda lang: StaticOcr()),
             screen_maps=lambda: [m],
             save=lambda _s: None,
             db_factory=lambda: Database(":memory:"),
+            window_grab_factory=SceneOrBlank,
         )
         c.watch_toggled.connect(toggles.append)
         try:
             c.select_region()
             drag(c.selector.windows[0], QPoint(50, 60), QPoint(250, 160))
-            assert wait(qapp, lambda c=c: len(c.overlay._items) == 2)
+            assert wait(qapp, lambda c=c: len(c.overlay._items) == 2, 5000)
             assert c.watching is on
         finally:
             c.stop()

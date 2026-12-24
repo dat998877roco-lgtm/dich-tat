@@ -49,9 +49,7 @@ from dichtat.app.ocr_worker import (
     WorkerThread,
 )
 from dichtat.app.overlay_items import (
-    ChangeWatcher,
     build_overlay_items,
-    frame_signature,
     items_for_regions,
 )
 from dichtat.app.profile_dialog import ProfileDialog
@@ -62,7 +60,14 @@ from dichtat.app.single_instance import SingleInstance
 from dichtat.app.trace import compose_overlay
 from dichtat.app.tray import TrayIcon, app_icon
 from dichtat.app.voice_mode import SOURCE_TEXT, VoiceTranslator
-from dichtat.app.window_mode import FrameGrabber, MssGrabber, WindowApi, WindowScanner
+from dichtat.app.window_mode import (
+    BROWSER_EXES,
+    FrameGrabber,
+    MssGrabber,
+    RegionTargetApi,
+    WindowApi,
+    WindowScanner,
+)
 from dichtat.config import data_dir
 from dichtat.context.profiles import (
     DEFAULT_PROFILE_NAME,
@@ -190,6 +195,15 @@ def available_ocr_langs() -> list[str]:
     return list(dict.fromkeys(langs)) or ["en"]
 
 
+def scan_min_call_s(s: Settings) -> float:
+    """Khoảng cách tối thiểu giữa hai lượt dịch khi quét (cả cửa sổ, vùng chọn): theo Cài đặt
+    với Gemini (giới hạn lượt miễn phí); bộ dịch trên máy thì 0,5 s để đọc truyện không phải
+    chờ 4 s mỗi đợt."""
+    if s.translator == "ollama":
+        return min(s.window_min_call_ms / 1000, 0.5)
+    return s.window_min_call_ms / 1000
+
+
 def live_min_call_s(s: Settings) -> float:
     """Khoảng cách tối thiểu giữa hai lượt dịch của phụ đề (giọng nói, clipboard).
 
@@ -305,10 +319,8 @@ class SnipController(QObject):
         self.overlay = OverlayWindow(mode=DisplayMode.REPLACE)
         self._apply_view(settings)
         self._flash_token = 0
-        self._watcher = ChangeWatcher()
-        self._watch_timer = QTimer(self)
-        self._watch_timer.setInterval(max(200, settings.watch_interval_ms))
-        self._watch_timer.timeout.connect(self._watch_tick)
+        # Vùng chọn đang được quét liên tục (dùng chung bộ quét với dịch cả cửa sổ)
+        self._region_on = False
 
         self.selector = RegionSelector(self)
         self.selector.selected.connect(self._on_selected)
@@ -340,7 +352,7 @@ class SnipController(QObject):
         ws.notice.connect(self._on_window_notice)
         ws.finished.connect(self._on_window_finished)
         self._window_on = False
-        self._window_active = False
+        self._window_active = False  # đích đang quét (game hoặc vùng chọn) đang hiện
         self._window_notice: tuple[str, bool, float] | None = None
         self._window_countdown_ms = window_countdown_ms  # đợi trước lần xem cửa sổ đầu tiên
         self._window_wait_s = window_wait_s  # đợi người dùng chuyển sang game tối đa bấy lâu
@@ -417,6 +429,9 @@ class SnipController(QObject):
             return
         self.stop_window()
         self._remember_game_window()
+        if self._region_on:
+            self.start_region_scan(self._region)  # đọc lại cả vùng từ đầu
+            return
         try:
             image = self._grabber.grab(self._region)
         except Exception as e:  # noqa: BLE001
@@ -488,10 +503,20 @@ class SnipController(QObject):
             self.clip.set_context(self.current_profile().context(None))
 
     def _restart_window(self) -> None:
+        if self._region_on and self._region is not None:
+            self.start_region_scan(self._region)
+            return
         hwnd = self.window_scanner.hwnd
         lang = self.settings.ocr_lang
         ctx = self.window_context(hwnd, lang)
-        self.window_scanner.start(hwnd, lang, self.settings.translator, ctx)
+        self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
+        self.window_scanner.start(
+            hwnd,
+            lang,
+            self.settings.translator,
+            ctx,
+            follow_scroll=self.window_scanner.follow_scroll,
+        )
 
     def set_lang(self, lang: str) -> None:
         if lang and lang != self.settings.ocr_lang:
@@ -537,14 +562,14 @@ class SnipController(QObject):
         tr_changed = any(getattr(old, f) != getattr(new, f) for f in tr_fields)
         self.settings = new
         self._apply_view(new)
-        self.window_scanner.gate.min_interval_s = new.window_min_call_ms / 1000
+        self.window_scanner.gate.min_interval_s = scan_min_call_s(new)
         self.voice.gate.min_interval_s = self._clip_min_call_s(new)
         self.clip.gate.min_interval_s = self._clip_min_call_s(new)
         self._persist()
         if tr_changed:
             self.result.set_translator(new.translator)
             self.reset_translators()
-            if self._window_on:  # luồng dịch cả cửa sổ giữ bộ dịch cũ: khởi động lại
+            if self._window_on or self._region_on:  # luồng dịch giữ bộ dịch cũ: khởi động lại
                 self._restart_window()
         voice_changed = tr_changed or any(
             getattr(old, f) != getattr(new, f)
@@ -565,7 +590,7 @@ class SnipController(QObject):
 
     @property
     def watching(self) -> bool:
-        return self._watch_timer.isActive()
+        return self._region_on
 
     def set_watch(self, on: bool) -> None:
         if on == self.watching:
@@ -575,14 +600,69 @@ class SnipController(QObject):
                 self.status.emit("Chọn vùng trước rồi mới bật tự đọc lại.")
                 self.watch_toggled.emit(False)
                 return
-            self.stop_window()
-            self._watcher.reset()
-            self._watch_timer.start()
-            self.status.emit("Đang theo dõi vùng: chữ đổi là tự đọc và dịch lại")
+            self.start_region_scan(self._region)
         else:
-            self._watch_timer.stop()
-            self.status.emit("Đã tắt tự đọc lại")
-        self.watch_toggled.emit(on)
+            self.stop_region_scan()
+
+    def start_region_scan(self, region: Rect) -> bool:
+        """Quét liên tục vùng đã chọn bằng bộ quét cả cửa sổ: chữ đổi, trang cuộn, sang
+        chương mới đều tự đọc và dịch lại; chữ biến mất thì bản dịch của nó xoá ngay."""
+        self.stop_window()
+        self._countdown_token += 1
+        owner = self._window_under(region)
+        api = self.window_scanner.api
+        target = RegionTargetApi(api, region, owner)
+        lang = self.settings.ocr_lang
+        ctx = self.window_context(owner or self._source_hwnd, lang)
+        try:
+            exe = api.exe_name(owner) if owner else ""
+        except OSError:
+            exe = ""
+        self._clear_overlay()
+        self._window_notice = None
+        self._region_on = True
+        self._window_active = False
+        self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
+        self.window_scanner.start(
+            owner, lang, self.settings.translator, ctx, target=target, follow_scroll=True
+        )
+        log.info(
+            "Bật quét vùng %dx%d tại (%d, %d) trên %s",
+            region.w,
+            region.h,
+            region.x,
+            region.y,
+            exe or "màn hình",
+        )
+        self.status.emit("Đang quét vùng: trang cuộn, đổi chữ là tự đọc và dịch lại")
+        self.watch_toggled.emit(True)
+        return True
+
+    def stop_region_scan(self, reason: str = "") -> None:
+        if not self._region_on:
+            return
+        self._region_on = False
+        self._window_active = False
+        self.window_scanner.stop()
+        self._clear_overlay()
+        log.info("Tắt quét vùng%s", f": {reason}" if reason else "")
+        self.status.emit(reason or "Đã tắt tự đọc lại vùng")
+        self.watch_toggled.emit(False)
+
+    def _window_under(self, region: Rect) -> int:
+        """Cửa sổ (không phải của app) nằm dưới giữa vùng chọn; không có thì cửa sổ lúc bấm
+        phím chọn vùng. 0 nếu không biết (không phải Windows)."""
+        hwnd = 0
+        try:
+            from dichtat.platform import win32
+
+            hwnd = win32.window_at(region.x + region.w // 2, region.y + region.h // 2)
+            if hwnd and self.window_scanner.api.is_own(hwnd):
+                hwnd = 0
+        except Exception as e:  # noqa: BLE001 - không phải Windows
+            log.debug("Không tìm được cửa sổ dưới vùng chọn: %s", e)
+            hwnd = 0
+        return hwnd or self._source_hwnd
 
     def toggle_watch(self) -> None:
         self.set_watch(not self.watching)
@@ -592,7 +672,8 @@ class SnipController(QObject):
             return
         self.settings.show_overlay = on
         self._persist()
-        if on and self.overlay._items and (not self._window_on or self._window_active):
+        scanning = self._window_on or self._region_on
+        if on and self.overlay._items and (not scanning or self._window_active):
             self.overlay.show()
         elif not on:
             self.overlay.hide()
@@ -649,8 +730,15 @@ class SnipController(QObject):
         lang = self.settings.ocr_lang
         profile = self.current_profile(hwnd)
         ctx = self.window_context(hwnd, lang)
-        self.window_scanner.start(hwnd, lang, self.settings.translator, ctx)
-        log.info("Bật dịch cả cửa sổ: %r (hwnd=%s, hồ sơ %r)", title, hwnd, profile.name)
+        try:
+            exe = api.exe_name(hwnd).lower()
+        except OSError:
+            exe = ""
+        self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
+        self.window_scanner.start(
+            hwnd, lang, self.settings.translator, ctx, follow_scroll=exe in BROWSER_EXES
+        )
+        log.info("Bật dịch cả cửa sổ: %r (%s, hwnd=%s, hồ sơ %r)", title, exe, hwnd, profile.name)
         note = "" if profile.builtin else f" (hồ sơ {profile.name})"
         self.status.emit(f"Đang dịch cả cửa sổ: {title or hwnd}{note}")
         self.window_toggled.emit(True)
@@ -664,6 +752,7 @@ class SnipController(QObject):
         self._window_active = False
         self.window_scanner.stop()
         self._clear_overlay()
+        log.info("Tắt dịch cả cửa sổ%s", f": {reason}" if reason else "")
         self.status.emit(reason or "Đã tắt dịch cả cửa sổ")
         self.window_toggled.emit(False)
 
@@ -964,7 +1053,7 @@ class SnipController(QObject):
         self.stop_clipboard(reason)
 
     def _on_window_active(self, active: bool) -> None:
-        if not self._window_on:
+        if not (self._window_on or self._region_on):
             return
         self._window_active = active
         if active:
@@ -977,7 +1066,7 @@ class SnipController(QObject):
         return notice[0] if notice is not None else None
 
     def _on_window_notice(self, text: str, show_on_game: bool) -> None:
-        if not self._window_on:
+        if not (self._window_on or self._region_on):
             return
         self.status.emit(text)
         if not show_on_game:
@@ -987,10 +1076,13 @@ class SnipController(QObject):
         QTimer.singleShot(5100, self._render_window)
 
     def _on_window_finished(self, reason: str) -> None:
-        self.stop_window(reason)
+        if self._region_on:
+            self.stop_region_scan(reason)
+        else:
+            self.stop_window(reason)
 
     def _render_window(self) -> None:
-        if not self._window_on:
+        if not (self._window_on or self._region_on):
             return
         rect = self.window_scanner.window_rect()
         if rect is None:
@@ -1053,7 +1145,7 @@ class SnipController(QObject):
         self.clip_watcher.stop()
         self.clip.stop(join_s=0.5)
         self.subtitles.close()
-        self._watch_timer.stop()
+        self._region_on = False
         self.selector.cancel()
         self._translations.stop()
         self._workers.stop()
@@ -1072,18 +1164,20 @@ class SnipController(QObject):
         self.settings.last_region = region
         self._persist()
         self._clear_overlay()
-        self._watcher.reset()
+        if self.settings.watch_after_select:
+            # Quét liên tục ngay (lần quét đầu đọc cả vùng). Cửa sổ kết quả, nếu bật, vẫn nhận
+            # chữ của lần đọc này; lớp chữ trên màn hình chỉ do bộ quét vẽ.
+            self.start_region_scan(region)
+            if self.settings.show_result_window:
+                self._run_ocr(region, np.ascontiguousarray(image))
+            return
+        self.stop_region_scan()
         self._run_ocr(region, np.ascontiguousarray(image))
-        if self.settings.watch_after_select and not self.watching:
-            # Không qua set_watch: nó xoá mốc vừa đọc, sẽ đọc lại ngay lần quét đầu.
-            self._watch_timer.start()
-            self.watch_toggled.emit(True)
 
     def _run_ocr(self, region: Rect, image: np.ndarray, quiet: bool = False) -> None:
-        """quiet=True (chế độ theo dõi): không hiện "đang đọc", giữ bản dịch cũ tới khi có mới."""
+        """Đọc một lần (Ctrl+Alt+R, hoặc chọn vùng khi tắt tự đọc lại)."""
         self._req_id += 1
         self._inflight_since = time.monotonic()
-        self._watcher.mark_read(frame_signature(image))
         self._shown_region = region
         if not quiet:
             self.result.show_pending(region)
@@ -1150,6 +1244,8 @@ class SnipController(QObject):
 
     # ----- lớp phủ -----
     def _show_overlay_for(self, ocr: OcrResult, parts, region: Rect) -> None:  # noqa: ANN001
+        if self._region_on or self._window_on:
+            return  # bộ quét đang vẽ lớp chữ: một lớp thôi, không chồng hai bản dịch
         maps = self._screen_maps()
         screen = screen_containing(maps, region)
         if screen is None:
@@ -1176,6 +1272,9 @@ class SnipController(QObject):
         """Thông báo ngắn ngay trên vùng chọn khi không mở cửa sổ kết quả."""
         if self.settings.show_result_window or not self.settings.show_overlay:
             return
+        if self._region_on or self._window_on:
+            self.status.emit(text)
+            return
         maps = self._screen_maps()
         screen = screen_containing(maps, self._shown_region)
         logical = physical_rect_to_logical(maps, self._shown_region)
@@ -1194,20 +1293,6 @@ class SnipController(QObject):
         self._set_overlay_items([item], screen)
         token = self._flash_token
         QTimer.singleShot(ms, lambda: token == self._flash_token and self._clear_overlay())
-
-    # ----- chế độ theo dõi -----
-    def _watch_tick(self) -> None:
-        if self._region is None or self.selector.active:
-            return
-        if self._inflight_since is not None and time.monotonic() - self._inflight_since < 15:
-            return
-        try:
-            image = self._grabber.grab(self._region)
-        except Exception:  # noqa: BLE001
-            log.exception("Chụp vùng theo dõi lỗi")
-            return
-        if self._watcher.should_read(frame_signature(image)):
-            self._run_ocr(self._region, image, quiet=True)
 
     def _on_translator_changed(self, name: str) -> None:
         if name and name != self.settings.translator:

@@ -81,7 +81,7 @@ def _controller(qapp, saved, **kw):
     from dichtat.app.snip_app import SnipController
 
     m = screen_map(qapp)
-    keys = ("window_api", "window_countdown_ms", "window_wait_s")
+    keys = ("window_api", "window_countdown_ms", "window_wait_s", "window_grab_factory")
     extra = {k: kw.pop(k) for k in list(kw) if k in keys}
     return SnipController(
         qapp,
@@ -193,23 +193,29 @@ def test_window_notice_on_game_expires(qapp, monkeypatch):
         c.stop()
 
 
-def test_watch_tick_guards(qapp, caplog):
-    saved = []
-    region = Rect(10, 10, 100, 40)
-    c = _controller(qapp, saved, last_region=region)
-    try:
-        grabs = c._grabber.grabs
-        c._inflight_since = time.monotonic()  # đang đọc/dịch dở: không chụp thêm
-        c._watch_tick()
-        assert grabs == []
-        c._inflight_since = None
+def test_region_scan_survives_capture_errors(qapp, caplog):
+    """Chụp vùng lỗi (màn hình khoá): chỉ ghi log, bộ quét vẫn chạy, tắt được bình thường."""
 
-        def boom(rect):
+    class BrokenGrabber:
+        def grab(self, rect):
             raise OSError("màn hình bị khoá")
 
-        c._grabber.grab = boom
-        c._watch_tick()  # lỗi chụp chỉ ghi log, không đổ app
-        assert "Chụp vùng theo dõi lỗi" in caplog.text
+        def close(self):
+            pass
+
+    saved = []
+    region = Rect(10, 10, 100, 40)
+    c = _controller(qapp, saved, last_region=region, window_grab_factory=BrokenGrabber)
+    try:
+        c.set_watch(True)
+        assert c.watching and c.window_scanner.target_kind == "region"
+        deadline = time.monotonic() + 2.0
+        while "Không chụp được" not in caplog.text and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        assert "Không chụp được" in caplog.text and c.window_scanner.running
+        c.set_watch(False)
+        assert not c.watching and not c.window_scanner.running
     finally:
         c.stop()
 

@@ -331,7 +331,7 @@ def test_controller_uses_profile_of_game(qapp, tmp_path):
         assert c.current_profile(43).builtin  # game khác không có hồ sơ
 
         # dịch cả cửa sổ: luồng dịch nhận ngữ cảnh của hồ sơ, sửa hồ sơ là áp dụng ngay
-        c.window_scanner.start = lambda hwnd, lang, tr, ctx=None: setattr(c, "_started", ctx)
+        c.window_scanner.start = lambda hwnd, lang, tr, ctx=None, **kw: setattr(c, "_started", ctx)
         c._window_on = True
         c.window_scanner.hwnd = 42
         c.profiles_changed()

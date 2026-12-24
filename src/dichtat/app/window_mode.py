@@ -220,6 +220,71 @@ class Win32WindowApi:
         return out
 
 
+class RegionTargetApi:
+    """Cho bộ quét cả cửa sổ quét một vùng màn hình cố định (vùng chọn bằng Ctrl+Alt+D).
+
+    Trước 24/12 vùng chọn có đường riêng: đợi cả vùng đứng yên mới đọc lại, giữ bản dịch cũ
+    tới khi có bản mới, nên đọc truyện trên web là chữ cũ đè lên trang đã cuộn, trang có
+    quảng cáo động thì có khi không bao giờ đọc lại. Giờ vùng chọn dùng chung bộ quét với dịch
+    cả cửa sổ: từng đoạn chữ được theo dõi riêng, chữ biến mất là xoá ngay, trang cuộn thì bản
+    dịch dời theo.
+
+    `owner`: cửa sổ nằm dưới vùng lúc chọn (trình duyệt); cửa sổ khác đè lên vùng thì phần bị
+    che được bỏ qua như dịch cả cửa sổ. 0 nếu không biết.
+    """
+
+    def __init__(self, base: WindowApi | None, region: Rect, owner: int = 0) -> None:
+        self._base = base
+        self.region = region
+        self.owner = owner
+
+    def foreground_window(self) -> int:
+        return self._base.foreground_window() if self._base is not None else 0
+
+    def is_own(self, hwnd: int) -> bool:
+        return self._base is not None and self._base.is_own(hwnd)
+
+    def alive(self, hwnd: int) -> bool:  # noqa: ARG002 - vùng màn hình luôn còn
+        return True
+
+    def is_foreground(self, hwnd: int) -> bool:  # noqa: ARG002 - quét cả khi chọn cửa sổ khác
+        return True
+
+    def rect(self, hwnd: int) -> Rect | None:  # noqa: ARG002
+        return self.region
+
+    def title(self, hwnd: int) -> str:  # noqa: ARG002
+        if self._base is not None and self.owner:
+            return self._base.title(self.owner)
+        return ""
+
+    def exe_name(self, hwnd: int) -> str:  # noqa: ARG002
+        if self._base is not None and self.owner:
+            return self._base.exe_name(self.owner)
+        return ""
+
+    def occluders(self, hwnd: int) -> list[Rect]:  # noqa: ARG002
+        fn = getattr(self._base, "occluders", None)
+        if fn is None or not self.owner:
+            return []
+        return fn(self.owner)
+
+
+# Trình duyệt: dịch cả cửa sổ thì dời bản dịch theo khi cuộn trang.
+BROWSER_EXES = frozenset(
+    {
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "brave.exe",
+        "opera.exe",
+        "vivaldi.exe",
+        "browser.exe",  # Cốc Cốc
+        "coccoc.exe",
+    }
+)
+
+
 # Cửa sổ của Windows hay được chọn thoáng qua khi chuyển cửa sổ: không phải game.
 SHELL_CLASSES = frozenset(
     {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "MultitaskingViewFrame"}
@@ -365,6 +430,10 @@ class WindowScanner(QObject):
         # False: quét cả khi game không được chọn (bài thử --window-test chạy không cần ai bấm
         # vào game). Phần bị cửa sổ khác che vẫn bỏ qua như thường.
         self.follow_focus = True
+        # Đích đang quét: cửa sổ thật, hoặc vùng chọn (RegionTargetApi). Đặt lại mỗi lần start.
+        self._scan_api: WindowApi | None = None
+        self.follow_scroll = False  # dời bản dịch theo khi trang cuộn (trình duyệt, vùng chọn)
+        self.target_kind = "window"  # "window" | "region": chỉ để ghi nhật ký, thông báo
 
     # ----- điều khiển (luồng giao diện) -----
     @property
@@ -378,12 +447,24 @@ class WindowScanner(QObject):
         return any(t.is_alive() for t in self._threads) and not self._stop.is_set()
 
     def start(
-        self, hwnd: int, lang: str, translator: str, ctx: TranslationContext | None = None
+        self,
+        hwnd: int,
+        lang: str,
+        translator: str,
+        ctx: TranslationContext | None = None,
+        target: WindowApi | None = None,
+        follow_scroll: bool = False,
     ) -> None:
-        """ctx: ngữ cảnh hồ sơ game; None = hồ sơ mặc định với ngôn ngữ lang."""
+        """ctx: ngữ cảnh hồ sơ game; None = hồ sơ mặc định với ngôn ngữ lang.
+
+        target: quét theo đích khác cửa sổ thật (RegionTargetApi cho vùng chọn).
+        follow_scroll: dời bản dịch theo chữ khi trang cuộn (đọc web)."""
         self.stop()
         self.ctx = ctx or default_profile().context(lang)
         self.hwnd = hwnd
+        self._scan_api = target
+        self.follow_scroll = follow_scroll
+        self.target_kind = "region" if isinstance(target, RegionTargetApi) else "window"
         self.trace = self.trace_factory()
         if self.trace is not None:
             self.trace.write({"ev": "window", "lang": lang, "translator": translator})
@@ -481,7 +562,13 @@ class WindowScanner(QObject):
         try:
             ocr = AdaptiveOcr(self._ocr_factory(lang))
             grabber = self._grab_factory()
-            pipeline = ScreenPipeline(ocr, tracker=self._tracker, ocr_lang=lang or None)
+            pipeline = ScreenPipeline(
+                ocr,
+                tracker=self._tracker,
+                ocr_lang=lang or None,
+                follow_scroll=self.follow_scroll,
+            )
+            api = self._scan_api or self.api
             active: bool | None = None
             last_rect: Rect | None = None
             last_full = -math.inf
@@ -491,11 +578,11 @@ class WindowScanner(QObject):
             tick = min(self._quick_s, self._interval)
             while not stop.is_set():
                 t0 = self._clock()
-                if not self.api.alive(hwnd):
+                if not api.alive(hwnd):
                     self._finish(stop, "Cửa sổ game đã đóng, đã tắt dịch cả cửa sổ")
                     break
-                focused = not self.follow_focus or self.api.is_foreground(hwnd)
-                rect = self.api.rect(hwnd) if focused else None
+                focused = not self.follow_focus or api.is_foreground(hwnd)
+                rect = api.rect(hwnd) if focused else None
                 now_active = rect is not None
                 if now_active != active:
                     active = now_active
@@ -522,7 +609,7 @@ class WindowScanner(QObject):
 
     def _covered(self, hwnd: int, rect: Rect) -> list[Rect]:
         """Phần cửa sổ game đang bị cửa sổ khác che. Lỗi khi hỏi Windows thì coi như không che."""
-        fn = getattr(self.api, "occluders", None)
+        fn = getattr(self._scan_api or self.api, "occluders", None)
         if fn is None:
             return []
         try:
@@ -560,7 +647,8 @@ class WindowScanner(QObject):
         rect: Rect,
         wake: threading.Event,
     ) -> bool:
-        """Xem nhanh, không OCR. True nếu có chữ đã biến mất (nên quét đầy đủ ngay)."""
+        """Xem nhanh, không OCR. True nếu có chữ đã biến mất hoặc trang vừa cuộn (nên quét
+        đầy đủ ngay: đọc phần chữ mới lộ ra)."""
         if not self._tracker.regions():
             return False
         grabbed = self._grab(grabber, hwnd, rect)
@@ -568,14 +656,15 @@ class WindowScanner(QObject):
             return False
         frame, origin, covered = grabbed
         removed = pipeline.quick_check(frame, origin, hidden=covered)
-        if not removed:
+        moved = list(pipeline.last_moved)
+        if not removed and not moved:
             return False
         with self._lock:
             self._frame, self._origin = frame, origin
             for rid in removed:
                 self._settle.pop(rid, None)
         if self.trace is not None:
-            self.trace.write({"ev": "quick", "rm": removed})
+            self.trace.write({"ev": "quick", "rm": removed, "mv": moved})
         self.regions_changed.emit()
         wake.set()
         return True

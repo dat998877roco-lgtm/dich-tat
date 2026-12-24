@@ -12,6 +12,7 @@ Cả hai không phụ thuộc Windows, nên test được bằng ảnh giả + O
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -21,6 +22,8 @@ import numpy as np
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines
 from dichtat.core.models import OcrLine, Rect, Segment, TextRegion, Translation, TranslationContext
+from dichtat.core.scroll import STEP as SCROLL_STEP
+from dichtat.core.scroll import estimate_scroll, gray_small
 from dichtat.core.service import TranslationService
 from dichtat.core.tracker import Presence, RegionTracker
 from dichtat.engines.ocr.base import OcrEngine
@@ -41,6 +44,7 @@ GONE_DIFF = 40.0
 PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại
 
 
+SCROLL_MARGIN = 40  # điểm ảnh: nới dải mới lộ ra sau khi cuộn để đọc trọn dòng vắt qua mép
 HIDDEN_EDGE = 6  # chữ cách mép phần bị che dưới mức này coi như bị che một phần (bằng phần
 # nới tối đa của khung che, để khung che không lấn sang cửa sổ khác)
 
@@ -87,6 +91,7 @@ class ScreenPipeline:
         diff_cell: int = 32,
         diff_threshold: float = 6.0,
         priority: Callable[[TextRegion], tuple[int, int]] = default_priority,
+        follow_scroll: bool = False,
     ) -> None:
         self._ocr = ocr
         self._service = service
@@ -98,12 +103,92 @@ class ScreenPipeline:
         self._prev: np.ndarray | None = None
         # Ảnh thu nhỏ từng vùng chữ ở lần cuối thấy chữ đó (toạ độ trong khung hình)
         self._sigs: dict[int, np.ndarray] = {}
+        # Dời bản dịch theo khi trang cuộn (đọc web): khung xám thu nhỏ lần trước, các dải mới
+        # lộ ra phải OCR ở lần quét tới, id vùng vừa dời ở lần gọi gần nhất.
+        self.follow_scroll = follow_scroll
+        self._scroll_gray: np.ndarray | None = None
+        self._scroll_origin: Rect | None = None
+        self._force: list[Rect] = []
+        self.last_moved: list[int] = []
+        self.scrolls = 0
 
     def reset(self) -> list[int]:
         """Quên khung trước và mọi vùng (khi đổi cửa sổ hoặc tắt chế độ)."""
         self._prev = None
         self._sigs.clear()
+        self._scroll_gray = None
+        self._force = []
+        self.last_moved = []
         return self.tracker.clear()
+
+    def _follow_scroll(self, frame: np.ndarray, origin: Rect) -> list[int]:
+        """Trang vừa cuộn: dời khung các vùng chữ đã cuộn theo, giữ nguyên bản dịch (id ở
+        `last_moved`). Vùng đứng yên (thanh đầu trang) giữ chỗ; vùng không khớp ở đâu cả để cho
+        kiểm tra thường quyết định (biến mất thì xoá). Trả về id vùng đã cuộn ra khỏi khung
+        (đã xoá)."""
+        self.last_moved = []
+        if not self.follow_scroll:
+            return []
+        gray = gray_small(frame)
+        prev, prev_origin = self._scroll_gray, self._scroll_origin
+        self._scroll_gray, self._scroll_origin = gray, origin
+        if prev is None or prev_origin != origin or not self.tracker.regions():
+            return []
+        d = estimate_scroll(prev, gray)
+        if not d:
+            return []
+        dy = -d * SCROLL_STEP  # chữ chạy lên d hàng ảnh thu nhỏ: khung đi lên d*STEP điểm ảnh
+        h, w = frame.shape[:2]
+        moved: list[int] = []
+        out: list[int] = []
+        for region in self.tracker.regions():
+            old = self._sigs.get(region.region_id)
+            if old is None:
+                continue
+            local = region.rect.offset(-origin.x, -origin.y)
+            target = local.offset(0, dy)
+            if target.y < 0 or target.bottom > h:
+                if local.y + dy + local.h <= 0 or local.y + dy >= h:
+                    out.append(region.region_id)  # cuộn ra khỏi khung hẳn
+                continue  # còn một phần trong khung: để kiểm tra thường xử lý
+            here = region_signature(frame, target)
+            stay = region_signature(frame, local)
+            d_move = (
+                float(np.abs(here - old).mean())
+                if here is not None and here.shape == old.shape
+                else math.inf
+            )
+            d_stay = (
+                float(np.abs(stay - old).mean())
+                if stay is not None and stay.shape == old.shape
+                else math.inf
+            )
+            if d_move < SAME_DIFF * 1.5 and d_move <= d_stay:
+                region.rect = region.rect.offset(0, dy)
+                self._sigs[region.region_id] = here
+                moved.append(region.region_id)
+        gone = self.tracker.remove(out)
+        for rid in gone:
+            self._sigs.pop(rid, None)
+        if moved:
+            self.scrolls += 1
+            # Khung so sánh của lần quét đầy đủ cũng dời theo: lần quét tới chỉ OCR dải mới lộ
+            # ra ở mép thay vì cả trang.
+            if self._prev is not None and self._prev.shape == frame.shape and abs(dy) < h:
+                shifted = frame.copy()
+                k = abs(dy)
+                # Dải mới lộ ra, nới thêm SCROLL_MARGIN để dòng nằm vắt qua mép (trước đó chỉ
+                # thấy một nửa nên chưa đọc) được đọc trọn.
+                m = min(h, k + SCROLL_MARGIN)
+                if dy < 0:
+                    shifted[: h - k] = self._prev[k:]
+                    self._force.append(Rect(0, h - m, w, m))
+                else:
+                    shifted[k:] = self._prev[: h - k]
+                    self._force.append(Rect(0, 0, w, m))
+                self._prev = shifted
+        self.last_moved = moved
+        return gone
 
     def _presence(self, frame: np.ndarray, origin: Rect):  # noqa: ANN202
         def check(region: TextRegion) -> Presence:
@@ -128,6 +213,7 @@ class ScreenPipeline:
         id đã xoá. Chỉ so ảnh thu nhỏ của từng vùng nên chạy được vài lần mỗi giây.
 
         `hidden`: phần bị cửa sổ khác che (toạ độ màn hình): vùng chữ chạm vào bị xoá luôn."""
+        scrolled_out = self._follow_scroll(frame, origin)
         check = self._presence(frame, origin)
         gone = [
             r.region_id
@@ -137,7 +223,7 @@ class ScreenPipeline:
         removed = self.tracker.remove(gone)
         for rid in removed:
             self._sigs.pop(rid, None)
-        return removed
+        return [*scrolled_out, *removed]
 
     def scan(self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()) -> ScanResult:
         """`origin`: vị trí khung hình trên màn hình (pixel vật lý).
@@ -145,18 +231,22 @@ class ScreenPipeline:
         `hidden`: phần khung hình bị cửa sổ khác che (toạ độ màn hình, đã tô đen trong `frame`).
         Chữ chạm vào phần đó bị bỏ: dòng bị che mất một nửa dịch ra sẽ sai nghĩa."""
         t0 = time.perf_counter()
-        hidden_gone: list[int] = []
+        hidden_gone: list[int] = self._follow_scroll(frame, origin)
         if hidden:
-            hidden_gone = self.tracker.remove(
+            covered = self.tracker.remove(
                 [r.region_id for r in self.tracker.regions() if touches_hidden(r.rect, hidden)]
             )
-            for rid in hidden_gone:
+            for rid in covered:
                 self._sigs.pop(rid, None)
+            hidden_gone += covered
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
         )
         self._prev = frame
         h, w = frame.shape[:2]
+        if self._force:  # dải mới lộ ra sau khi cuộn
+            areas.extend(self._force)
+            self._force = []
         # Vùng có chữ đổi chút ít đang chờ xác nhận: đọc lại dù ảnh không đổi.
         for rect in self.tracker.pending_rects():
             r = rect.offset(-origin.x, -origin.y)
