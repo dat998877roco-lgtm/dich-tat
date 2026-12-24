@@ -251,3 +251,22 @@ def test_comic_korean_falls_back_when_download_fails(monkeypatch, tmp_path):
     assert ocr._hw_state == "failed"
     assert [ln.text for ln in ocr.recognize_comic(img, "ko")] == ["thường"]
     assert "ko-hw" not in built
+
+
+def test_handwriting_model_load_is_logged(monkeypatch, tmp_path, caplog):
+    """Laptop 24/12: log không cho biết truyện Hàn có dùng model viết tay (chỉ ghi khi tải)."""
+    import logging
+
+    rapidocr = pytest.importorskip("rapidocr")
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    made = []
+    monkeypatch.setattr(rapidocr, "RapidOCR", lambda params: made.append(params) or object())
+    ocr = mod.RapidOcr("ko", hw_dir=tmp_path / "hw")
+    with caplog.at_level(logging.INFO, logger=mod.log.name):
+        ocr._engine("ko")
+        assert "viết tay" not in caplog.text
+        ocr._engine("ko-hw")
+        ocr._engine("ko-hw")
+    assert caplog.text.count("Đã nạp model chữ Hàn viết tay") == 1
+    assert made[1]["Rec.model_path"].endswith("rec_korean_hw.onnx")

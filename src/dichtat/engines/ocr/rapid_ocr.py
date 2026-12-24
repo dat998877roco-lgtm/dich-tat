@@ -207,6 +207,8 @@ class RapidOcr:
             except Exception as e:
                 hint = " (lần đầu cần mạng để tải mô hình)" if lang not in BUNDLED_LANGS else ""
                 raise RuntimeError(f"Không nạp được mô hình đọc chữ {lang}{hint}: {e}") from e
+            if hw:  # để xem log biết truyện Hàn có dùng model viết tay không (laptop 24/12)
+                log.info("Đã nạp model chữ Hàn viết tay cho truyện tranh: %s", folder.name)
             self._engines[lang] = eng
             return eng
 

@@ -85,7 +85,10 @@ def fit_font(
 ) -> tuple[QFont, float]:
     """Cỡ chữ lớn nhất để text (tự xuống dòng) vừa khung. Trả về (font, chiều cao cần).
 
-    Nếu ở cỡ nhỏ nhất vẫn không vừa, trả về chiều cao thật cần dùng (lớn hơn khung).
+    Vừa là vừa cả hai chiều: Qt không ngắt giữa một từ, từ dài hơn bề ngang thì thò ra ngoài
+    (laptop 24/12, truyện Hàn: "Komona!" cỡ 48 px trong bong bóng rộng 60 px, chỉ thấy "Komo").
+    Nếu ở cỡ nhỏ nhất vẫn không vừa, trả về chiều cao thật cần dùng (lớn hơn khung); tràn ngang
+    thì trả về ít nhất height + 1 để bên gọi biết là không vừa.
     """
     flags = int(Qt.TextFlag.TextWordWrap)
     inner_w = max(1.0, width - 2 * PADDING)
@@ -97,7 +100,10 @@ def fit_font(
         font.setPixelSize(px)
         tune_font(font)
         rect = QFontMetricsF(font).boundingRect(QRectF(0, 0, inner_w, 1e6), flags, text)
-        return font, rect.height() + 2 * PADDING
+        needed = rect.height() + 2 * PADDING
+        if rect.width() > inner_w + 0.5:
+            needed = max(needed, height + 1.0)
+        return font, needed
 
     # Tìm nhị phân trên cỡ nguyên: đúng tới từng px (bước nhân 0,9 trước đây bỏ qua 13 px giữa
     # 14 và 12, đúng cỡ hay gặp ở khung menu cao 22 px) và ít lần đo hơn.
@@ -204,15 +210,21 @@ def _single_rect(font: QFont, ink: QRectF, inner: QRectF) -> QRectF:
 
 
 def _elide_wrapped(font: QFont, text: str, width: float, height: float) -> str:
-    """Bỏ bớt từ cuối, thêm "…", tới khi chữ tự xuống dòng vừa khung."""
+    """Bỏ bớt từ cuối, thêm "…", tới khi chữ tự xuống dòng vừa khung (cả bề ngang: từ dài
+    hơn khung không bị Qt ngắt mà thò ra ngoài)."""
     fm = QFontMetricsF(font)
     flags = int(Qt.TextFlag.TextWordWrap)
-    if fm.boundingRect(QRectF(0, 0, width, 1e6), flags, text).height() <= height + 0.5:
+
+    def fits(s: str) -> bool:
+        rect = fm.boundingRect(QRectF(0, 0, width, 1e6), flags, s)
+        return rect.height() <= height + 0.5 and rect.width() <= width + 0.5
+
+    if fits(text):
         return text
     words = text.split()
     while words:
         candidate = " ".join(words) + "…"
-        if fm.boundingRect(QRectF(0, 0, width, 1e6), flags, candidate).height() <= height + 0.5:
+        if fits(candidate):
             return candidate
         words.pop()
     return fm.elidedText(text, Qt.TextElideMode.ElideRight, width)

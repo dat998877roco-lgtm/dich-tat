@@ -227,3 +227,24 @@ def test_web_paragraphs_in_one_column_get_even_sizes(qapp):
     side = OverlayItem(900, 80, 200, 96, texts[2])
     lays = layout_replace_all([*paras, side], base, 48)
     assert lays[-1].font.pixelSize() == layout_replace(side, side.text, base, 48).font.pixelSize()
+
+
+def test_layout_replace_long_word_shrinks_instead_of_spilling_sideways(qapp):
+    """Laptop 24/12, truyện Hàn: "Komona!" cỡ 48 px trong bong bóng rộng 60 px chỉ thấy "Komo"
+    (Qt không ngắt giữa từ, chỉ đo chiều cao thì tưởng vừa)."""
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, fit_font, layout_replace
+
+    base = QFont("DejaVu Sans")
+    bubble = OverlayItem(100, 100, 60, 80, "Komona!")
+    lay = layout_replace(bubble, bubble.text, base, 48)
+    assert lay.text == "Komona!" and _inside(bubble, lay)
+    assert lay.font.pixelSize() >= 12
+    font, needed = fit_font(base, "Komona!", 60, 80, 48, 8)
+    assert needed <= 80 and font.pixelSize() < 20
+    mixed = OverlayItem(100, 100, 70, 120, "Komona! Thị trưởng đến rồi kìa!")
+    assert _inside(mixed, layout_replace(mixed, mixed.text, base, 48))
+    narrow = OverlayItem(100, 100, 30, 60, "Supercalifragilistic tuyệt vời")
+    lay = layout_replace(narrow, narrow.text, base, 48)
+    assert lay.text.endswith("…") and _inside(narrow, lay)
