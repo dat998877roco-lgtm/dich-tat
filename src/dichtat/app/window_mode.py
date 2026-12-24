@@ -47,6 +47,7 @@ log = logging.getLogger("dichtat.window")
 # ----------------------------------------------------------------- giãn nhịp gọi model
 
 
+READING_BATCH = 12  # số đoạn mỗi lượt dịch khi đọc trang (web, vùng chọn)
 DAILY_QUOTA_WAIT_S = 3600.0
 BAD_RESPONSE_WAIT_S = 2.0  # lượt dịch hỏng (phản hồi lỗi): đợi chút rồi dịch tiếp
 
@@ -775,7 +776,9 @@ class WindowScanner(QObject):
         wait = self.gate.wait_time(self._clock())
         if wait > 0:
             return min(1.0, wait)
-        batch = [s for s in misses if self._is_current(s)][: self._batch_max]
+        # Đọc trang: lô nhỏ để đoạn trên cùng hiện sớm thay vì đợi cả trang dịch xong.
+        limit = min(self._batch_max, READING_BATCH) if self.follow_scroll else self._batch_max
+        batch = [s for s in misses if self._is_current(s)][:limit]
         if not batch:
             return idle
         for seg in batch:
@@ -857,6 +860,7 @@ class WindowScanner(QObject):
         """Đoạn cần dịch; trong đó các đoạn (id, version) đã đứng yên đủ lâu để gọi model;
         kèm thời điểm đoạn kế tiếp sẽ đứng yên đủ lâu."""
         out: list[Segment] = []
+        order: dict[int, tuple[int, int]] = {}
         settled: set[tuple[int, int]] = set()
         next_due: float | None = None
         with self._lock:
@@ -870,14 +874,19 @@ class WindowScanner(QObject):
             if not worth_translating(text):
                 continue
             out.append(Segment(r.region_id, r.version, text, r.kind))
+            order[r.region_id] = (r.rect.y, r.rect.x)
             version, since = settle.get(r.region_id, (r.version, -math.inf))
             if version == r.version and now - since < self._settle_s:
                 due = since + self._settle_s
                 next_due = due if next_due is None else min(next_due, due)
             else:
                 settled.add((r.region_id, r.version))
-        # Đoạn dài (hội thoại, nhiệm vụ) trước, chữ HUD ngắn sau.
-        out.sort(key=lambda s: -len(s.text))
+        if self.follow_scroll:
+            # Đọc trang (web, vùng chọn): dịch từ trên xuống, như người đọc.
+            out.sort(key=lambda s: order[s.region_id])
+        else:
+            # Game: đoạn dài (hội thoại, nhiệm vụ) trước, chữ HUD ngắn sau.
+            out.sort(key=lambda s: -len(s.text))
         return out, settled, next_due
 
     def _is_current(self, seg: Segment) -> bool:
