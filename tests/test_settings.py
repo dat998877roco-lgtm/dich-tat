@@ -58,3 +58,15 @@ def test_bad_region_shapes(tmp_path):
     ]:
         path.write_text(json.dumps({"last_region": region}), encoding="utf-8")
         assert load_settings(path).last_region is None
+
+
+def test_old_default_scan_interval_moves_to_new_default(tmp_path):
+    import json
+
+    from dichtat.app.settings import Settings, load_settings
+
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"window_interval_ms": 800}), encoding="utf-8")
+    assert load_settings(path).window_interval_ms == Settings().window_interval_ms == 500
+    path.write_text(json.dumps({"window_interval_ms": 650}), encoding="utf-8")
+    assert load_settings(path).window_interval_ms == 650

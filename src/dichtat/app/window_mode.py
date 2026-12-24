@@ -35,7 +35,7 @@ from dichtat.context.recent import RecentPairs
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.pipeline import ScreenPipeline
 from dichtat.core.service import TranslationService
-from dichtat.core.tracker import RegionTracker
+from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.render.style import background_patch, border_color, text_color
@@ -238,6 +238,17 @@ class RegionView:
     bg_patch: np.ndarray | None = field(default=None, compare=False)
 
 
+def drop_overlapping(views: list[RegionView]) -> list[RegionView]:
+    """Không vẽ hai bản dịch chồng lên nhau: khung nằm phần lớn (từ một nửa) trong một khung
+    lớn hơn đã vẽ thì bỏ. Lưới an toàn khi OCR lúc gộp lúc tách dòng để lại hai vùng chồng nhau."""
+    kept: list[RegionView] = []
+    for v in sorted(views, key=lambda v: -v.rect.area):
+        if any(overlap(k.rect, v.rect) >= 0.5 for k in kept):
+            continue
+        kept.append(v)
+    return sorted(kept, key=lambda v: (v.rect.y, v.rect.x))
+
+
 class WindowScanner(QObject):
     regions_changed = Signal()
     active_changed = Signal(bool)  # game đang được chọn (đang quét) hay không
@@ -392,7 +403,7 @@ class WindowScanner(QObject):
             keep[r.region_id] = (key, (bg, fg, patch))
             out.append(RegionView(r.region_id, r.rect, text, bg, fg, patch))
         self._looks = keep
-        return out
+        return drop_overlapping(out)
 
     # ----- luồng quét -----
     def _scan_loop(

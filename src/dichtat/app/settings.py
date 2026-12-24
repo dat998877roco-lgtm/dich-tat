@@ -38,7 +38,7 @@ class Settings:
     text_style: str = "box"  # chữ song ngữ và phụ đề: "box" (nền tối) | "outline" (chữ viền)
     show_result_window: bool = False
     watch_interval_ms: int = 700
-    window_interval_ms: int = 800  # nhịp quét cửa sổ game
+    window_interval_ms: int = 500  # nhịp quét cửa sổ game (quét đầy đủ, có OCR)
     window_min_call_ms: int = 4000  # khoảng cách tối thiểu giữa hai lượt gọi model
     pin_result: bool = True
     translator: str = "gemini"  # "gemini" | "mock"
@@ -70,6 +70,9 @@ def settings_path() -> Path:
     return data_dir() / "settings.json"
 
 
+OLD_WINDOW_INTERVAL_MS = 800
+
+
 def load_settings(path: Path | None = None) -> Settings:
     path = path or settings_path()
     s = Settings()
@@ -91,6 +94,10 @@ def load_settings(path: Path | None = None) -> Settings:
         if isinstance(value, type(default)) and (value or isinstance(value, bool)):
             setattr(s, f.name, value)
     s.last_region = _parse_rect(raw.get("last_region"))
+    # 800 ms là mặc định cũ (không có ô chỉnh trong Cài đặt), lưu vào file theo mọi trường:
+    # đổi sang mặc định mới để chuyển cảnh được đọc lại nhanh hơn.
+    if raw.get("window_interval_ms") == OLD_WINDOW_INTERVAL_MS:
+        s.window_interval_ms = Settings().window_interval_ms
     return s
 
 

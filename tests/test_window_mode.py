@@ -501,3 +501,18 @@ def test_scanner_scene_change_clears_old_translation_fast_and_traces(qapp, tmp_p
     kinds = {__import__("json").loads(x)["ev"] for x in lines}
     assert {"start", "window", "scan", "tr", "quick", "stop"} <= kinds
     assert any(p.suffix == ".jpg" for p in (tmp_path / "trace").iterdir())
+
+
+def test_drop_overlapping_translations():
+    from dichtat.app.window_mode import RegionView, drop_overlapping
+
+    def v(i, rect):
+        return RegionView(i, rect, f"t{i}", (0, 0, 0), (255, 255, 255))
+
+    merged = v(1, Rect(100, 100, 190, 116))  # OCR gộp hai nút
+    a = v(2, Rect(100, 100, 190, 36))
+    b = v(3, Rect(110, 180, 160, 36))
+    other = v(4, Rect(400, 100, 100, 30))
+    edge = v(5, Rect(285, 100, 40, 30))  # chỉ chạm mép
+    out = drop_overlapping([a, b, merged, other, edge])
+    assert [x.region_id for x in out] == [1, 5, 4]

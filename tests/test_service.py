@@ -62,3 +62,27 @@ def test_history_recorded(db):
     svc = TranslationService(MockTranslator(), db)
     svc.translate([Segment(1, 1, "Hi")], TranslationContext(profile_name="p"))
     assert db.history_recent() == [("p", "Hi", "[vi] Hi")]
+
+
+def test_ocr_variants_reuse_translation_memory(db):
+    from dichtat.core.models import Segment, TranslationContext
+    from dichtat.core.service import TranslationService
+    from dichtat.engines.translate.mock import MockTranslator
+
+    tr = MockTranslator()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext()
+    svc.translate([Segment(1, 1, "Complete missions to earn Duel Pass points.")], ctx)
+    # OCR đọc lệch dấu câu, khoảng trắng, dấu lạ: dùng lại bản dịch, không gọi model
+    for text in (
+        "Complete missions to earn Duel Pass points",
+        "Complete missions to earn Duel Pass  points.",
+        "Complete missions to earn Duel Pàss points.",
+    ):
+        hit, miss = svc.lookup([Segment(2, 1, text)], ctx)
+        assert miss == [] and hit[0].text.startswith("[vi]"), text
+    # Hoa thường khác: không dùng chung; chữ ngắn: không dùng khóa lỏng
+    assert svc.lookup([Segment(3, 1, "complete missions to earn duel pass points.")], ctx)[1]
+    svc.translate([Segment(4, 1, "OK")], ctx)
+    assert svc.lookup([Segment(5, 1, "O.K")], ctx)[1]
+    assert len(tr.calls) == 2

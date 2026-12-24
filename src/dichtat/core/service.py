@@ -18,6 +18,7 @@ from dichtat.context.normalize import (
     clean_display_text,
     fix_sentence_case,
     fix_vi_spelling,
+    loose_key,
     normalize_text,
 )
 from dichtat.context.prompt import PROMPT_VERSION
@@ -75,6 +76,15 @@ class TranslationService:
             model=f"{self._translator.model_id}|prompt{PROMPT_VERSION}",
         )
 
+    def _loose_key(self, text: str, ctx: TranslationContext) -> str | None:
+        """Khóa bộ nhớ dịch phụ theo chữ đã bỏ dấu câu, khoảng trắng, dấu lạ: cùng một dòng chữ
+        game mà OCR đọc lệch chút ít ("Duel Pass." / "Duel Pass" / "Duel Pas s") dùng lại bản dịch
+        đã có, không tốn thêm lượt gọi model. Chữ quá ngắn thì không dùng (dễ trùng nhầm)."""
+        key = loose_key(text, fold_case=False)
+        if len(key) < 4:
+            return None
+        return self._key("\u241f" + key, ctx)
+
     def lookup(
         self, segments: Sequence[Segment], ctx: TranslationContext
     ) -> tuple[list[Translation], list[Segment]]:
@@ -99,6 +109,8 @@ class TranslationService:
                 )
                 continue
             cached = self._db.cache_get(self._key(seg.text, ctx))
+            if cached is None and (lk := self._loose_key(seg.text, ctx)) is not None:
+                cached = self._db.cache_get(lk)
             text = None if cached is None else _display(seg.text, cached)
             if text is not None:
                 self.stats["cache_hits"] += 1
@@ -175,6 +187,9 @@ class TranslationService:
                 continue
             key = self._key(seg.text, ctx)
             self._db.cache_put(key, seg.text, text, self._translator.model_id)
+            loose = self._loose_key(seg.text, ctx)
+            if loose is not None:
+                self._db.cache_put(loose, seg.text, text, self._translator.model_id)
             if self._record_history:
                 self._db.history_add(ctx.profile_name, seg.text, text)
         return done
