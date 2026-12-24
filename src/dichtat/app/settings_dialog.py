@@ -264,6 +264,12 @@ class SettingsDialog(QDialog):
             "Nhật, Hàn, Quảng Đông."
         )
         self.voice_lang = _combo(VOICE_LANG_CHOICES, s.voice_lang)
+        self.voice_denoise = QCheckBox("Lọc nhạc nền khi tìm lời thoại (nhạc to hơn giọng)")
+        self.voice_denoise.setToolTip(
+            "Nhạc game hay video to hơn giọng nói thì vẫn nhận ra chỗ có lời. Tải model 535 KB "
+            "lần đầu, tốn thêm chút CPU. Không ảnh hưởng chữ nhận được."
+        )
+        self.voice_denoise.setChecked(s.voice_denoise)
         self.voice_original = QCheckBox("Hiện cả câu gốc phía trên bản dịch")
         self.voice_original.setChecked(s.voice_show_original)
         self.voice_font = QSpinBox()
@@ -281,6 +287,7 @@ class SettingsDialog(QDialog):
         voice_form.addRow("Cách nghe:", self.voice_source)
         voice_form.addRow("Model nghe:", self.voice_model)
         voice_form.addRow("Ngôn ngữ nói:", self.voice_lang)
+        voice_form.addRow(self.voice_denoise)
         voice_form.addRow(self.voice_original)
         voice_form.addRow("Cỡ chữ phụ đề:", self.voice_font)
         self.sub_position = _combo(POSITION_CHOICES, s.subtitle_position)
@@ -361,6 +368,7 @@ class SettingsDialog(QDialog):
             voice_source=self.voice_source.currentData(),
             voice_model=self.voice_model.currentData(),
             voice_lang=self.voice_lang.currentData(),
+            voice_denoise=self.voice_denoise.isChecked(),
             voice_show_original=self.voice_original.isChecked(),
             voice_font_px=self.voice_font.value(),
             overlay_font=self.font_box.currentData() or self._orig.overlay_font,
@@ -374,7 +382,9 @@ class SettingsDialog(QDialog):
 
     def _sync_voice_source(self) -> None:
         # Model Whisper chỉ dùng khi nghe bằng Whisper.
-        self.voice_model.setEnabled(self.voice_source.currentData() != "livecaptions")
+        own = self.voice_source.currentData() != "livecaptions"
+        self.voice_model.setEnabled(own)
+        self.voice_denoise.setEnabled(own)
 
     def _update_preview(self) -> None:
         self.preview.setFont(

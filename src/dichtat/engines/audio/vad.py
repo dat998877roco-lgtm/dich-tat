@@ -91,16 +91,26 @@ class EnergyVad:
         return 1.0 if speech else 0.0
 
 
-def default_vad() -> FrameVad:
+def default_vad(denoise: Path | None = None) -> FrameVad:
+    """Silero VAD (dự phòng: VAD theo độ to). `denoise`: đường dẫn model GTCRN đã tải thì lọc
+    nhạc nền trước khi chấm điểm (xem denoise.py); không chạy được thì dùng Silero như cũ."""
     path = silero_model_path()
-    if path is not None:
-        try:
-            return SileroVad(path)
-        except Exception as e:  # noqa: BLE001
-            log.warning("Không chạy được Silero VAD (%s), dùng VAD theo độ to", e)
-    else:
+    if path is None:
         log.info("Chưa có Silero VAD (faster-whisper chưa cài), dùng VAD theo độ to")
-    return EnergyVad()
+        return EnergyVad()
+    try:
+        vad: FrameVad = SileroVad(path)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Không chạy được Silero VAD (%s), dùng VAD theo độ to", e)
+        return EnergyVad()
+    if denoise is not None:
+        from dichtat.engines.audio.denoise import DenoisedVad
+
+        try:
+            return DenoisedVad(vad, denoise)
+        except Exception as e:  # noqa: BLE001 - tệp model hỏng, onnxruntime lỗi
+            log.warning("Không chạy được bộ lọc nhạc nền (%s), nghe không lọc nhạc", e)
+    return vad
 
 
 class UtteranceSegmenter:

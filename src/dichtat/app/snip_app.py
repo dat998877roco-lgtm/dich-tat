@@ -368,6 +368,7 @@ class SnipController(QObject):
         self._db_factory = db_factory
         self._history_db: Database | None = None
         self._stt = None  # bộ nhận giọng, giữ lại giữa các lần bật để khỏi nạp model lại
+        self._denoise_failed = False  # đã thử tải model lọc nhạc mà không được (mất mạng...)
         self._draft: Translator | None = None  # bộ dịch nháp khi đọc web (nạp model một lần)
         self._comic = None  # bộ cấp model dò bong bóng thoại (tạo khi bật lần đầu)
         self.voice = voice or VoiceTranslator(
@@ -375,6 +376,7 @@ class SnipController(QObject):
             engine_factory=self._voice_engine,
             translator_factory=tr_factory,
             db_factory=db_factory,
+            segmenter_factory=self._voice_segmenter,
             min_call_s=self._clip_min_call_s(settings),
         )
         self.voice.line_heard.connect(self._on_voice_heard)
@@ -921,6 +923,19 @@ class SnipController(QObject):
         if self._stt is None or getattr(self._stt, "model_name", None) != model:
             self._stt = make_stt_engine(model)
         return self._stt
+
+    def _voice_segmenter(self):  # noqa: ANN202 - gọi từ luồng nghe lúc bật
+        """Bộ cắt câu cho nghe giọng: lọc nhạc nền trước VAD nếu bật trong Cài đặt (tải model
+        535 KB lần đầu; không tải được thì nghe như cũ, lần bật sau trong phiên không thử lại)."""
+        from dichtat.engines.audio.vad import UtteranceSegmenter, default_vad
+
+        model = None
+        if self.settings.voice_denoise and not self._denoise_failed:
+            from dichtat.engines.audio.denoise import ensure_model
+
+            model = ensure_model()
+            self._denoise_failed = model is None
+        return UtteranceSegmenter(vad=default_vad(denoise=model))
 
     def voice_engine_preview(self):  # noqa: ANN201
         """Bộ nhận giọng sẽ dùng (chưa nạp model), để biết đã tải model chưa."""
@@ -1805,6 +1820,17 @@ def main(argv: list[str] | None = None) -> int:
         help="với --voice-dialogue-test: các bộ nhận giọng cần so, vd. small,sensevoice",
     )
     ap.add_argument(
+        "--denoise",
+        metavar="off|on|off,on",
+        help="với --voice-dialogue-test: lọc nhạc nền trước VAD (so cả hai: off,on)",
+    )
+    ap.add_argument(
+        "--music-db",
+        type=float,
+        metavar="DB",
+        help="với --voice-dialogue-test: trộn nhạc nền tổng hợp to hơn giọng DB dB (vd. 3)",
+    )
+    ap.add_argument(
         "--clip-test",
         action="store_true",
         help="thử dịch clipboard: một tiến trình khác chép câu mẫu vào clipboard, app dịch",
@@ -1865,7 +1891,19 @@ def main(argv: list[str] | None = None) -> int:
         from dichtat.app.dialogue_test import run_dialogue_test
 
         models = [m.strip() for m in (args.stt or "").split(",") if m.strip()] or None
-        return run_dialogue_test(app, settings, light=args.light, models=models)
+        modes = [m.strip().lower() for m in (args.denoise or "").split(",") if m.strip()]
+        bad = [m for m in modes if m not in ("on", "off")]
+        if bad:
+            print(f"--denoise chỉ nhận on/off, không hiểu: {', '.join(bad)}", file=sys.stderr)
+            return 2
+        return run_dialogue_test(
+            app,
+            settings,
+            light=args.light,
+            models=models,
+            denoise=[m == "on" for m in modes] or None,
+            music_db=args.music_db,
+        )
     if args.render_test:
         from dichtat.app.self_test import run_render_test
 

@@ -109,6 +109,57 @@ def load_wav_16k(path: Path) -> np.ndarray:
     return StreamResampler(rate)(data) if rate != SAMPLE_RATE else data
 
 
+def synth_music(n: int, seed: int = 7) -> np.ndarray:
+    """Nhạc nền tổng hợp (hợp âm đổi mỗi 2 s, bass, trống, hi-hat), để thử nghe khi nhạc to mà
+    không cần tệp nhạc có bản quyền. Không giống nhạc thật hoàn toàn: chỉ để so cũ/mới."""
+    rng = np.random.default_rng(seed)
+    sr = SAMPLE_RATE
+    t = np.arange(n, dtype=np.float32) / sr
+    out = np.zeros(n, dtype=np.float32)
+    chords = (
+        (220.0, 277.2, 329.6),
+        (196.0, 246.9, 293.7),
+        (174.6, 220.0, 261.6),
+        (196.0, 233.1, 293.7),
+    )
+    bar = 2 * sr
+    for i, start in enumerate(range(0, n, bar)):
+        seg = slice(start, min(n, start + bar))
+        tt = t[seg]
+        for f in chords[i % len(chords)]:
+            for k, amp in ((1, 1.0), (2, 0.5), (3, 0.25)):  # vài hoạ âm cho giống đàn
+                out[seg] += amp * np.sin(2 * np.pi * f * k * tt)
+        out[seg] += 1.5 * np.sin(2 * np.pi * chords[i % len(chords)][0] / 2 * tt)  # bass
+    beat = sr // 2
+    kick_len, hat_len = int(0.15 * sr), int(0.05 * sr)
+    kick_t = np.arange(kick_len, dtype=np.float32) / sr
+    kick = 6.0 * np.sin(2 * np.pi * 60 * kick_t) * np.exp(-kick_t * 25)
+    for start in range(0, n, beat):
+        m = min(kick_len, n - start)
+        out[start : start + m] += kick[:m]
+        h = start + beat // 2
+        if h < n:
+            m = min(hat_len, n - h)
+            out[h : h + m] += (
+                1.2
+                * rng.standard_normal(m).astype(np.float32)
+                * np.exp(-np.arange(m, dtype=np.float32) / (0.01 * sr))
+            )
+    return out / max(1e-6, float(np.sqrt(np.mean(out**2))))
+
+
+def mix_music(speech: np.ndarray, db: float, seed: int = 7) -> np.ndarray:
+    """Trộn nhạc nền to hơn giọng `db` dB (so độ to trung bình của những đoạn có tiếng nói)."""
+    frames = speech[: speech.size - speech.size % 512].reshape(-1, 512)
+    rms = np.sqrt(np.mean(frames**2, axis=1))
+    voiced = rms[rms > 0.1 * float(rms.max(initial=0.0))]
+    level = float(np.sqrt(np.mean(voiced**2))) if voiced.size else 0.05
+    music = synth_music(speech.size, seed) * level * (10 ** (db / 20))
+    mixed = speech + music
+    peak = float(np.max(np.abs(mixed), initial=0.0))
+    return (mixed / peak * 0.95 if peak > 0.95 else mixed).astype(np.float32)
+
+
 class WavFileSource:
     """Nguồn âm thanh từ mảng có sẵn, nhả từng mẩu `chunk_s` đúng nhịp thời gian thật.
 
@@ -170,11 +221,19 @@ class _OneByOne:
         return self._engine.transcribe(audio, language)
 
 
-def _run_once(app: QApplication, settings: Settings, audio: np.ndarray, engine, old: bool) -> dict:  # noqa: ANN001
+def _run_once(  # noqa: ANN001
+    app: QApplication,
+    settings: Settings,
+    audio: np.ndarray,
+    engine,
+    old: bool,
+    denoise: Path | None = None,
+) -> dict:
     from dichtat.app.self_test import wait_until
     from dichtat.app.snip_app import build_translator, live_min_call_s
     from dichtat.app.voice_mode import VoiceTranslator
     from dichtat.context.profiles import default_profile
+    from dichtat.engines.audio.vad import UtteranceSegmenter, default_vad
     from dichtat.storage.db import Database
 
     source = WavFileSource(audio)
@@ -183,6 +242,7 @@ def _run_once(app: QApplication, settings: Settings, audio: np.ndarray, engine, 
         engine_factory=(lambda: _OneByOne(engine)) if old else (lambda: engine),
         translator_factory=lambda name: build_translator(name, settings),
         db_factory=lambda: Database(":memory:"),
+        segmenter_factory=lambda: UtteranceSegmenter(vad=default_vad(denoise=denoise)),
         min_call_s=live_min_call_s(settings),
         **({"max_pending_audio": 3} if old else {}),
     )
@@ -237,12 +297,16 @@ def run_dialogue_test(
     settings: Settings,
     light: bool = False,
     models: list[str] | None = None,
+    denoise: list[bool] | None = None,
+    music_db: float | None = None,
 ) -> int:
     """light=True: chỉ chạy kiểu mới, bộ nhận giọng 2 luồng, bản dịch giả (không dùng card đồ
     họa). Laptop từng màn hình xanh (0x133) khi bài đầy đủ chạy Whisper 4 luồng cùng Ollama.
 
     models: các bộ nhận giọng cần so (vd. ["small", "sensevoice"]), chạy lần lượt từng cái;
-    bỏ trống là bộ trong Cài đặt."""
+    bỏ trống là bộ trong Cài đặt.
+    denoise: các kiểu lọc nhạc nền cần so (vd. [False, True]); bỏ trống là theo Cài đặt.
+    music_db: trộn nhạc nền tổng hợp to hơn giọng chừng này dB (vd. 3, 6)."""
     import shutil
     import tempfile
     from dataclasses import replace
@@ -262,6 +326,17 @@ def run_dialogue_test(
             return 1
         audio = load_wav_16k(wav)
         r.info(f"Hội thoại {len(DIALOGUE)} câu, dài {audio.size / SAMPLE_RATE:.1f} s")
+        if music_db is not None:
+            audio = mix_music(audio, music_db)
+            r.info(f"Trộn nhạc nền tổng hợp to hơn giọng {music_db:g} dB")
+        denoise_model = None
+        modes = denoise if denoise else [settings.voice_denoise]
+        if any(modes):
+            from dichtat.engines.audio.denoise import ensure_model
+
+            denoise_model = ensure_model()
+            if not r.check("Có model lọc nhạc nền", denoise_model is not None, "tải không được"):
+                modes = [m for m in modes if not m] or [False]
         if light:
             settings = replace(settings, translator="mock")
             r.info("Bản nhẹ: bộ nhận giọng 2 luồng, bản dịch giả, chỉ chạy kiểu mới")
@@ -282,12 +357,15 @@ def run_dialogue_test(
             r.info(f"Nạp {name}: {time.perf_counter() - t0:.1f} s")
             # Kiểu cũ (nhận từng câu, hàng chờ 3 câu) chỉ có nghĩa với Whisper.
             with_old = not light and model != SENSEVOICE
-            runs = (("kiểu cũ", True), ("kiểu mới", False)) if with_old else (("kiểu mới", False),)
+            runs = [("kiểu cũ", True, False)] if with_old else []
+            runs += [("kiểu mới" + (", lọc nhạc" if d else ""), False, d) for d in modes]
             new = None
-            for mode, old in runs:
+            for mode, old, use_denoise in runs:
                 label = f"{name}, {mode}"
                 r.info(f"--- Lượt {label} ---")
-                res = _run_once(app, settings, audio, engine, old)
+                res = _run_once(
+                    app, settings, audio, engine, old, denoise_model if use_denoise else None
+                )
                 if "error" in res:
                     r.check(f"[{label}] Nghe được", False, res["error"])
                     continue

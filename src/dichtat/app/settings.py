@@ -56,6 +56,9 @@ class Settings:
     # SenseVoice mặc định: trên laptop nhận mỗi câu ~0,1 s (Whisper small 3-4 s), CPU 2-12%.
     voice_model: str = "sensevoice"
     voice_lang: str = "auto"  # ngôn ngữ nói: "auto" (tự nhận) hoặc mã Whisper: en, ja, zh, ko...
+    # Lọc nhạc nền trước khi tìm chỗ có lời thoại (model GTCRN 535 KB, tải lần đầu): nhạc game,
+    # video to hơn giọng thì câu không bị bỏ. Âm đem đi nhận chữ vẫn là âm gốc.
+    voice_denoise: bool = True
     # tự nhớ tên riêng (người, nơi, chiêu thức) model đã dịch, giữ cách viết thống nhất
     learn_names: bool = True
     # Đọc web tiếng Anh: hiện ngay bản nháp của model dịch Firefox (chạy trên máy, tải ~32 MB lần

@@ -683,6 +683,15 @@ def run_voice_test(app: QApplication, settings: Settings) -> int:
     from dichtat.engines.audio.vad import SileroVad, default_vad
 
     r.check("Silero VAD chạy được", isinstance(default_vad(), SileroVad))
+    from dichtat.engines.audio.denoise import DenoisedVad, model_path
+
+    if model_path().is_file():  # tải lần đầu bật nghe giọng
+        vad = default_vad(denoise=model_path())
+        ok = isinstance(vad, DenoisedVad)
+        if ok:
+            prob = vad(np.zeros(512, dtype=np.float32))
+            ok = 0.0 <= prob <= 1.0
+        r.check("Lọc nhạc nền (GTCRN) chạy được", ok)
     probe = LoopbackSource()
     try:
         probe.start()

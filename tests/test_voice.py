@@ -224,6 +224,7 @@ def test_loopback_source_with_fake_pyaudio(monkeypatch):
         "ご視聴ありがとうございました",
         "la la la la la la la la",
         "ははははははははは",
+        "The.",  # lọc nhạc nền trước VAD: nhạc không lời sinh "The."
     ],
 )
 def test_hallucinations_dropped(text):

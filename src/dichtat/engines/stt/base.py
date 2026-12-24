@@ -68,6 +68,9 @@ _KNOWN_FAKE = {
     "字幕由amaraorg社区提供",
     "시청해주셔서 감사합니다",
     "구독과 좋아요 부탁드립니다",
+    # Lọc nhạc nền (GTCRN) trước VAD: 10 phút chỉ có nhạc sinh 17 câu "The." (thread nghiên cứu
+    # 24/12; không lọc thì 0 câu). Không ai nói riêng một chữ "the".
+    "the",
 }
 # Câu ngắn có thật trong hội thoại nhưng Whisper cũng hay bịa lúc im lặng: chỉ bỏ khi
 # máy không chắc (xác suất "không có tiếng nói" cao hoặc độ tin thấp).
