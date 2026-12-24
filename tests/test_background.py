@@ -127,3 +127,54 @@ def test_flat_fill_for_speech_bubble_but_not_text_on_art():
     art = rng.integers(0, 256, (120, 200, 4), dtype=np.uint8)
     assert flat_fill(art, Rect(45, 40, 110, 40)) is None
     assert flat_fill(frame, Rect(500, 500, 10, 10)) is None
+
+
+def test_bubble_patch_fills_only_inside_round_bubble():
+    """Nền bản dịch trong bong bóng tròn: lòng bong bóng và nét chữ tô màu trơn, góc khung vẽ (72%
+    bong bóng) lòi ra ngoài thì giữ viền đen và tranh, không thành hình chữ nhật trắng (laptop
+    25/12, truyện Hàn: '이게 뭐야?!!')."""
+    import cv2
+
+    from dichtat.core.comic import ComicBox, drawing_room
+    from dichtat.render.style import bubble_patch, flat_fill
+
+    frame = np.zeros((300, 400, 4), np.uint8)
+    frame[..., :3] = (40, 90, 160)  # tranh (BGR)
+    bubble = Rect(60, 40, 280, 200)
+    center, axes = (200, 140), (140, 100)
+    cv2.ellipse(frame, center, axes, 0, 0, 360, (250, 250, 252, 255), -1)
+    cv2.ellipse(frame, center, axes, 0, 0, 360, (0, 0, 0, 255), 3)
+    cv2.putText(frame, "HEY!", (130, 160), cv2.FONT_HERSHEY_SIMPLEX, 1.8, (10, 10, 10, 255), 6)
+    text = Rect(130, 115, 150, 50)
+    rect = drawing_room(ComicBox(text, 1.0, True, bubble))
+    pad = 3
+    fill = flat_fill(frame, rect, pad)
+    assert fill == (252, 250, 250)
+    patch = bubble_patch(frame, rect, fill, pad)
+    x0, y0 = rect.x - pad, rect.y - pad
+    assert patch.shape == (rect.h + 2 * pad, rect.w + 2 * pad, 3)
+
+    def at(x, y):
+        return tuple(int(v) for v in patch[y - y0, x - x0])
+
+    # Nét chữ gốc bị che hết.
+    assert at(150, 150) == fill and all(
+        at(x, y) == fill for x in range(text.x, text.right) for y in range(text.y, text.bottom)
+    )
+    # Góc trên trái của khung vẽ nằm ngoài elip: tranh và viền giữ nguyên.
+    assert at(x0, y0) == (160, 90, 40)
+    outside = [
+        (x, y)
+        for x in range(x0, x0 + 25)
+        for y in range(y0, y0 + 25)
+        if ((x - 200) / 143) ** 2 + ((y - 140) / 103) ** 2 > 1
+    ]
+    assert outside and all(at(x, y) == (160, 90, 40) for x, y in outside)
+    ring = [
+        (x, y)
+        for x in range(x0, x0 + 40)
+        for y in range(y0, y0 + 40)
+        if tuple(int(v) for v in frame[y, x, :3]) == (0, 0, 0)
+    ]
+    assert ring and all(at(x, y) == (0, 0, 0) for x, y in ring)
+    assert bubble_patch(frame, Rect(900, 900, 10, 10), fill) is None

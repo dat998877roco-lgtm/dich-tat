@@ -47,7 +47,13 @@ from dichtat.core.subtitle_roi import SubtitleLocator
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
-from dichtat.render.style import background_patch, border_color, flat_fill, text_color
+from dichtat.render.style import (
+    background_patch,
+    border_color,
+    bubble_patch,
+    flat_fill,
+    text_color,
+)
 from dichtat.storage.db import Database
 
 log = logging.getLogger("dichtat.window")
@@ -801,7 +807,8 @@ class WindowScanner(QObject):
                 local = rect.offset(-origin.x, -origin.y)
                 fill = flat_fill(frame, local, pad) if self._comic_on else None
                 if fill is not None:  # lòng bong bóng thoại: nền trơn, không dựng từ viền
-                    bg, patch = fill, None
+                    # Chỉ tô trong lòng bong bóng; viền và tranh ở góc khung giữ nguyên.
+                    bg, patch = fill, bubble_patch(frame, local, fill, pad)
                 else:
                     bg = border_color(frame, local)
                     patch = background_patch(frame, local, inflate=pad)

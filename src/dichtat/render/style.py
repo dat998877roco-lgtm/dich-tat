@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 from dichtat.core.models import Rect
@@ -158,6 +159,51 @@ def flat_fill(frame: np.ndarray, rect: Rect, inflate: int = 0) -> tuple[int, int
         return None
     b, g, r = (int(v) for v in fill)
     return r, g, b
+
+
+# bubble_patch: nhìn rộng ra mỗi phía chừng này phần khung để thấy viền bong bóng. Khung vẽ là 72%
+# bong bóng (core/comic.py BUBBLE_ROOM) nên bong bóng rộng hơn khung ~19% mỗi phía; lấy ít hơn để
+# mép vùng nhìn cắt qua viền (viền chạm mép thì không bị coi là nét chữ).
+BUBBLE_LOOK = 0.15
+# Mảng không phải lòng bong bóng mà to chừng này phần vùng nhìn theo cả hai chiều: viền hay tranh,
+# không phải nét chữ, không tô.
+HOLE_MAX = 0.6
+
+
+def bubble_patch(
+    frame: np.ndarray, rect: Rect, fill: tuple[int, int, int], inflate: int = 0
+) -> np.ndarray | None:
+    """Ảnh nền RGB (h, w, 3) cho khung `rect` nới `inflate` px (cùng cỡ background_patch) trong
+    bong bóng thoại: lòng bong bóng và nét chữ gốc nằm trong lòng tô màu trơn `fill` (R, G, B);
+    viền bong bóng và tranh bên ngoài giữ nguyên ảnh gốc.
+
+    Tô cả khung một màu thì góc khung lòi ra ngoài bong bóng tròn, bong bóng gai thành hình chữ
+    nhật trắng (laptop 25/12, truyện Hàn). Nét chữ là những mảng khác màu lòng bong bóng bị lòng
+    bong bóng bao kín (không chạm mép vùng nhìn); viền và tranh ngoài thì chạm mép."""
+    h, w = frame.shape[:2]
+    x0, y0 = max(0, rect.x - inflate), max(0, rect.y - inflate)
+    x1, y1 = min(w, rect.right + inflate), min(h, rect.bottom + inflate)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    gx, gy = round(rect.w * BUBBLE_LOOK) + inflate, round(rect.h * BUBBLE_LOOK) + inflate
+    lx0, ly0 = max(0, rect.x - gx), max(0, rect.y - gy)
+    lx1, ly1 = min(w, rect.right + gx), min(h, rect.bottom + gy)
+    look = frame[ly0:ly1, lx0:lx1, :3].astype(np.int16)
+    fill_bgr = np.array(fill[::-1], np.int16)
+    inside = np.abs(look - fill_bgr).max(axis=2) <= FLAT_TOL
+    other = (~inside).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(other, connectivity=8)
+    touching = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    lh, lw = other.shape
+    strokes = np.zeros(count, bool)
+    for label in range(1, count):
+        bw, bh = stats[label, cv2.CC_STAT_WIDTH], stats[label, cv2.CC_STAT_HEIGHT]
+        strokes[label] = not (bw > HOLE_MAX * lw and bh > HOLE_MAX * lh)
+    strokes[touching] = False
+    paint = inside | strokes[labels]
+    patch = frame[y0:y1, x0:x1, 2::-1].copy()  # BGR(A) -> RGB
+    patch[paint[y0 - ly0 : y1 - ly0, x0 - lx0 : x1 - lx0]] = fill
+    return patch
 
 
 def mean_rgb(patch: np.ndarray) -> tuple[int, int, int]:
