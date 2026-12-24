@@ -287,6 +287,15 @@ class AdaptiveOcr:
             lines = reread_low_confidence(self._engine, image, lines, lang)
         return lines
 
+    def recognize_comic(self, image: np.ndarray, lang: str | None = None) -> list[OcrLine]:
+        """Chế độ truyện tranh: dùng cách đọc riêng của bộ OCR nếu có (RapidOCR: model chữ Hàn viết
+        tay). Thiếu hàm này thì pipeline không bao giờ thấy cách đọc đó (laptop 24/12: truyện Hàn
+        vẫn đọc bằng model cũ, sai ~12/21 bong bóng, model viết tay sai 1/21)."""
+        comic = getattr(self._engine, "recognize_comic", None)
+        if comic is None:
+            return self.recognize(image, lang)
+        return comic(image, lang)
+
     def close(self) -> None:
         close = getattr(self._engine, "close", None)
         if callable(close):

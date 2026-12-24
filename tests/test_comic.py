@@ -256,6 +256,34 @@ def test_pipeline_comic_mode_uses_the_ocr_comic_reader(db):
     assert [s.text for s in res.segments] == ["Hello there,"] and ocr.comic_calls >= 1
 
 
+def test_comic_reader_reaches_the_engine_through_adaptive_ocr(db):
+    """Bộ quét bọc OCR trong AdaptiveOcr: cách đọc riêng cho truyện phải đi xuyên qua lớp bọc
+    (laptop 24/12: thiếu nên model chữ Hàn viết tay đã tải mà không được dùng)."""
+    from dichtat.app.window_mode import AdaptiveOcr
+
+    class ComicOcr(FakeOcr):
+        comic_calls = 0
+
+        def recognize_comic(self, image, lang=None):
+            self.comic_calls += 1
+            return self.recognize(image, lang)
+
+    frame = blank()
+    paint(frame, Rect(20, 20, 120, 40))
+    engine = ComicOcr([("Hello there,", Rect(24, 22, 110, 18))])
+    engine.frame = frame
+    pipe = ScreenPipeline(
+        AdaptiveOcr(engine), TranslationService(MockTranslator(), db), follow_scroll=True
+    )
+    pipe.comic = FakeDetector([box(20, 20, 120, 40)])
+    pipe.scan(frame, ORIGIN)
+    res = pipe.scan(frame, ORIGIN)
+    assert [s.text for s in res.segments] == ["Hello there,"] and engine.comic_calls >= 1
+    plain = FakeOcr([("Hi", Rect(24, 22, 40, 18))])  # bộ OCR không có cách đọc riêng: đọc thường
+    plain.frame = frame
+    assert [ln.text for ln in AdaptiveOcr(plain).recognize_comic(frame, "en")] == ["Hi"]
+
+
 def test_dialogue_gets_the_room_of_its_bubble():
     """Tiếng Việt dài hơn chữ Trung/Hàn nhiều: bản dịch đặt trong phần trong của bong bóng, không
     chỉ trong khung chữ gốc (laptop 24/12: 'Komon', '...nhưng' bị cắt)."""

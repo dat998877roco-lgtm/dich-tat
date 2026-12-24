@@ -140,6 +140,10 @@ class Replay:
             self.i += 1
             self.now = fr.t
             self.cur = load_bgra(fr.path)
+            if self.args.quick and self.last_rect == fr.origin:
+                # App thật xem nhanh (không OCR) giữa các lần quét đầy đủ và xoá ngay chữ đã mất;
+                # thiếu bước này thì vùng không bị quét lại nằm lâu hơn thực tế (laptop 24/12).
+                self.scanner._quick_once(self.pipeline, self, 0, fr.origin, self.wake)
             self.scanner._scan_once(self.pipeline, self, 0, fr.origin, self.last_rect, self.wake)
             self.last_rect = fr.origin
             self.paint(fr.origin)
@@ -209,6 +213,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--images", type=int, default=0)
     ap.add_argument("--bold", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument(
+        "--no-quick",
+        dest="quick",
+        action="store_false",
+        help="không xem nhanh trước mỗi lần quét (để so với số đo cũ trước 24/12 tối)",
+    )
     args = ap.parse_args(argv)
     if args.ocr is None:
         args.ocr = "windows" if sys.platform == "win32" else "rapid"
