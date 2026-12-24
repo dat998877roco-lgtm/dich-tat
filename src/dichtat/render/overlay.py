@@ -229,6 +229,37 @@ def layout_ink(lay: ReplaceLayout) -> QRectF:
     return fm.boundingRect(lay.text_rect, lay.flags, lay.text)
 
 
+def layout_replace_all(
+    items: list[OverlayItem], base: QFont, max_px: float
+) -> list[ReplaceLayout | None]:
+    """Bố cục mọi khung khi che chữ gốc, cho các nhãn cùng cột cùng cỡ chữ đều nhau.
+
+    Chữ game trong một menu cùng một cỡ; bản dịch dài ngắn khác nhau nên mỗi nhãn co một cỡ,
+    nhìn lổn nhổn. Nhãn một dòng cao gần bằng nhau (chênh tối đa 2 px) và thẳng cột (cùng
+    mép trái hoặc cùng tâm) được hạ về cỡ trung vị của nhóm nếu to hơn; nhãn nhỏ hơn giữ cỡ của
+    nó (không phóng to để khỏi tràn).
+    """
+    lays: list[ReplaceLayout | None] = [
+        layout_replace(it, it.text, base, max_px) if it.text else None for it in items
+    ]
+    singles = [i for i, lay in enumerate(lays) if lay is not None and lay.single]
+
+    def same_column(a: OverlayItem, b: OverlayItem) -> bool:
+        if abs(a.h - b.h) > 2:
+            return False
+        return abs(a.x - b.x) <= 4 or abs((a.x + a.w / 2) - (b.x + b.w / 2)) <= 4
+
+    for i in singles:
+        group = [j for j in singles if same_column(items[i], items[j])]
+        if len(group) < 3:
+            continue
+        sizes = sorted(lays[j].font.pixelSize() for j in group)
+        median = sizes[len(sizes) // 2]
+        if lays[i].font.pixelSize() > median:
+            lays[i] = layout_replace(items[i], items[i].text, base, median)
+    return lays
+
+
 def layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) -> ReplaceLayout:
     """Khung và cỡ chữ khi che chữ gốc: luôn trong khung chữ gốc, cỡ lớn nhất vừa khung.
 
@@ -336,6 +367,11 @@ class OverlayWindow(QWidget):
             | int(Qt.AlignmentFlag.AlignVCenter)
             | int(Qt.TextFlag.TextDontClip)
         )
+        lays = (
+            layout_replace_all(self._items, self.base_font, self.max_font_px)
+            if self.mode is DisplayMode.REPLACE
+            else []
+        )
         for idx, item in enumerate(self._items):
             if not item.text:
                 continue
@@ -345,7 +381,7 @@ class OverlayWindow(QWidget):
             text = item.text if self.mode is DisplayMode.REPLACE else keep_last_words(item.text)
             item_flags = flags
             if self.mode is DisplayMode.REPLACE:
-                lay = layout_replace(item, text, self.base_font, self.max_font_px)
+                lay = lays[idx] or layout_replace(item, text, self.base_font, self.max_font_px)
                 font, box, text, item_flags = lay.font, lay.box, lay.text, lay.flags
                 text_rect = lay.text_rect
             else:

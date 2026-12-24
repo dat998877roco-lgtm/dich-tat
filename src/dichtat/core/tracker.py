@@ -230,7 +230,10 @@ class RegionTracker:
         if not hits:
             return None
         real = [r for r in hits if len(loose_key(r.source_text)) >= 2]
-        if real and len(key) >= 2:
+        if len(key) < 2:
+            # Mẩu OCR vụn (hạt sáng đọc thành "●", "1") trên chữ đã có: bỏ mẩu này, giữ chữ.
+            return [] if real else None
+        if real:
             if all(fuzzy_contains(loose_key(r.source_text), key) for r in real):
                 return real
             part_of = [r for r in real if fuzzy_contains(key, loose_key(r.source_text))]
@@ -239,6 +242,9 @@ class RegionTracker:
         for r in hits:
             if r.region_id in matched:  # vùng vừa thấy chữ của nó ở lần quét này: giữ
                 continue
+            inter = r.rect.intersection(block.rect)
+            if inter is None or inter.area < 0.5 * r.rect.area:
+                continue  # khối mới chỉ chạm một góc vùng cũ: để vùng cũ tự xét vắng mặt
             del self._regions[r.region_id]
             removed_now.append(r.region_id)
         return None

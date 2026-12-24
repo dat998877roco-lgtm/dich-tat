@@ -147,3 +147,23 @@ def test_place_box_stays_on_screen():
     b = place_box(low, 70, DisplayMode.REPLACE, 1080)
     assert b.height() == 70 and b.bottom() == 1080  # tràn khung sát đáy: đẩy lên
     assert b.x() == 100 and b.width() == 400
+
+
+def test_menu_labels_in_one_column_get_even_sizes(qapp):
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, layout_replace, layout_replace_all
+
+    base = QFont("DejaVu Sans")
+    texts = ["Vé", "Vé vàng", "Danh sách nhiệm vụ", "Phần thưởng", "Thoát"]
+    menu = [OverlayItem(100, 100 + 60 * i, 190, 30, t) for i, t in enumerate(texts)]
+    alone = [layout_replace(it, it.text, base, 48).font.pixelSize() for it in menu]
+    lays = layout_replace_all(menu, base, 48)
+    sizes = [lay.font.pixelSize() for lay in lays]
+    median = sorted(alone)[len(alone) // 2]
+    assert max(sizes) == median and all(s <= a for s, a in zip(sizes, alone, strict=True))
+    assert all(_inside(it, lay) for it, lay in zip(menu, lays, strict=True))
+    # Khác cột hoặc khác cỡ: không bị kéo theo
+    other = OverlayItem(900, 100, 190, 30, "Vé")
+    lays = layout_replace_all([*menu, other], base, 48)
+    assert lays[-1].font.pixelSize() == layout_replace(other, "Vé", base, 48).font.pixelSize()

@@ -156,3 +156,12 @@ def test_presence_decides_missing_regions():
     res = t.update([], presence=lambda r: verdict[r.region_id])
     assert res.removed == (b,) and t.get(a) is not None and t.get(a).missed_frames == 0
     assert set(res.seen) == {a}
+
+
+def test_ocr_specks_over_text_do_not_remove_it():
+    t = RegionTracker()
+    rid = t.update([block("Complete missions to earn", Rect(0, 0, 300, 30))]).changed[0].region_id
+    res = t.update(
+        [block("Complete missions to earn", Rect(0, 0, 300, 30)), block("●", Rect(40, 10, 8, 8))]
+    )
+    assert res.changed == () and res.removed == () and [r.region_id for r in t.regions()] == [rid]
