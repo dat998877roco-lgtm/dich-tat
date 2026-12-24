@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from dichtat.context.cache_key import make_cache_key
+from dichtat.context.headings import heading_translation
 from dichtat.context.normalize import (
     clean_display_text,
     fix_sentence_case,
@@ -81,6 +82,7 @@ class TranslationService:
             "retried": 0,
             "template_hits": 0,
             "names_learned": 0,
+            "rules": 0,
         }
         # Tên riêng đã nhớ theo hồ sơ: (lúc nạp từ DB, tên gốc -> tên đã dịch).
         self._names: dict[str, tuple[float, dict[str, str]]] = {}
@@ -132,6 +134,13 @@ class TranslationService:
                         seg.region_id, seg.version, clean_display_text(corrected), from_cache=True
                     )
                 )
+                continue
+            # Tiêu đề "CHAPTER LIII." dịch bằng luật, trước cả bộ nhớ dịch: bản model đã lưu
+            # có thể đọc sai số La Mã ("CHƯƠNG XIII.").
+            rule = heading_translation(norm, ctx.target_lang)
+            if rule is not None:
+                self.stats["rules"] += 1
+                results.append(Translation(seg.region_id, seg.version, rule, from_cache=True))
                 continue
             cached = self._db.cache_get(self._key(seg.text, ctx))
             if cached is None and (lk := self._loose_key(seg.text, ctx)) is not None:

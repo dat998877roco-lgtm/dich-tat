@@ -115,3 +115,21 @@ def test_numbers_change_reuses_translation_without_model(db):
     # hồ sơ khác không dùng chung mẫu
     svc.translate([Segment(3, 1, "Gold 7")], TranslationContext(profile_name="game-b"))
     assert len(tr.calls) == 2
+
+
+def test_chapter_heading_by_rule_even_if_wrong_translation_was_saved(db):
+    """Laptop 24/12: model dịch "CHAPTER LIII." thành "CHƯƠNG XIII." và lưu vào bộ nhớ dịch."""
+    tr = MockTranslator()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext(profile_name="web", target_lang="vi")
+    db.cache_put(svc._key("CHAPTER LIII.", ctx), "CHAPTER LIII.", "CHƯƠNG XIII.", "old")
+    out = svc.translate([Segment(1, 1, "CHAPTER LIII."), Segment(2, 1, "第五十三章")], ctx)
+    assert [t.text for t in out] == ["CHƯƠNG LIII.", "Chương 53"]
+    assert tr.calls == [] and svc.stats["rules"] == 2
+
+
+def test_user_correction_still_wins_over_heading_rule(db):
+    svc = TranslationService(MockTranslator(), db)
+    ctx = TranslationContext(profile_name="web", target_lang="vi")
+    svc.save_correction("PROLOGUE", "KHỞI ĐẦU", ctx)
+    assert svc.translate([Segment(1, 1, "PROLOGUE")], ctx)[0].text == "KHỞI ĐẦU"

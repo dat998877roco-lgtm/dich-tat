@@ -71,6 +71,14 @@ READING_BUSY_WINDOW_S = 10.0
 SCROLL_GESTURE_GAP_S = 0.6
 
 
+@dataclass(frozen=True)
+class _DraftJob:
+    """Một lượt dịch nháp: các đoạn gửi bộ dịch nhanh, và (đoạn dài) nhóm câu đang nháp."""
+
+    batch: list[Segment]
+    part: tuple[_Chunked, int] | None
+
+
 @dataclass
 class _Chunked:
     """Đoạn văn dài (đọc trang) dịch dần từng nhóm câu: phần nào có bản dịch của model chính thì
@@ -1277,17 +1285,13 @@ class WindowScanner(QObject):
         service = TranslationService(drafter, self._db_factory(), batch_size=DRAFT_BATCH)
         busy = False
         while not stop.wait(0.0 if busy else DRAFT_POLL_S):
-            batch = self._draft_candidates()
-            busy = bool(batch)
-            if not batch:
+            job = self.draft_pick()
+            busy = job is not None
+            if job is None:
                 continue
-            part = self._draft_part(batch[0])
-            if part is not None:  # đoạn dài: nháp từng nhóm câu, hiện dần
-                state, index = part
-                batch = [Segment(batch[0].region_id, state.version, state.parts[index])]
             t0 = time.perf_counter()
             try:
-                results = service.translate(batch, ctx)
+                results = service.translate(job.batch, ctx)
             except Exception as e:  # noqa: BLE001 - lỗi model nháp không được làm hỏng dịch chính
                 log.warning("Bộ dịch nhanh lỗi, tắt bản nháp lượt này: %s", e)
                 self._drafting = False
@@ -1295,33 +1299,47 @@ class WindowScanner(QObject):
             self._drafting = True
             if stop.is_set():
                 return
-            if part is not None:
-                state, index = part
-                with self._chunk_lock:
-                    for t in results:
-                        state.draft[index] = t.text
-                ok = (
-                    [t for t in results if self._publish_chunks(t.region_id, state)]
-                    if results
-                    else []
-                )
-            else:
-                ok = [t for t in results if self._tracker.accept(t, draft=True)]
-            ms = (time.perf_counter() - t0) * 1000
-            self.stats["drafts"] += len(ok)
-            log.debug("Bản nháp: %d/%d đoạn, %.0f ms", len(ok), len(batch), ms)
-            trace = self.trace
-            if trace is not None:
-                trace.write(
-                    {
-                        "ev": "draft",
-                        "ids": [s.region_id for s in batch],
-                        "ok": [t.region_id for t in ok],
-                        "ms": round(ms, 1),
-                    }
-                )
-            if ok:
-                self.regions_changed.emit()
+            self.draft_apply(job, results, (time.perf_counter() - t0) * 1000)
+
+    def draft_pick(self) -> _DraftJob | None:
+        """Lượt nháp kế tiếp: đoạn (hoặc nhóm câu của đoạn dài) cần nháp trước nhất, None nếu
+        không còn gì. Tách khỏi vòng lặp để bản mô phỏng đọc web chạy được với đồng hồ giả."""
+        batch = self._draft_candidates()
+        if not batch:
+            return None
+        part = self._draft_part(batch[0])
+        if part is not None:  # đoạn dài: nháp từng nhóm câu, hiện dần
+            state, index = part
+            batch = [Segment(batch[0].region_id, state.version, state.parts[index])]
+        return _DraftJob(batch, part)
+
+    def draft_apply(
+        self, job: _DraftJob, results: list[Translation], ms: float
+    ) -> list[Translation]:
+        """Đưa bản nháp vừa dịch lên vùng (vùng đã đổi chữ thì tracker bỏ). Trả về bản được nhận."""
+        if job.part is not None:
+            state, index = job.part
+            with self._chunk_lock:
+                for t in results:
+                    state.draft[index] = t.text
+            ok = [t for t in results if self._publish_chunks(t.region_id, state)] if results else []
+        else:
+            ok = [t for t in results if self._tracker.accept(t, draft=True)]
+        self.stats["drafts"] += len(ok)
+        log.debug("Bản nháp: %d/%d đoạn, %.0f ms", len(ok), len(job.batch), ms)
+        trace = self.trace
+        if trace is not None:
+            trace.write(
+                {
+                    "ev": "draft",
+                    "ids": [s.region_id for s in job.batch],
+                    "ok": [t.region_id for t in ok],
+                    "ms": round(ms, 1),
+                }
+            )
+        if ok:
+            self.regions_changed.emit()
+        return ok
 
     def _draft_part(self, seg: Segment) -> tuple[_Chunked, int] | None:
         """Đoạn dài: nhóm câu kế tiếp chưa có bản dịch nào (để dịch nháp riêng nhóm đó)."""
