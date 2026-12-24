@@ -56,6 +56,9 @@ READING_BATCH_CHARS_DEFAULT = 1600
 # cuộn qua; một câu chỉ ~70-80 ms). Mỗi đoạn xong lại chọn đoạn tiếp theo trong số đang hiện.
 DRAFT_BATCH = 1
 DRAFT_POLL_S = 0.15  # không có gì để dịch nháp: xem lại sau chừng này giây
+# Đã có bản nháp thì chỉ gọi model chính khi trang đứng yên chừng này giây: lúc đang cuộn, đa số
+# bản dịch của model chính về thì đoạn đã trôi qua (laptop 24/12: dùng được 5/13), chỉ tốn CPU.
+READING_IDLE_S = 1.2
 
 
 def take_batch(segments: list[Segment], max_segments: int, max_chars: int) -> list[Segment]:
@@ -476,6 +479,8 @@ class WindowScanner(QObject):
 
         self._tracker = RegionTracker()
         self._lock = threading.Lock()
+        self._drafting = False  # luồng nháp đang chạy và đã dịch được (đọc trang)
+        self._last_scroll_t = -math.inf  # lần cuối thấy trang cuộn (đồng hồ self._clock)
         self._frame: np.ndarray | None = None
         self._origin: Rect | None = None
         self._settle: dict[int, tuple[int, float]] = {}
@@ -538,6 +543,8 @@ class WindowScanner(QObject):
         self._wake = threading.Event()
         self._tracker.clear()
         self._last_covered = []
+        self._drafting = False
+        self._last_scroll_t = -math.inf
         self.recent.clear()
         self.gate.reset()
         with self._lock:
@@ -732,6 +739,8 @@ class WindowScanner(QObject):
         frame, origin, covered = grabbed
         removed = pipeline.quick_check(frame, origin, hidden=covered)
         moved = list(pipeline.last_moved)
+        if moved:
+            self._last_scroll_t = self._clock()
         if not removed and not moved:
             return False
         with self._lock:
@@ -764,6 +773,8 @@ class WindowScanner(QObject):
             dropped = pipeline.reset()
         res = pipeline.scan(frame, origin, hidden=covered)
         now = self._clock()
+        if pipeline.last_moved:
+            self._last_scroll_t = now
         with self._lock:
             self._frame, self._origin = frame, origin
             for rid in dropped:
@@ -847,6 +858,10 @@ class WindowScanner(QObject):
         misses = [s for s in misses if (s.region_id, s.version) in settled]
         if not misses:
             return idle
+        if self.follow_scroll and self._drafting:
+            quiet = self._clock() - self._last_scroll_t
+            if quiet < READING_IDLE_S:
+                return max(0.05, READING_IDLE_S - quiet)
         wait = self.gate.wait_time(self._clock())
         if wait > 0:
             return min(1.0, wait)
@@ -991,7 +1006,9 @@ class WindowScanner(QObject):
                 results = service.translate(batch, ctx)
             except Exception as e:  # noqa: BLE001 - lỗi model nháp không được làm hỏng dịch chính
                 log.warning("Bộ dịch nhanh lỗi, tắt bản nháp lượt này: %s", e)
+                self._drafting = False
                 return
+            self._drafting = True
             if stop.is_set():
                 return
             ok = [t for t in results if self._tracker.accept(t, draft=True)]

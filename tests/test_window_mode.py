@@ -792,3 +792,27 @@ def test_worth_translating_skips_hud_numbers_and_player_handles():
     assert worth_translating("Turn 2")
     assert worth_translating("Lv 5")
     assert worth_translating("Send it to admin@example.com please")
+
+
+def test_reading_waits_for_page_to_stop_before_main_model_when_drafts_exist(qapp):
+    """Có bản nháp thì lúc trang còn cuộn không gọi model chính (kết quả về thì đoạn đã trôi qua,
+    chỉ tốn CPU); trang đứng yên 1,2 giây mới gọi. Không có bản nháp thì vẫn gọi như cũ."""
+    spy = MockTranslator()
+    now = [100.0]
+    scanner, db = make_scanner([], spy, clock=lambda: now[0])
+    service = TranslationService(spy, db)
+    segs = [Segment(1, 1, "Paragraph that just scrolled into view.")]
+    scanner._ready_segments = lambda t: (segs, {(1, 1)}, None)
+    scanner._is_current = lambda s: True
+    scanner.follow_scroll, scanner.translator_name = True, "ollama"
+    scanner._drafting, scanner._last_scroll_t = True, 99.8
+    wait_s = scanner._translate_step(service, TranslationContext(), threading.Event())
+    assert spy.calls == [] and wait_s == pytest.approx(1.0)
+    now[0] = 101.1
+    scanner._translate_step(service, TranslationContext(), threading.Event())
+    assert len(spy.calls) == 1
+    scanner._drafting, scanner._last_scroll_t = False, now[0]
+    segs[:] = [Segment(2, 1, "Another paragraph without a draft.")]
+    scanner._ready_segments = lambda t: (segs, {(2, 1)}, None)
+    scanner._translate_step(service, TranslationContext(), threading.Event())
+    assert len(spy.calls) == 2
