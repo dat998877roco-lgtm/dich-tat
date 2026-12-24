@@ -1,6 +1,6 @@
 """Bản nháp tiếng Trung bằng HachimiMT (engines/translate/hachimi_mt.py).
 
-Phần chạy model thật chỉ thử khi có sẵn thư mục model (DICHTAT_TEST_HACHIMI), vì model nặng 58 MB.
+Phần chạy model thật chỉ thử khi có sẵn thư mục model (DICHTAT_TEST_HACHIMI), vì model nặng 33 MB.
 """
 
 import hashlib
@@ -32,12 +32,12 @@ def _fake_files(monkeypatch):
 def test_install_checks_every_file_before_replacing_the_model(tmp_path, monkeypatch):
     content = _fake_files(monkeypatch)
     target = tmp_path / "models" / "hachimi"
-    install_model(target, "u/", lambda url, dest: dest.write_bytes(content[url[2:]]))
+    install_model(target, "u/", lambda url, dest: dest.write_bytes(content[url.rsplit("/", 1)[1]]))
     assert sorted(p.name for p in target.iterdir()) == sorted(content)
     # Một tệp hỏng: báo lỗi, model cũ còn nguyên, không để lại thư mục tạm.
     bad = dict(content, **{"model.bin": b"hong"})
     with pytest.raises(TranslationError, match="model.bin"):
-        install_model(target, "u/", lambda url, dest: dest.write_bytes(bad[url[2:]]))
+        install_model(target, "u/", lambda url, dest: dest.write_bytes(bad[url.rsplit("/", 1)[1]]))
     assert (target / "model.bin").read_bytes() == content["model.bin"]
     assert sorted(p.name for p in target.parent.iterdir()) == ["hachimi"]
 
@@ -62,11 +62,13 @@ def test_spaces_before_punctuation_are_removed():
     assert tidy("Hắn nói : được .") == "Hắn nói: được."
     assert tidy("... Gió lớn quá!") == "... Gió lớn quá!"  # chấm lửng đầu câu giữ nguyên
     assert tidy("Ta... Ta nhất định ngủ thiếp đi rồi!") == "Ta... Ta nhất định ngủ thiếp đi rồi!"
+    # Hachimi2 dịch "……" thành "......"
+    assert tidy("quần áo và mũ của ta......") == "quần áo và mũ của ta..."
 
 
 def test_draft_without_model_and_without_download_is_fatal(tmp_path):
     draft = HachimiDraftTranslator(root=tmp_path / "chua-co", download=False)
-    assert not draft.is_downloaded() and draft.model_id == "hachimi-60-qt-zh-vi"
+    assert not draft.is_downloaded() and draft.model_id == "hachimi2-30-qt-zh-vi"
     with pytest.raises(TranslationError) as err:
         draft.translate([Segment(1, 1, "你好")], TranslationContext())
     assert err.value.fatal

@@ -1,15 +1,17 @@
-"""Bản dịch nháp tức thì tiếng Trung sang tiếng Việt bằng HachimiMT-60-QT, chạy trên CPU.
+"""Bản dịch nháp tức thì tiếng Trung sang tiếng Việt bằng Hachimi2-30-QT, chạy trên CPU.
 
-Thread nghiên cứu vòng 6 (25/12/2026, đo trong container): 60 lời thoại truyện sai nghĩa 5 câu,
-đường Firefox qua tiếng Anh sai 21; 53 ms mỗi lời thoại (Firefox trong app 284 ms). Mã viết trong
-dự án (thread nghiên cứu, mo-phong/dich-trung).
+Đo trong container 25/12/2026: bản trước của cùng tác giả (HachimiMT-60-QT) sai nghĩa 5 trên 60
+lời thoại truyện, đường Firefox qua tiếng Anh sai 21. Bản này nhẹ bằng nửa, nhanh gấp đôi (27 so
+với 57 ms mỗi lời thoại, 1 luồng), đạt đủ 13/13 điều kiện tiếng Trung của tools/eval_translation.py
+như bản trước. Mã viết trong dự án (thread nghiên cứu, mo-phong/dich-trung).
 
 Cùng giao diện với FirefoxDraftTranslator. Dịch thẳng Trung sang Việt, không qua tiếng Anh, nên
 lời thoại truyện, game ít sai nghĩa hơn hẳn; xưng hô luôn là ta/ngươi (chủ đích của tác giả).
 Tin tức, văn bản thời sự thì model Firefox qua tiếng Anh vẫn tốt hơn.
 
-- Model: ngocdang83/HachimiMT-60-QT, giấy phép CC BY 4.0 (phải ghi tên tác giả trong app).
-  Bản int8 cho CTranslate2, 58 MB: https://huggingface.co/ngocdang83/HachimiMT-60-QT
+- Model: ngocdang83/Hachimi2-30-QT, giấy phép CC BY-SA 4.0 (phải ghi tên tác giả trong app; app
+  tải nguyên bản, không sửa trọng số). Bản int8 cho CTranslate2, 33 MB:
+  https://huggingface.co/ngocdang83/Hachimi2-30-QT
 - Cần ctranslate2 (đi kèm faster-whisper) và sentencepiece, cả hai app đã có.
 - phon_gian.txt để cạnh tệp này: hai dòng, chữ phồn thể và chữ giản thể cùng vị trí, lấy từ
   OpenCC (BYVoid/OpenCC, Apache-2.0), data/dictionary/TSCharacters.txt.
@@ -33,18 +35,19 @@ from dichtat.engines.translate.base import TranslationError, Translator
 
 log = logging.getLogger(__name__)
 
-MODEL_NAME = "hachimi-60-qt-zh-vi"
+MODEL_NAME = "hachimi2-30-qt-zh-vi"
 SOURCE_LANGS = ("zh",)
 BASE_URL = (
-    "https://huggingface.co/ngocdang83/HachimiMT-60-QT/resolve/"
-    "82ec4ffda804adf4b4f7eaab63f1a34f4ec84a93/ct2-int8_float32/"
+    "https://huggingface.co/ngocdang83/Hachimi2-30-QT/resolve/"
+    "2a04744680ba3c37a7a166aa404376fcca13dd7b/"
 )
-# Mã SHA256 đo từ bản tải về ngày 24/12/2026. Khác là tệp hỏng hoặc bị thay: xoá, không chạy.
+CT2_DIR = "ct2-int8_float32/"  # trong kho, bảng từ (.spm) nằm ngoài thư mục này
+# Mã SHA256 đo từ bản tải về ngày 25/12/2026. Khác là tệp hỏng hoặc bị thay: xoá, không chạy.
 FILES = {
     "config.json": "93022870e65ce5864615f9bc688c8004a745d9cde30d2e991d2dd4513d6ade42",
-    "model.bin": "122722a6e809c2711377fed50cd0813708f7bda5281877ce6692fb70729705e4",
-    "shared_vocabulary.json": "41a2857a36aec90c0d73e47d2e1bbab3d5f455060d04c456986bd71d0737f6c0",
-    "source.spm": "196559915380292c5618f2fbdc84ea904325606d915b695cb31b77dc9611bdf0",
+    "model.bin": "4d552b4343bfe9a75a8b3935cf688fba69e1f115481e6559946c6d81623ad3bd",
+    "shared_vocabulary.json": "d8e6bd544cbb0be86371bfa4aa89ee43290c3bbe0546756abec10e418e927c5f",
+    "source.spm": "8968d469b328b66cec0318f8f4d5cd2e0d70de7744d1f5868cc5b7aa08bdad8e",
     "target.spm": "40841ad979a7cd8fcef57e968f2641da1e57436bf1e3c71b609c8afdf6a311bf",
 }
 MAX_TOKENS = 200  # model chỉ có 512 vị trí: đoạn dài hơn thì báo lỗi, nên chia nhỏ trước
@@ -57,6 +60,8 @@ _HAN_GAP = re.compile(f"(?<=[{_HAN}{_PUNCT}])\\s+(?=[{_HAN}{_PUNCT}])")
 _CHUNK = 1 << 20
 # Model để dấu cách trước dấu câu ('什么？！！' -> 'Cái gì? ! !', laptop 25/12): bỏ đi.
 _SPACE_BEFORE_PUNCT = re.compile(r"(?<=\S)\s+(?=[?!.,;:…)\]»”](?:[\s?!.,;:…)\]»”]|$))")
+# "……" (một dấu chấm lửng tiếng Trung, hai ký tự) ra "......": gộp còn "...".
+_LONG_DOTS = re.compile(r"\.{4,}")
 
 
 def model_dir() -> Path:
@@ -91,7 +96,7 @@ def install_model(
     work.mkdir()
     try:
         for name, digest in FILES.items():
-            fetch(base_url + name, work / name)
+            fetch(base_url + ("" if name.endswith(".spm") else CT2_DIR) + name, work / name)
             if _sha256(work / name) != digest:
                 raise TranslationError(f"Tệp {name} của model dịch Trung bị hỏng (sai mã kiểm tra)")
         shutil.rmtree(target, ignore_errors=True)
@@ -153,7 +158,10 @@ class HachimiModel:
 
 
 def _tidy(text: str) -> str:
-    """'Cái gì? ! !' -> 'Cái gì?!!'; dấu chấm lửng đầu câu ('... Gió lớn quá!') giữ nguyên."""
+    """'Cái gì? ! !' -> 'Cái gì?!!'; 'mũ......' -> 'mũ...'.
+
+    Dấu chấm lửng đầu câu ('... Gió lớn quá!') giữ nguyên."""
+    text = _LONG_DOTS.sub("...", text)
     prev = None
     while prev != text:  # mỗi lượt gộp một dấu vào dấu đứng trước
         prev, text = text, _SPACE_BEFORE_PUNCT.sub("", text)
@@ -190,7 +198,7 @@ class HachimiDraftTranslator:
                 if not self.is_downloaded():
                     if not self._download:
                         raise TranslationError("Chưa tải model dịch Trung", fatal=True)
-                    log.info("Tải model dịch nháp HachimiMT (Trung sang Việt, ~60 MB) lần đầu")
+                    log.info("Tải model dịch nháp HachimiMT (Trung sang Việt, ~33 MB) lần đầu")
                     self._installer(self._root)
                 try:
                     self._model = HachimiModel(self._root)
