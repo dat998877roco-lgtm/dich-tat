@@ -229,6 +229,19 @@ JUNK_LETTERS = 4  # worth_translating: chuỗi có chừng này chữ cái trở
 SPEECH_MARKS = frozenset(".…‥・·•!?！？。、，,~〜～ー-—\"'“”‘’「」『』()（）♪")
 
 
+# Nhãn ngắn (tên người nói) ngay trên lời thoại chưa đứng yên: chờ lời thoại xong rồi gửi cùng,
+# nhưng không chờ quá SPEAKER_HOLD_S kể từ lúc nhãn hiện (chữ bên dưới đổi mãi: đồng hồ, số đếm).
+SPEAKER_HOLD_CHARS = 24
+SPEAKER_HOLD_S = 4.0
+
+
+def speaker_of(label: Rect, body: Rect) -> bool:
+    """`label` nằm ngay trên khối `body`: chỗ của tên người nói trong khung thoại."""
+    h = max(1, label.h)
+    above = label.bottom <= body.y + body.h / 2 and body.y - label.bottom <= 3 * h
+    return above and body.x - 2 * h <= label.x <= body.right
+
+
 def worth_translating(text: str, min_letters: int = 2) -> bool:
     """Bỏ chữ không đáng gọi model: số máu, điểm, giờ, ký hiệu lẻ trên HUD ("LP 8000", "HP
     120/300"), tên người chơi dạng "ten@the" (Master Duel 24/12: dịch rồi vẽ lệch lên tên)."""
@@ -1367,6 +1380,8 @@ class WindowScanner(QObject):
         next_due: float | None = None
         with self._lock:
             settle = dict(self._settle)
+        arriving: list[Rect] = []  # chữ chưa đứng yên: đang hiện dần hoặc vừa đổi
+        short: list[tuple[tuple[int, int], Rect, float]] = []
         for r in self._tracker.regions():
             if not r.needs_final:
                 continue
@@ -1385,11 +1400,25 @@ class WindowScanner(QObject):
                 # hiện câu (cảnh game giả 24/12: câu thoại hiện 3 s không lần nào có bản dịch).
                 due = now + self._settle_s
                 next_due = due if next_due is None else min(next_due, due)
+                arriving.append(r.rect)
             elif version == r.version and now - since < self._settle_s:
                 due = since + self._settle_s
                 next_due = due if next_due is None else min(next_due, due)
+                arriving.append(r.rect)
             else:
                 settled.add((r.region_id, r.version))
+                if len(text) <= SPEAKER_HOLD_CHARS and version == r.version:
+                    short.append(((r.region_id, r.version), r.rect, since))
+        if arriving and not self.follow_scroll:
+            # Tên người nói hiện trước, lời thoại còn đang chạy từng chữ: gửi riêng cái tên là phí
+            # một lượt gọi model, câu thoại phải chờ lượt sau (game_sim 25/12, tách "Guide" khỏi
+            # lời thoại: câu thoại hiện 5,7 s không lúc nào có bản dịch). Chờ lời thoại đứng yên
+            # rồi gửi cùng lô.
+            for key, rect, since in short:
+                if now - since < SPEAKER_HOLD_S and any(speaker_of(rect, b) for b in arriving):
+                    settled.discard(key)
+                    due = min(now + self._settle_s, since + SPEAKER_HOLD_S)
+                    next_due = due if next_due is None else min(next_due, due)
         if self.follow_scroll:
             # Đọc trang (web, vùng chọn): dịch từ trên xuống, như người đọc.
             out.sort(key=lambda s: order[s.region_id])

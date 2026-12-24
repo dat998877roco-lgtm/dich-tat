@@ -12,12 +12,14 @@ vài trăm dòng mỗi khung hình.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+
+import numpy as np
 
 from dichtat.context.headings import is_chapter_heading
 from dichtat.core.models import OcrLine, Rect, TextBlock
-from dichtat.core.page_layout import LeadingMemory, PageLayout
+from dichtat.core.page_layout import LeadingMemory, PageLayout, other_size, text_units
 
 # Ngôn ngữ viết liền không có dấu cách giữa các dòng.
 _NO_SPACE_LANGS = ("zh", "ja")
@@ -145,12 +147,66 @@ def _new_paragraph(block: _OpenBlock, line: OcrLine, page: PageLayout) -> bool:
         # Chữ canh giữa (bong bóng thoại truyện tranh, tiêu đề): lề trái lệch và dòng ngắn dài
         # là do canh giữa, không phải đoạn mới (thread nghiên cứu 24/12: bong bóng bị tách vụn).
         # Khác cỡ chữ (chú thích ảnh với tiêu đề, dòng bản quyền) thì vẫn là hai khối.
-        return page.other_size(prev, line)
+        return other_size(prev, line)
     if line.rect.x - block.rect.x >= ref_h:  # thụt đầu dòng
         return True
     right = max(block.rect.right, line.rect.right)
     width = right - min(block.rect.x, line.rect.x)
     return right - prev.rect.right > 0.2 * width  # dòng trước ngắn hẳn: dòng cuối đoạn
+
+
+# Hai màu chữ (B, G, R) lệch tổng cộng quá chừng này là hai màu khác nhau: trắng với kem 69, trắng
+# với xanh nhạt của ô tên 121, trắng với vàng 226.
+INK_DIFFERENCE = 100
+_LABEL = re.compile(r"^(?:【[^】]+】|［[^］]+］|\[[^\]]+\]|<[^>]+>|[?？]{2,}|.{1,20}[:：])$")
+
+# Tên hay tiêu đề viết hoa từng từ, tối đa ba từ: "Old Merchant", "Princess Lila".
+_LATIN_NAME = re.compile(r"^[A-Z][\w.'’-]*(?: (?:of|the|[A-Z][\w.'’-]*)){0,3}$")
+
+Ink = tuple[int, int, int]
+
+
+def line_ink(frame: np.ndarray, rect: Rect) -> Ink | None:
+    """Màu chữ (B, G, R) trong `rect` của khung hình BGR/BGRA; None khi không chắc.
+
+    Nền là màu hay gặp nhất ở mép trên và mép dưới khung chữ, chữ là các điểm khác nền nhất."""
+    h, w = frame.shape[:2]
+    patch = frame[max(0, rect.y) : min(h, rect.bottom), max(0, rect.x) : min(w, rect.right), :3]
+    if patch.shape[0] < 6 or patch.shape[1] < 6:
+        return None
+    patch = patch[:, :: max(1, patch.shape[1] // 200)].astype(np.int16)  # dòng dài: lấy thưa cột
+    back = np.median(np.concatenate([patch[0], patch[-1]]), axis=0)
+    far = np.abs(patch - back).sum(axis=2)
+    peak = float(np.percentile(far, 98))
+    if peak < 120:
+        return None  # chữ chìm vào nền: màu đo được không tin được
+    core = patch[far >= 0.8 * peak]
+    if len(core) < 8:
+        return None
+    b, g, r = np.median(core, axis=0)
+    return int(b), int(g), int(r)
+
+
+def _new_item(block: _OpenBlock, line: OcrLine, ink: Callable[[OcrLine], Ink | None]) -> bool:
+    """Khung thoại, bảng mô tả trong game: `line` là chữ khác loại với dòng trên (tên người nói với
+    lời thoại, tên món đồ với mô tả). Dính nhau thì tên bị dịch như một phần của câu."""
+    prev = block.last
+    text = prev.text.strip()
+    if len(block.lines) == 1:
+        if _LABEL.match(text):
+            return True
+        # Dòng đầu chỉ có một cái tên, dòng sau dài gấp ba và mở câu mới bằng chữ hoa.
+        long_next = line.rect.w >= 3 * prev.rect.w and line.text.strip()[:1].isupper()
+        if long_next and _LATIN_NAME.match(text):
+            return True
+    if other_size(prev, line):
+        return True
+    if min(text_units(prev.text), text_units(line.text)) < 1:
+        return False  # một chữ Latin lẻ: màu đo được dễ sai
+    a, b = ink(prev), ink(line)
+    if a is None or b is None:
+        return False
+    return sum(abs(x - y) for x, y in zip(a, b, strict=True)) > INK_DIFFERENCE
 
 
 def _belongs(
@@ -159,6 +215,7 @@ def _belongs(
     max_gap_ratio: float,
     left_tol_ratio: float,
     page: PageLayout | None = None,
+    ink: Callable[[OcrLine], Ink | None] | None = None,
 ) -> bool:
     prev = block.last.rect
     cur = line.rect
@@ -174,6 +231,8 @@ def _belongs(
     if max(prev.h, cur.h) > 2.0 * ref_h:
         return False
     if page is not None and _new_paragraph(block, line, page):
+        return False
+    if page is None and ink is not None and _new_item(block, line, ink):
         return False
     overlap = min(prev.right, cur.right) - max(prev.x, cur.x)
     if overlap > 0:
@@ -265,11 +324,14 @@ def group_lines(
     lang: str | None = None,
     reading: bool = False,
     leading: LeadingMemory | None = None,
+    ink: Callable[[OcrLine], Ink | None] | None = None,
 ) -> list[TextBlock]:
     """Gom dòng thành khối, trả về theo thứ tự đọc (trên xuống, trái sang phải).
 
     reading: trang để đọc (web, truyện): tách thêm theo đoạn và theo câu, khối ngắn để dịch nhanh.
     leading: độ giãn dòng nhớ từ các lần quét trước của cùng cửa sổ (chỉ dùng khi reading).
+    ink: hỏi màu chữ của một dòng, để tách tên người nói, tiêu đề khỏi lời thoại (chỉ dùng khi
+        không phải reading). Không có thì chỉ xét khoảng cách như trước.
     """
     lines = [ln for ln in lines if ln.text.strip()]
     # Cột chữ dọc gom riêng: gộp theo hàng sẽ nối các cột cạnh nhau từ trái sang (sai thứ tự).
@@ -283,7 +345,7 @@ def group_lines(
         target: _OpenBlock | None = None
         best_gap: int | None = None
         for block in blocks:
-            if _belongs(block, line, max_gap_ratio, left_tol_ratio, page):
+            if _belongs(block, line, max_gap_ratio, left_tol_ratio, page, ink):
                 gap = line.rect.y - block.last.rect.bottom
                 if best_gap is None or gap < best_gap:
                     target, best_gap = block, gap

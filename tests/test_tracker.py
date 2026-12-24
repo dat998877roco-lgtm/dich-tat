@@ -472,3 +472,19 @@ def test_icon_read_as_letter_does_not_flip_label_or_box():
     region = t.get(rid)
     assert (region.source_text, region.rect, region.version) == ("SOLO", clean, version)
     assert region.translated_text == "CHƠI ĐƠN"
+
+
+def test_block_with_one_line_replaced_is_not_a_minor_change():
+    """game_sim 25/12: mô tả hai dòng đổi hẳn dòng đầu, dòng sau giữ nguyên; tỉ lệ giống 0,74 nên
+    từng bị coi là OCR đọc lệch và bản dịch cũ nằm lại 2,75 s."""
+    from dichtat.core.tracker import is_minor_change
+
+    old = "Learn the story of each archetype and earn rewards by clearing gates."
+    lines = ["Clear gates to earn more rewards", "and earn rewards by clearing gates."]
+    assert is_minor_change(old, " ".join(lines))  # không biết từng dòng: như cũ
+    assert not is_minor_change(old, " ".join(lines), lines)
+    # OCR đọc lệch vài chữ trong khối hai dòng: vẫn là đổi chút ít.
+    noisy = ["lf you control no face-up cards:", "you can Special Summ0n this card"]
+    assert is_minor_change(
+        "If you control no face-up cards: you can Special Summon this card", " ".join(noisy), noisy
+    )

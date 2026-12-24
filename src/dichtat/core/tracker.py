@@ -51,6 +51,7 @@ class TrackerUpdate:
 
 # Hai chữ giống nhau từ mức này trở lên (so khóa lỏng) là "đổi chút ít": chờ xác nhận.
 MINOR_CHANGE_RATIO = 0.7
+MINOR_LINE_KEY = 8  # dòng ngắn hơn (khóa lỏng) không xét riêng: OCR lệch một chữ là đổi nửa dòng
 
 
 # Ký tự OCR hay đọc lẫn nhau trên chữ game (nền động, phông cách điệu): Master Duel 24/12 đọc
@@ -91,14 +92,24 @@ def icon_affix(longer: str, shorter: str) -> bool:
     return False
 
 
-def is_minor_change(old: str, new: str) -> bool:
+def is_minor_change(old: str, new: str, new_lines: Sequence[str] = ()) -> bool:
     """Chữ mới chỉ khác chữ cũ chút ít: OCR đọc lệch vài ký tự, hoặc thêm/bớt một phần
-    (OCR lúc gộp lúc tách hai dòng gần nhau, chữ đang hiện dần từng ký tự)."""
+    (OCR lúc gộp lúc tách hai dòng gần nhau, chữ đang hiện dần từng ký tự).
+
+    new_lines: các dòng của chữ mới. Khối nhiều dòng mà có một dòng thay hẳn câu khác thì không
+    phải đổi chút ít, dù phần còn lại giống hệt: game_sim 25/12, mô tả hai dòng đổi dòng đầu
+    ("Learn the story of each archetype" thành "Clear gates to earn more rewards"), tỉ lệ giống
+    0,74 nên bản dịch cũ nằm lại 2,75 s."""
     a, b = loose_key(old), loose_key(new)
     if not a or not b:
         return False
     if a in b or b in a:
         return True
+    if len(new_lines) >= 2:
+        for line in new_lines:
+            key = loose_key(line)
+            if len(key) >= MINOR_LINE_KEY and not fuzzy_contains(key, a):
+                return False
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= MINOR_CHANGE_RATIO
 
 
@@ -499,7 +510,7 @@ class RegionTracker:
             # bên dưới: thấy hai lần thì đổi sang chữ sạch, từ đó cách đọc kèm ký tự lạ bị bỏ qua.)
             region.pending_text, region.pending_count = None, 0
             return False
-        if is_minor_change(region.source_text, block.text):
+        if is_minor_change(region.source_text, block.text, [ln.text for ln in block.lines]):
             if region.pending_text is not None and loose_key(region.pending_text) == loose_key(
                 block.text
             ):
