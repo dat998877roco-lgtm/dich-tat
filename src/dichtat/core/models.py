@@ -174,3 +174,7 @@ class TranslationContext:
     # chữ ngắn khác đang hiện gần đoạn cần dịch (tên người nói, tiêu đề), dạng "gốc => dịch"
     screen_lines: list[str] = field(default_factory=list)
     glossary_version: int = 0
+    # Tự nhớ tên riêng: model ghi tên mới gặp vào "names", app nhớ theo hồ sơ.
+    learn_names: bool = False
+    # Tên đã nhớ có mặt trong các đoạn đang dịch, dạng "tên gốc => tên đã dịch"
+    known_names: list[str] = field(default_factory=list)

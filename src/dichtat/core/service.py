@@ -11,7 +11,11 @@ Bản dịch thiếu (model bỏ sót id) không ghi cache, để lần quét sa
 from __future__ import annotations
 
 import logging
+import threading
+import time
+import unicodedata
 from collections.abc import Sequence
+from dataclasses import replace
 
 from dichtat.context.cache_key import make_cache_key
 from dichtat.context.normalize import (
@@ -44,9 +48,17 @@ def _display(source: str, raw: str) -> str | None:
     return text
 
 
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
 class TranslationService:
     # Dịch lại riêng tối đa chừng này dòng bị bỏ sót mỗi lô (giữ lượt gọi miễn phí của Gemini).
     MAX_SINGLE_RETRIES = 3
+    MAX_NAME_SRC = 40  # tên gốc dài hơn thì không nhớ (dễ là cả câu)
+    MAX_NAME_VI = 60
+    MAX_KNOWN_NAMES = 30  # gửi kèm tối đa chừng này tên đã nhớ mỗi lô
+    NAMES_RELOAD_S = 30.0  # đọc lại tên từ DB sau chừng này giây (chế độ khác có thể vừa nhớ thêm)
 
     def __init__(
         self,
@@ -68,7 +80,11 @@ class TranslationService:
             "missing": 0,
             "retried": 0,
             "template_hits": 0,
+            "names_learned": 0,
         }
+        # Tên riêng đã nhớ theo hồ sơ: (lúc nạp từ DB, tên gốc -> tên đã dịch).
+        self._names: dict[str, tuple[float, dict[str, str]]] = {}
+        self._names_lock = threading.Lock()
 
     def _key(self, text: str, ctx: TranslationContext) -> str:
         return make_cache_key(
@@ -149,19 +165,22 @@ class TranslationService:
         translated_by_norm: dict[str, str] = {}
         for start in range(0, len(to_send), self._batch_size):
             batch = to_send[start : start + self._batch_size]
-            out = self._translator.translate(batch, ctx)
+            bctx = self._with_known_names(batch, ctx)
+            out = self._translator.translate(batch, bctx)
             self.stats["model_segments"] += len(batch)
             # Bản dịch của bộ dịch dự phòng (chất lượng thấp hơn) không ghi bộ nhớ:
             # lần sau bộ dịch chính dịch lại.
             cacheable = getattr(self._translator, "last_cacheable", True)
             done = self._accept(batch, out, cacheable, ctx, translated_by_norm)
+            if cacheable and ctx.learn_names:
+                self._learn_names(batch, out, ctx)
             dropped = [s for s in batch if s.region_id not in done]
             if dropped and len(batch) > 1:
                 # Model (nhất là model nhỏ trên máy) đôi khi bỏ sót một dòng trong lô: dịch lại
                 # riêng từng dòng đó một lần, thay vì để khung trống.
                 for seg in dropped[: self.MAX_SINGLE_RETRIES]:
                     try:
-                        again = self._translator.translate([seg], ctx)
+                        again = self._translator.translate([seg], bctx)
                     except TranslationError as e:
                         log.warning("Dịch lại đoạn bị bỏ sót lỗi: %s", e)
                         break
@@ -179,6 +198,73 @@ class TranslationService:
             if text is not None:
                 results.append(Translation(seg.region_id, seg.version, text))
         return results
+
+    # ----- tên riêng tự nhớ -----
+    def _profile_names(self, profile: str) -> dict[str, str]:
+        now = time.monotonic()
+        with self._names_lock:
+            entry = self._names.get(profile)
+            if entry is None or now - entry[0] > self.NAMES_RELOAD_S:
+                entry = (now, self._db.names_load(profile))
+                self._names[profile] = entry
+            return entry[1]
+
+    def _with_known_names(
+        self, batch: Sequence[Segment], ctx: TranslationContext
+    ) -> TranslationContext:
+        """Gửi kèm các tên đã nhớ có mặt trong lô, để model viết tên thống nhất."""
+        if not ctx.learn_names:
+            return ctx
+        names = self._profile_names(ctx.profile_name)
+        if not names:
+            return ctx
+        text = "\n".join(_fold(s.text) for s in batch)
+        found = [src for src in names if _fold(src) in text and src not in ctx.glossary]
+        if not found:
+            return ctx
+        found.sort(key=len, reverse=True)  # tên dài trước: "Lý Tiêu Dao" trước "Lý"
+        found = found[: self.MAX_KNOWN_NAMES]
+        self._db.names_used(ctx.profile_name, found)
+        return replace(ctx, known_names=[f"{src} => {names[src]}" for src in found])
+
+    def _learn_names(
+        self, batch: Sequence[Segment], out: dict[int, str], ctx: TranslationContext
+    ) -> None:
+        """Nhớ tên model đề nghị, chỉ khi chắc: tên gốc có trong đoạn gốc và cách viết có trong
+        bản dịch của chính đoạn đó. Tên giữ nguyên văn (tên phương Tây) không cần nhớ."""
+        proposed = getattr(out, "names", None) or []
+        if not proposed:
+            return
+        names = self._profile_names(ctx.profile_name)
+        glossary = {_fold(k) for k in ctx.glossary}
+        for src, vi in proposed:
+            if not (1 <= len(src) <= self.MAX_NAME_SRC and 1 <= len(vi) <= self.MAX_NAME_VI):
+                continue
+            fsrc, fvi = _fold(src), _fold(vi)
+            if fsrc == fvi or fsrc in glossary or src in names:
+                continue
+            if not any(ch.isalpha() for ch in src):
+                continue
+            seen = any(
+                fsrc in _fold(seg.text) and fvi in _fold(out.get(seg.region_id, ""))
+                for seg in batch
+            )
+            if not seen:
+                log.debug("Bỏ tên model đề nghị không khớp đoạn: %r => %r", src, vi)
+                continue
+            if self._db.names_add(ctx.profile_name, src, vi):
+                with self._names_lock:
+                    names[src] = vi
+                self.stats["names_learned"] += 1
+                log.info("Nhớ tên riêng (%s): %s => %s", ctx.profile_name, src, vi)
+
+    def forget_names(self, profile: str | None = None) -> int:
+        with self._names_lock:
+            if profile is None:
+                self._names.clear()
+            else:
+                self._names.pop(profile, None)
+        return self._db.names_clear(profile)
 
     def _accept(
         self,

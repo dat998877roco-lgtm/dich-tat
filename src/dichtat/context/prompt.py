@@ -105,6 +105,8 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
     )
     if terms:
         body["terms"] = terms
+    if ctx.known_names:
+        body["known_names"] = ctx.known_names[:30]
     intro = (
         "Dịch các đoạn trong trường segments. recent_context (nếu có) là các câu ngay trước, "
         'cũ đến mới; câu đã dịch có dạng "câu gốc => bản dịch". Chỉ dùng để hiểu ngữ cảnh và '
@@ -124,6 +126,18 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
         intro += (
             " terms là thuật ngữ kiếm hiệp, tiên hiệp có trong đoạn cần dịch, kèm cách gọi tiếng "
             "Việt quen dùng: dùng đúng cách gọi đó, không dịch nghĩa từng chữ."
+        )
+    if ctx.known_names:
+        intro += (
+            ' known_names là tên riêng đã dịch ở các đoạn trước, dạng "tên gốc => cách viết": '
+            "viết đúng như vậy cho thống nhất."
+        )
+    if ctx.learn_names:
+        intro += (
+            " Nếu đoạn có tên riêng (người, môn phái, địa danh, chiêu thức) mà TỪ ĐIỂN và "
+            "known_names chưa có, ghi thêm vào names: src là tên đúng như trong đoạn gốc, vi là "
+            "cách bạn đã viết tên đó trong bản dịch. Không ghi từ thường, không ghi tên giữ "
+            "nguyên văn."
         )
     if any(s.kind is ContentKind.DIALOGUE for s in segments):
         intro += (
@@ -147,7 +161,20 @@ OUTPUT_SCHEMA: dict[str, object] = {
                 "required": ["id", "text"],
                 "additionalProperties": False,
             },
-        }
+        },
+        # Không bắt buộc: tên riêng mới gặp (chỉ khi được dặn tự nhớ tên).
+        "names": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "src": {"type": "string"},
+                    "vi": {"type": "string"},
+                },
+                "required": ["src", "vi"],
+                "additionalProperties": False,
+            },
+        },
     },
     "required": ["translations"],
     "additionalProperties": False,

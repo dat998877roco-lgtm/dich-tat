@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS history (
     created_at   REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_history_created ON history(created_at DESC);
+CREATE TABLE IF NOT EXISTS learned_names (
+    profile_name TEXT NOT NULL,
+    source       TEXT NOT NULL,
+    target       TEXT NOT NULL,
+    hits         INTEGER NOT NULL DEFAULT 0,
+    created_at   REAL NOT NULL,
+    PRIMARY KEY (profile_name, source)
+);
 """
 
 
@@ -148,6 +156,53 @@ class Database:
             )
 
     # ----- lịch sử -----
+    # ----- tên riêng tự nhớ -----
+    def names_load(self, profile_name: str) -> dict[str, str]:
+        with self._tx() as conn:
+            rows = conn.execute(
+                "SELECT source, target FROM learned_names WHERE profile_name = ?",
+                (profile_name,),
+            ).fetchall()
+        return {src: dst for src, dst in rows}
+
+    def names_add(self, profile_name: str, source: str, target: str, cap: int = 500) -> bool:
+        """Nhớ tên mới (tên đã nhớ thì giữ cách viết cũ). Quá `cap` tên thì bỏ tên ít dùng nhất.
+        Trả về True nếu là tên mới."""
+        with self._tx() as conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO learned_names"
+                "(profile_name, source, target, hits, created_at) VALUES (?, ?, ?, 0, ?)",
+                (profile_name, source, target, time.time()),
+            )
+            added = cur.rowcount > 0
+            if added:
+                conn.execute(
+                    "DELETE FROM learned_names WHERE profile_name = ? AND source IN ("
+                    " SELECT source FROM learned_names WHERE profile_name = ?"
+                    " ORDER BY hits DESC, created_at DESC LIMIT -1 OFFSET ?)",
+                    (profile_name, profile_name, cap),
+                )
+        return added
+
+    def names_used(self, profile_name: str, sources: list[str]) -> None:
+        if not sources:
+            return
+        with self._tx() as conn:
+            conn.executemany(
+                "UPDATE learned_names SET hits = hits + 1 WHERE profile_name = ? AND source = ?",
+                [(profile_name, s) for s in sources],
+            )
+
+    def names_clear(self, profile_name: str | None = None) -> int:
+        with self._tx() as conn:
+            if profile_name is None:
+                cur = conn.execute("DELETE FROM learned_names")
+            else:
+                cur = conn.execute(
+                    "DELETE FROM learned_names WHERE profile_name = ?", (profile_name,)
+                )
+            return cur.rowcount
+
     def history_add(self, profile_name: str, source_text: str, translated: str) -> None:
         with self._tx() as conn:
             conn.execute(

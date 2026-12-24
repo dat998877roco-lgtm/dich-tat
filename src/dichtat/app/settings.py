@@ -54,6 +54,8 @@ class Settings:
     # bộ nhận giọng: "sensevoice" hoặc model Whisper: tiny | base | small | medium | large-v3-turbo
     voice_model: str = "small"
     voice_lang: str = "auto"  # ngôn ngữ nói: "auto" (tự nhận) hoặc mã Whisper: en, ja, zh, ko...
+    # tự nhớ tên riêng (người, nơi, chiêu thức) model đã dịch, giữ cách viết thống nhất
+    learn_names: bool = True
     voice_show_original: bool = True  # phụ đề hiện cả câu gốc (nhỏ, mờ) phía trên bản dịch
     voice_font_px: int = 26
     subtitle_position: str = "bottom"  # "bottom" | "top"

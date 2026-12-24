@@ -474,9 +474,14 @@ class SnipController(QObject):
             log.info("Dùng hồ sơ %r (game: %s)", profile.name, exe or "?")
         return profile
 
+    def profile_context(self, lang: str | None, hwnd: int | None = None) -> TranslationContext:
+        """Ngữ cảnh dịch theo hồ sơ đang dùng, kèm các tùy chọn dịch trong Cài đặt."""
+        ctx = self.current_profile(hwnd).context(lang)
+        return replace(ctx, learn_names=self.settings.learn_names)
+
     def window_context(self, hwnd: int | None, lang: str | None) -> TranslationContext:
         """Ngữ cảnh dịch cho chữ trong cửa sổ hwnd: hồ sơ game, thêm tên cửa sổ nếu hồ sơ trống."""
-        ctx = self.current_profile(hwnd).context(lang)
+        ctx = self.profile_context(lang, hwnd)
         if ctx.content_hint or not hwnd or not self.settings.hint_from_title:
             return ctx
         try:
@@ -502,7 +507,7 @@ class SnipController(QObject):
         if self._voice_on:
             self.voice.set_context(self._voice_context())
         if self._clip_on:
-            self.clip.set_context(self.current_profile().context(None))
+            self.clip.set_context(self.profile_context(None))
 
     def _restart_window(self) -> None:
         if self._region_on and self._region is not None:
@@ -583,6 +588,9 @@ class SnipController(QObject):
         if self._clip_on and tr_changed:
             self.stop_clipboard()
             self.start_clipboard()
+        ctx_fields = ("learn_names", "hint_from_title")
+        if not tr_changed and any(getattr(old, f) != getattr(new, f) for f in ctx_fields):
+            self.profiles_changed()  # các chế độ đang chạy dùng ngữ cảnh mới
         self.status.emit("Đã lưu và áp dụng cài đặt")
 
     def reset_translators(self) -> None:
@@ -874,7 +882,7 @@ class SnipController(QObject):
         return None if lang in ("", "auto") else lang
 
     def _voice_context(self):  # noqa: ANN202
-        return self.current_profile().context(self._voice_lang())
+        return self.profile_context(self._voice_lang())
 
     def _subtitle_area(self) -> QRect:
         """Cửa sổ game (nếu biết và đủ lớn), không thì cả màn hình chứa nó / màn hình chính."""
@@ -999,9 +1007,7 @@ class SnipController(QObject):
         self.subtitles.clear()
         self.subtitles.set_area(self._subtitle_area())
         self.subtitles.show()
-        self.clip.start(
-            self.settings.translator, self.current_profile().context(None), None, SOURCE_TEXT
-        )
+        self.clip.start(self.settings.translator, self.profile_context(None), None, SOURCE_TEXT)
         self.clip_watcher.start()
         key = hotkey_label(self.settings.hotkey_clipboard)
         self.status.emit(

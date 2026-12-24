@@ -140,6 +140,12 @@ class SettingsDialog(QDialog):
             "xưng hô và thuật ngữ đúng."
         )
         self.hint_from_title.setChecked(s.hint_from_title)
+        self.learn_names = QCheckBox("Tự nhớ tên riêng đã dịch (người, nơi, chiêu thức)")
+        self.learn_names.setToolTip(
+            "Nhớ cách viết tên nhân vật theo từng hồ sơ game/truyện, để chương sau, màn sau dịch "
+            "tên giống hệt. Tên trong Từ điển của hồ sơ luôn được ưu tiên."
+        )
+        self.learn_names.setChecked(s.learn_names)
         self.watch_after_select = QCheckBox("Chọn vùng xong thì tự dịch lại khi chữ trong vùng đổi")
         self.watch_after_select.setToolTip(
             "Như bật tự đọc lại (theo dõi vùng): chuyển cảnh, câu thoại mới là dịch lại; chữ "
@@ -173,6 +179,7 @@ class SettingsDialog(QDialog):
         tr_form.addRow("Model Gemini:", self.gemini_model)
         tr_form.addRow(self.local_fallback)
         tr_form.addRow(self.hint_from_title)
+        tr_form.addRow(self.learn_names)
         tr_form.addRow(self.watch_after_select)
         tr_form.addRow("Model trên máy:", model_row)
         tr_form.addRow("", self.model_note)
@@ -326,6 +333,7 @@ class SettingsDialog(QDialog):
             gemini_model=self.gemini_model.currentText().strip() or self._orig.gemini_model,
             local_fallback=self.local_fallback.isChecked(),
             hint_from_title=self.hint_from_title.isChecked(),
+            learn_names=self.learn_names.isChecked(),
             watch_after_select=self.watch_after_select.isChecked(),
             ollama_model=self.ollama_model.currentText().strip() or self._orig.ollama_model,
             window_min_call_ms=self.min_call.value() * 1000,
