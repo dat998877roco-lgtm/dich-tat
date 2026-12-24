@@ -101,10 +101,7 @@ def test_small_real_change_keeps_old_translation_until_new_one():
     region = t.get(rid)
     assert region.needs_translation and region.display_text == "Đã qua 3/10 cổng"
     t.accept(Translation(rid, 2, "Đã qua 4/10 cổng"))
-    assert t.get(rid).display_text == "Đã qua 4/10 cổng"
-    assert t.pending_rects() == [r]  # chữ vừa đổi: đọc lại một lần
-    t.update([block("Cleared 4/10 gates", r)])
-    assert t.pending_rects() == []
+    assert t.get(rid).display_text == "Đã qua 4/10 cổng" and t.pending_rects() == []
 
 
 def test_big_change_hides_old_translation_at_once():
@@ -179,8 +176,10 @@ def test_text_read_mid_transition_does_not_linger():
     junk = Rect(755, 293, 72, 31)
     rid = t.update([block("JOY ous", junk)]).changed[0].region_id
     assert t.pending_rects() == [junk]  # màn hình đứng yên cũng đọc lại chỗ này
-    up = t.update([], scanned_areas=[junk], presence=lambda r: Presence.CHANGED)
-    assert up.removed == (rid,)
+    gone = lambda r: Presence.CHANGED  # noqa: E731
+    assert t.update([], scanned_areas=[junk], presence=gone).removed == ()
+    assert t.pending_rects() == [junk]  # vẫn đọc lại tới khi rõ
+    assert t.update([], scanned_areas=[junk], presence=gone).removed == (rid,)
 
 
 def test_missed_text_rechecked_until_resolved_even_on_still_screen():
@@ -218,3 +217,25 @@ def test_sliding_text_moves_its_region_instead_of_duplicating():
     other = Rect(100, 600, 87, 15)
     up = t.update([block("Duel Pass", end), block("Duel Pass", other)])
     assert len(t.regions()) == 2 and len(up.changed) == 1
+
+
+def test_box_follows_partial_read_of_two_line_button():
+    """Nút hai dòng 'Cannot / Dismantle' đọc lúc mới hiện được một dòng: khi đọc đủ thì lấy
+    khung mới (trước đây bản dịch nằm lệch lên, chữ 'Dismantle' lộ ra 76 giây)."""
+    t = RegionTracker()
+    rid = t.update([block("Cannot Dismantle", Rect(104, 761, 89, 14))]).changed[0].region_id
+    t.update([block("Cannot Dismantle", Rect(100, 761, 95, 30))])
+    assert t.get(rid).rect == Rect(100, 761, 95, 30)
+
+
+def test_slid_text_aligns_on_reread_then_stays_steady():
+    t = RegionTracker()
+    rid = t.update([block("Missions", Rect(700, 40, 200, 45))]).changed[0].region_id
+    t.update([block("Missions", Rect(700, 40, 200, 45))])
+    # Menu trượt: chữ sang chỗ mới (IoU 0), dời vùng; lần đọc lại khớp chỗ dừng lệch 9 px
+    t.update([block("Missions", Rect(300, 40, 200, 45))], scanned_areas=[Rect(0, 0, 1600, 200)])
+    t.update([block("Missions", Rect(309, 40, 200, 45))])
+    assert t.get(rid).rect == Rect(309, 40, 200, 45)
+    # Sau đó OCR lệch 9 px: sai số thường, giữ khung
+    t.update([block("Missions", Rect(300, 40, 200, 45))])
+    assert t.get(rid).rect == Rect(309, 40, 200, 45)

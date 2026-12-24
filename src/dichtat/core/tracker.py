@@ -82,19 +82,26 @@ def overlap(a: Rect, b: Rect) -> float:
     return inter.area / max(1, min(a.area, b.area))
 
 
-def rect_moved(old: Rect, new: Rect) -> bool:
+def rect_moved(old: Rect, new: Rect, tight: bool = False) -> bool:
     """Chữ không đổi mà khung dời chỗ thật (cuộn danh sách, cửa sổ con trượt vào).
 
-    Dời thật thì hai mép cùng dịch về một phía quá sai số. Khung chỉ to ra hay nhỏ lại (OCR
-    lúc ôm thêm vệt sáng, dấu câu cuối dòng, lúc không) là sai số OCR: giữ khung cũ để chữ
-    dịch không nhảy.
+    Dời thật thì hai mép cùng dịch về một phía quá sai số. Khung chỉ to ra hay nhỏ lại chút ít
+    (OCR lúc ôm thêm vệt sáng, dấu câu cuối dòng, lúc không) là sai số OCR: giữ khung cũ để chữ
+    dịch không nhảy. Khung to/nhỏ gấp đôi trở lên thì khung cũ đọc sai (nút hai dòng mới đọc
+    được một dòng): lấy khung mới.
+
+    `tight`: lần đọc lại ngay sau khi chữ vừa dời (menu vừa trượt xong): sai số nhỏ hơn để
+    khung che khớp đúng chỗ chữ dừng. Còn lại sai số lớn để chữ dịch đứng yên.
     """
-    tol = max(4.0, 0.15 * min(old.h, new.h))
+    tol = max(4.0, (0.15 if tight else 0.3) * min(old.h, new.h))
     dx0, dx1 = new.x - old.x, new.right - old.right
     dy0, dy1 = new.y - old.y, new.bottom - old.bottom
     shift_x = abs(dx0) > tol and abs(dx1) > tol and dx0 * dx1 > 0
     shift_y = abs(dy0) > tol and abs(dy1) > tol and dy0 * dy1 > 0
-    return shift_x or shift_y
+    resized = abs(new.h - old.h) > 0.5 * max(old.h, new.h) or abs(new.w - old.w) > 0.5 * max(
+        old.w, new.w
+    )
+    return shift_x or shift_y or resized
 
 
 class RegionTracker:
@@ -174,25 +181,35 @@ class RegionTracker:
                         # gộp lại, hoặc một mảnh của vùng đã có. Giữ nguyên các vùng cũ.
                         for r in kept:
                             r.missed_frames = 0
-                            r.fresh = False
+                            r.fresh = r.sliding = False
                             matched.add(r.region_id)
                         continue
                     unplaced.append(block)
                     continue
-                region.fresh = False
-                if self._apply(region, block):
+                tight = region.sliding
+                region.fresh = region.sliding = False
+                if self._apply(region, block, tight):
                     changed.append(region)
                 region.missed_frames = 0
                 matched.add(region.region_id)
 
+            def left_spot(r: TextRegion) -> bool:
+                """Chỗ cũ của vùng đã đổi (chữ có thể đã đi khỏi đó)."""
+                if scanned_areas is not None and not any(
+                    a.intersection(r.rect) is not None for a in scanned_areas
+                ):
+                    return False  # chỗ cũ không đổi gì: chữ cũ vẫn ở đó
+                return presence is None or presence(r) is not Presence.SAME
+
             for block in unplaced:
                 # Chữ cũ dời chỗ (menu trượt vào, danh sách cuộn): dời luôn vùng cũ cùng chữ,
                 # giữ bản dịch, thay vì tạo vùng mới trong khi bản dịch ở chỗ cũ còn nằm lại.
-                region = self._moved_text(block, candidates, matched, removed_now)
+                # Chỗ cũ còn nguyên thì đó là hai chữ giống nhau ở hai chỗ (hai nút "OK").
+                region = self._moved_text(block, candidates, matched, removed_now, left_spot)
                 if region is not None:
                     region.rect = block.rect
                     region.pending_text, region.pending_count = None, 0
-                    region.fresh = True  # có thể còn đang trượt: đọc lại ở chỗ dừng
+                    region.fresh = region.sliding = True  # có thể còn trượt: đọc lại chỗ dừng
                 else:
                     region = TextRegion(
                         region_id=self._next_id,
@@ -217,16 +234,13 @@ class RegionTracker:
                 seen = presence(region) if presence is not None else Presence.UNSURE
                 if seen is Presence.SAME:
                     region.missed_frames = 0
-                    region.fresh = False
+                    region.fresh = region.sliding = False
                     matched.add(region.region_id)
                     continue
                 region.missed_frames += 1
                 # Ảnh chỗ đó đã đổi rõ mà hai lần đọc liền không thấy chữ: chữ đã đi (nền động
-                # làm OCR sót một lần thì lần sau vẫn thấy lại). Chữ mới đọc một lần, đọc lại
-                # không thấy mà ảnh đã đổi: chữ đọc nhầm giữa lúc chuyển màn, bỏ luôn.
+                # làm OCR sót một lần thì lần sau vẫn thấy lại).
                 limit = 2 if seen is Presence.CHANGED else self._max_missed + 1
-                if seen is Presence.CHANGED and region.fresh:
-                    limit = 1
                 if seen is Presence.GONE or region.missed_frames >= limit:
                     del self._regions[region.region_id]
                     removed.append(region.region_id)
@@ -241,6 +255,7 @@ class RegionTracker:
         candidates: list[TextRegion],
         matched: set[int],
         removed_now: list[int],
+        left_spot: Callable[[TextRegion], bool],
     ) -> TextRegion | None:
         """Vùng cũ chưa ghép được có cùng chữ (so lỏng) với khối mới: chữ đó đã dời chỗ.
         Nhiều vùng cùng chữ thì lấy vùng gần nhất."""
@@ -253,7 +268,7 @@ class RegionTracker:
         for r in candidates:
             if r.region_id in matched or r.region_id in removed_now:
                 continue
-            if loose_key(r.source_text) != key:
+            if loose_key(r.source_text) != key or not left_spot(r):
                 continue
             d = math.hypot(r.rect.x + r.rect.w / 2 - cx, r.rect.center_y - cy)
             if d < best_d:
@@ -311,11 +326,13 @@ class RegionTracker:
             out = [rid for rid in region_ids if self._regions.pop(rid, None) is not None]
             return out
 
-    def _apply(self, region: TextRegion, block: TextBlock) -> bool:
-        """Cập nhật vùng đã ghép được với khối mới. True nếu chữ đổi (cần dịch lại)."""
+    def _apply(self, region: TextRegion, block: TextBlock, tight: bool = False) -> bool:
+        """Cập nhật vùng đã ghép được với khối mới. True nếu chữ đổi (cần dịch lại).
+
+        `tight`: lần đọc lại đầu tiên sau khi vùng vừa dời chỗ (xem rect_moved)."""
         if loose_key(block.text) == loose_key(region.source_text):
             region.pending_text, region.pending_count = None, 0
-            if rect_moved(region.rect, block.rect):
+            if rect_moved(region.rect, block.rect, tight=tight):
                 region.rect = block.rect
             return False
         if is_minor_change(region.source_text, block.text):
@@ -335,7 +352,6 @@ class RegionTracker:
         region.source_text = block.text
         region.lang = block.lang
         region.rect = block.rect
-        region.fresh = True
         region.version += 1
         region.translated_text = None
         region.pending_text, region.pending_count = None, 0
