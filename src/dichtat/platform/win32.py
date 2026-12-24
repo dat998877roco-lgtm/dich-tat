@@ -380,6 +380,32 @@ def windows_above(hwnd: int, limit: int = 512) -> list[tuple[int, Rect]]:
     return found if reached[0] else []
 
 
+# Lớp cửa sổ con chứa nội dung trang của trình duyệt nhân Chromium (Chrome, Edge, Cốc Cốc...).
+_CHROMIUM_CONTENT_CLASS = "Chrome_RenderWidgetHostHWND"
+
+
+def browser_content_rect(hwnd: int) -> Rect | None:
+    """Vùng hiện trang web trong cửa sổ trình duyệt nhân Chromium (bỏ thanh địa chỉ, tên thẻ,
+    thanh dấu trang), theo pixel vật lý. None nếu không tìm thấy (Firefox, trình duyệt khác)."""
+    user32 = _user32()
+    found: list[Rect] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _cb(child, _lparam):  # noqa: ANN001
+        if window_class(int(child)) == _CHROMIUM_CONTENT_CLASS and user32.IsWindowVisible(child):
+            r = wintypes.RECT()
+            if (
+                user32.GetWindowRect(child, ctypes.byref(r))
+                and r.right > r.left
+                and r.bottom > r.top
+            ):
+                found.append(Rect(r.left, r.top, r.right - r.left, r.bottom - r.top))
+        return True
+
+    user32.EnumChildWindows(wintypes.HWND(hwnd), _cb, 0)
+    return max(found, key=lambda r: r.w * r.h) if found else None
+
+
 def client_rect(hwnd: int) -> Rect:
     """Vùng nội dung của cửa sổ (bỏ thanh tiêu đề, viền) theo pixel vật lý trên màn hình."""
     user32 = _user32()

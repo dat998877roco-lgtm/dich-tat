@@ -48,6 +48,25 @@ log = logging.getLogger("dichtat.window")
 
 
 READING_BATCH = 12  # số đoạn mỗi lượt dịch khi đọc trang (web, vùng chọn)
+# Số ký tự mỗi lượt dịch khi đọc trang. Model chạy trên máy (Ollama, ~1 giây mỗi dòng trên laptop)
+# dịch từng ít một để đoạn đang nhìn có bản dịch sau 2-3 giây thay vì 10-17 giây cho cả lô.
+READING_BATCH_CHARS = {"ollama": 320}
+READING_BATCH_CHARS_DEFAULT = 1600
+
+
+def take_batch(segments: list[Segment], max_segments: int, max_chars: int) -> list[Segment]:
+    """Lấy các đoạn đầu danh sách cho một lượt dịch: tối đa max_segments đoạn và max_chars ký tự,
+    luôn ít nhất một đoạn (đoạn dài hơn max_chars vẫn phải được dịch)."""
+    batch: list[Segment] = []
+    total = 0
+    for seg in segments:
+        if len(batch) >= max_segments or (batch and total + len(seg.text) > max_chars):
+            break
+        batch.append(seg)
+        total += len(seg.text)
+    return batch
+
+
 DAILY_QUOTA_WAIT_S = 3600.0
 BAD_RESPONSE_WAIT_S = 2.0  # lượt dịch hỏng (phản hồi lỗi): đợi chút rồi dịch tiếp
 
@@ -178,6 +197,7 @@ class Win32WindowApi:
         from dichtat.platform import win32
 
         self._w = win32
+        self._browser: dict[int, bool] = {}
 
     def foreground_window(self) -> int:
         return self._w.foreground_window()
@@ -195,7 +215,30 @@ class Win32WindowApi:
         if self._w.is_minimized(hwnd):
             return None
         r = self._w.client_rect(hwnd)
-        return r if r.w > 0 and r.h > 0 else None
+        if r.w <= 0 or r.h <= 0:
+            return None
+        if self._is_browser(hwnd):
+            # Chỉ quét phần trang web: thanh địa chỉ, tên thẻ từng bị dịch và vẽ đè (laptop 24/12).
+            try:
+                page = self._w.browser_content_rect(hwnd)
+            except OSError:
+                page = None
+            inner = r.intersection(page) if page is not None else None
+            if inner is not None and inner.w * inner.h >= 0.25 * r.w * r.h:
+                return inner
+        return r
+
+    def _is_browser(self, hwnd: int) -> bool:
+        known = self._browser.get(hwnd)
+        if known is None:
+            try:
+                known = self._w.window_exe_name(hwnd).lower() in BROWSER_EXES
+            except OSError:
+                return False
+            if len(self._browser) > 64:
+                self._browser.clear()
+            self._browser[hwnd] = known
+        return known
 
     def title(self, hwnd: int) -> str:
         return self._w.window_title(hwnd)
@@ -465,6 +508,7 @@ class WindowScanner(QObject):
         self.hwnd = hwnd
         self._scan_api = target
         self.follow_scroll = follow_scroll
+        self.translator_name = translator
         self.target_kind = "region" if isinstance(target, RegionTargetApi) else "window"
         self.trace = self.trace_factory()
         if self.trace is not None:
@@ -777,8 +821,12 @@ class WindowScanner(QObject):
         if wait > 0:
             return min(1.0, wait)
         # Đọc trang: lô nhỏ để đoạn trên cùng hiện sớm thay vì đợi cả trang dịch xong.
-        limit = min(self._batch_max, READING_BATCH) if self.follow_scroll else self._batch_max
-        batch = [s for s in misses if self._is_current(s)][:limit]
+        current = [s for s in misses if self._is_current(s)]
+        if self.follow_scroll:
+            chars = READING_BATCH_CHARS.get(self.translator_name, READING_BATCH_CHARS_DEFAULT)
+            batch = take_batch(current, min(self._batch_max, READING_BATCH), chars)
+        else:
+            batch = current[: self._batch_max]
         if not batch:
             return idle
         for seg in batch:

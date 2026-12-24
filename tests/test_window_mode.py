@@ -14,6 +14,7 @@ from dichtat.app.window_mode import (  # noqa: E402
     AdaptiveOcr,
     RateGate,
     WindowScanner,
+    take_batch,
     worth_translating,
 )
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext  # noqa: E402
@@ -642,3 +643,69 @@ def test_cover_pad_grows_with_text_size():
     from dichtat.app.window_mode import cover_pad
 
     assert cover_pad(14) == 3 and cover_pad(30) == 4 and cover_pad(45) == 5 and cover_pad(90) == 6
+
+
+def test_take_batch_caps_segments_and_characters():
+    segs = [Segment(i, 1, "x" * n) for i, n in enumerate((150, 150, 150, 900, 10))]
+    assert [s.region_id for s in take_batch(segs, 12, 320)] == [0, 1]
+    assert [s.region_id for s in take_batch(segs[3:], 12, 320)] == [3]  # đoạn dài vẫn đi một mình
+    assert [s.region_id for s in take_batch(segs, 2, 10_000)] == [0, 1]
+    assert take_batch([], 12, 320) == []
+
+
+def test_reading_with_local_model_sends_few_characters_per_call(qapp):
+    """Đọc web bằng Ollama: mỗi lượt chỉ ~320 ký tự, đoạn trên cùng có bản dịch trước; Gemini và
+    kiểu game giữ lô lớn như cũ."""
+    spy = MockTranslator()
+    calls = []
+    real = spy.translate
+    spy.translate = lambda segments, ctx: (
+        calls.append([s.region_id for s in segments]) or real(segments, ctx)
+    )
+    scanner, db = make_scanner([], spy)
+    service = TranslationService(spy, db)
+    segs = [Segment(i, 1, f"Paragraph {i}: " + "word " * 25) for i in range(6)]
+    scanner._ready_segments = lambda now: (segs, {(s.region_id, s.version) for s in segs}, None)
+    scanner._is_current = lambda s: True
+    scanner.follow_scroll, scanner.translator_name = True, "ollama"
+    scanner._translate_step(service, TranslationContext(), threading.Event())
+    assert calls[-1] == [0, 1]
+    scanner.translator_name = "gemini"
+    segs[:] = [Segment(i + 10, 1, s.text + " again") for i, s in enumerate(segs)]
+    scanner._translate_step(service, TranslationContext(), threading.Event())
+    assert len(calls[-1]) == 6
+
+
+def test_browser_window_scans_only_the_page_area():
+    """Thanh địa chỉ và tên thẻ của trình duyệt không bị dịch, vẽ đè (laptop 24/12)."""
+    from dichtat.app.window_mode import Win32WindowApi
+
+    class FakeWin32:
+        exe = "msedge.exe"
+        page = Rect(0, 130, 1600, 870)
+        calls = 0
+
+        def is_minimized(self, hwnd):
+            return False
+
+        def client_rect(self, hwnd):
+            return Rect(0, 0, 1600, 1000)
+
+        def window_exe_name(self, hwnd):
+            FakeWin32.calls += 1
+            return self.exe
+
+        def browser_content_rect(self, hwnd):
+            return self.page
+
+    api = Win32WindowApi.__new__(Win32WindowApi)
+    api._w, api._browser = FakeWin32(), {}
+    assert api.rect(1) == Rect(0, 130, 1600, 870)
+    assert api.rect(1) == Rect(0, 130, 1600, 870) and FakeWin32.calls == 1  # nhớ theo cửa sổ
+    FakeWin32.page = Rect(0, 900, 1600, 100)  # khung nhỏ lạ (thanh bên): dùng cả cửa sổ
+    assert api.rect(1) == Rect(0, 0, 1600, 1000)
+    FakeWin32.page = None  # Firefox: không có khung trang riêng
+    assert api.rect(1) == Rect(0, 0, 1600, 1000)
+    FakeWin32.exe = "masterduel.exe"
+    FakeWin32.page = Rect(0, 130, 1600, 870)
+    assert api.rect(2) == Rect(0, 0, 1600, 1000)  # game: cả vùng nội dung như cũ

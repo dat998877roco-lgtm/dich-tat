@@ -110,7 +110,41 @@ class _OpenBlock:
         return self.lines[-1]
 
 
-def _belongs(block: _OpenBlock, line: OcrLine, max_gap_ratio: float, left_tol_ratio: float) -> bool:
+# Hết câu: dấu chấm/hỏi/than/hai chấm, có thể kèm ngoặc kép hay ngoặc đóng phía sau.
+_SENTENCE_END = re.compile(r"[.!?:…。！？：][\"'”’」』)\]»]*$")
+# Đọc trang (web, truyện): khối đã đủ chừng này dòng thì tách ở cuối câu kế tiếp, để mỗi đoạn gửi
+# dịch ngắn và bản dịch về kịp trước khi trang cuộn qua. Laptop 24/12: trang truyện bị gom cả
+# chục dòng thoại vào một khối 341 px, Ollama mất 10-17 giây mỗi khối.
+READING_SPLIT_LINES = 4
+READING_MAX_LINES = 10  # câu quá dài thì cắt hẳn ở đây
+
+
+def _new_paragraph(block: _OpenBlock, line: OcrLine) -> bool:
+    """Chế độ đọc trang: dòng `line` mở đoạn mới dù nằm sát khối (trang web thường không chừa
+    khoảng trống giữa các đoạn, chỉ thụt đầu dòng hoặc dòng cuối đoạn ngắn)."""
+    n = len(block.lines)
+    if n >= READING_MAX_LINES:
+        return True
+    prev = block.last
+    if not _SENTENCE_END.search(prev.text.rstrip()):
+        return False  # dòng trước chưa hết câu: vẫn là một đoạn
+    if n >= READING_SPLIT_LINES:
+        return True
+    ref_h = max(1, min(prev.rect.h, line.rect.h))
+    if line.rect.x - block.rect.x >= ref_h:  # thụt đầu dòng
+        return True
+    right = max(block.rect.right, line.rect.right)
+    width = right - min(block.rect.x, line.rect.x)
+    return right - prev.rect.right > 0.2 * width  # dòng trước ngắn hẳn: dòng cuối đoạn
+
+
+def _belongs(
+    block: _OpenBlock,
+    line: OcrLine,
+    max_gap_ratio: float,
+    left_tol_ratio: float,
+    reading: bool = False,
+) -> bool:
     prev = block.last.rect
     cur = line.rect
     ref_h = max(1, min(prev.h, cur.h))
@@ -119,6 +153,8 @@ def _belongs(block: _OpenBlock, line: OcrLine, max_gap_ratio: float, left_tol_ra
         return False
     # Chiều cao chữ chênh quá 2 lần thường là tiêu đề với nội dung: tách khối.
     if max(prev.h, cur.h) > 2.0 * ref_h:
+        return False
+    if reading and _new_paragraph(block, line):
         return False
     overlap = min(prev.right, cur.right) - max(prev.x, cur.x)
     if overlap > 0:
@@ -131,8 +167,12 @@ def group_lines(
     max_gap_ratio: float = 0.8,
     left_tol_ratio: float = 1.0,
     lang: str | None = None,
+    reading: bool = False,
 ) -> list[TextBlock]:
-    """Gom dòng thành khối, trả về theo thứ tự đọc (trên xuống, trái sang phải)."""
+    """Gom dòng thành khối, trả về theo thứ tự đọc (trên xuống, trái sang phải).
+
+    reading: trang để đọc (web, truyện): tách thêm theo đoạn và theo câu, khối ngắn để dịch nhanh.
+    """
     sorted_lines = sorted(
         merge_row_fragments([ln for ln in lines if ln.text.strip()]),
         key=lambda ln: (ln.rect.y, ln.rect.x),
@@ -142,7 +182,7 @@ def group_lines(
         target: _OpenBlock | None = None
         best_gap: int | None = None
         for block in blocks:
-            if _belongs(block, line, max_gap_ratio, left_tol_ratio):
+            if _belongs(block, line, max_gap_ratio, left_tol_ratio, reading):
                 gap = line.rect.y - block.last.rect.bottom
                 if best_gap is None or gap < best_gap:
                     target, best_gap = block, gap

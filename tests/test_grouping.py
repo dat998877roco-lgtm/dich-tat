@@ -65,3 +65,54 @@ def test_tidy_punctuation():
     assert tidy_punctuation("Wait ... what ?") == "Wait... what?"
     assert tidy_punctuation("x 1.5 and 10 : 30") == "x 1.5 and 10 : 30"  # số giữ nguyên
     assert tidy_punctuation(".start") == ".start"
+
+
+def _page(rows, x=100, y=100, h=20, pitch=26):
+    """Trang truyện kiểu web: dòng sát nhau, không chừa khoảng trống giữa các đoạn.
+    rows: (chữ, lề trái thêm, bề rộng)."""
+    return [line(text, x + dx, y + i * pitch, w=w, h=h) for i, (text, dx, w) in enumerate(rows)]
+
+
+def test_reading_page_splits_paragraphs_without_gaps():
+    """Laptop 24/12: trang truyện gom cả chục dòng thoại vào một khối, Ollama dịch 10-17 giây.
+    Chế độ đọc trang tách theo thụt đầu dòng và dòng cuối đoạn ngắn; kiểu game giữ nguyên."""
+    rows = [
+        ("It is a truth universally acknowledged, that a single man in", 0, 600),
+        ("possession of a good fortune, must be in want of a wife.", 0, 560),
+        ("“My dear Mr. Bennet,” said his lady to him one day, “have", 30, 570),
+        ("you heard that Netherfield Park is let at last?”", 0, 430),
+        ("Mr. Bennet replied that he had not.", 30, 330),
+        ("“But it is,” returned she; “for Mrs. Long has just been here,", 30, 570),
+        ("and she told me all about it.”", 0, 280),
+    ]
+    reading = group_lines(_page(rows), reading=True)
+    assert [b.text for b in reading] == [
+        "It is a truth universally acknowledged, that a single man in possession of a good"
+        " fortune, must be in want of a wife.",
+        "“My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield"
+        " Park is let at last?”",
+        "Mr. Bennet replied that he had not.",
+        "“But it is,” returned she; “for Mrs. Long has just been here, and she told me all"
+        " about it.”",
+    ]
+    assert len(group_lines(_page(rows))) == 1  # game, hộp thoại: không đổi
+
+
+def test_reading_page_keeps_wrapped_sentence_and_cuts_long_blocks():
+    """Dòng ngắn giữa câu (lề phải không thẳng) vẫn chung đoạn; đoạn dài tách ở cuối câu sau
+    4 dòng, câu không dứt thì cắt hẳn ở 10 dòng."""
+    ragged = [
+        ("The rain had not stopped for", 0, 400),
+        ("three days and the road was gone.", 0, 600),
+    ]
+    assert len(group_lines(_page(ragged), reading=True)) == 1
+    long_par = [(f"Line {i} of a long paragraph goes on.", 0, 600) for i in range(6)]
+    assert [len(b.lines) for b in group_lines(_page(long_par), reading=True)] == [4, 2]
+    run_on = [(f"words and more words {i}", 0, 600) for i in range(12)]
+    assert [len(b.lines) for b in group_lines(_page(run_on), reading=True)] == [10, 2]
+    cjk = [("他说：", 0, 120), ("「我们明天走。」", 0, 300), ("她点了点头。", 40, 240)]
+    assert [b.text for b in group_lines(_page(cjk), reading=True, lang="zh")] == [
+        "他说：",
+        "「我们明天走。」",
+        "她点了点头。",
+    ]

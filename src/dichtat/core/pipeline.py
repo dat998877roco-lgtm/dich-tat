@@ -271,7 +271,7 @@ class ScreenPipeline:
                 lines.append(OcrLine(line.text, screen_rect, line.confidence, line.lang))
         t2 = time.perf_counter()
 
-        blocks = group_lines(lines, lang=self._ocr_lang)
+        blocks = group_lines(lines, lang=self._ocr_lang, reading=self.follow_scroll)
         if hidden:
             blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
         screen_areas = [a.offset(origin.x, origin.y) for a in areas]
