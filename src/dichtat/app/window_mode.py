@@ -28,6 +28,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal
 
 from dichtat.app.ocr_worker import recognize_adaptive
+from dichtat.app.trace import WindowTrace
 from dichtat.context.normalize import strip_footnotes
 from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
@@ -254,6 +255,7 @@ class WindowScanner(QObject):
         window_api: WindowApi | None = None,
         interval_ms: int = 800,
         min_call_s: float = 4.0,
+        quick_ms: int = 250,
         settle_s: float = 0.5,
         batch_max: int = 40,
         max_attempts: int = 2,
@@ -266,6 +268,7 @@ class WindowScanner(QObject):
         self._grab_factory = grab_factory
         self._api_given = window_api
         self._interval = max(0.2, interval_ms / 1000)
+        self._quick_s = max(0.1, quick_ms / 1000)
         self._settle_s = settle_s
         self._batch_max = batch_max
         self._max_attempts = max_attempts
@@ -278,6 +281,8 @@ class WindowScanner(QObject):
         self._frame: np.ndarray | None = None
         self._origin: Rect | None = None
         self._settle: dict[int, tuple[int, float]] = {}
+        # màu nền, màu chữ, ảnh nền đã lấy cho từng vùng (chỉ luồng giao diện dùng)
+        self._looks: dict[int, tuple] = {}
         self._attempts: dict[tuple[int, int], int] = {}
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -285,6 +290,9 @@ class WindowScanner(QObject):
         self.hwnd = 0
         self.ctx: TranslationContext | None = None
         self.recent = RecentPairs()  # câu thoại vừa dịch, gửi kèm để giữ xưng hô (luồng dịch)
+        # Ghi vết để tìm lỗi trong game thật, chỉ khi đặt DICHTAT_TRACE (xem app/trace.py)
+        self.trace_factory: Callable[[], WindowTrace | None] = WindowTrace.from_env
+        self.trace: WindowTrace | None = None
 
     # ----- điều khiển (luồng giao diện) -----
     @property
@@ -304,6 +312,9 @@ class WindowScanner(QObject):
         self.stop()
         self.ctx = ctx or default_profile().context(lang)
         self.hwnd = hwnd
+        self.trace = self.trace_factory()
+        if self.trace is not None:
+            self.trace.write({"ev": "window", "lang": lang, "translator": translator})
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._tracker.clear()
@@ -338,29 +349,49 @@ class WindowScanner(QObject):
                 t.join(max(0.0, deadline - time.monotonic()))
         self._threads = []
         self._tracker.clear()
+        if self.trace is not None:
+            self.trace.write({"ev": "stop"})
+            self.trace.close()
+            self.trace = None
 
     def window_rect(self) -> Rect | None:
         with self._lock:
             return self._origin
 
+    def latest_frame(self) -> tuple[np.ndarray | None, Rect | None]:
+        """Khung hình game vừa quét (BGRA, pixel vật lý) và vị trí của nó trên màn hình."""
+        with self._lock:
+            return self._frame, self._origin
+
     def snapshot(self) -> list[RegionView]:
-        """Các đoạn đã có bản dịch đúng với chữ hiện tại, kèm màu nền lấy từ ảnh mới nhất."""
+        """Các đoạn có chữ dịch để hiện, kèm màu nền và màu chữ của chữ gốc.
+
+        Màu và ảnh nền lấy một lần cho mỗi (vùng, khung, version) rồi giữ nguyên: nền game
+        động (hạt sáng, vệt sáng quét qua nút) làm mỗi lần lấy lại ra màu hơi khác, chữ dịch
+        đổi màu liên tục nhìn như chớp.
+        """
         with self._lock:
             frame, origin = self._frame, self._origin
         if frame is None or origin is None:
             return []
         out = []
+        keep: dict[int, tuple] = {}
         for r in self._tracker.regions():
-            if not r.translated_text or r.needs_translation:
+            text = r.display_text
+            if not text:
                 continue
-            local = r.rect.offset(-origin.x, -origin.y)
-            bg = border_color(frame, local)
-            patch = background_patch(frame, local)
-            out.append(
-                RegionView(
-                    r.region_id, r.rect, r.translated_text, bg, text_color(frame, local, bg), patch
-                )
-            )
+            key = (r.version, r.rect, origin)
+            cached = self._looks.get(r.region_id)
+            if cached is not None and cached[0] == key:
+                bg, fg, patch = cached[1]
+            else:
+                local = r.rect.offset(-origin.x, -origin.y)
+                bg = border_color(frame, local)
+                fg = text_color(frame, local, bg)
+                patch = background_patch(frame, local)
+            keep[r.region_id] = (key, (bg, fg, patch))
+            out.append(RegionView(r.region_id, r.rect, text, bg, fg, patch))
+        self._looks = keep
         return out
 
     # ----- luồng quét -----
@@ -375,6 +406,11 @@ class WindowScanner(QObject):
             pipeline = ScreenPipeline(ocr, tracker=self._tracker, ocr_lang=lang or None)
             active: bool | None = None
             last_rect: Rect | None = None
+            last_full = -math.inf
+            # Giữa hai lần quét đầy đủ (có OCR), cứ `quick_s` lại xem nhanh chữ nào đã biến mất
+            # (chuyển cảnh, đóng menu) để xoá bản dịch cũ ngay và quét lại liền, không đợi hết
+            # nhịp quét.
+            tick = min(self._quick_s, self._interval)
             while not stop.is_set():
                 t0 = self._clock()
                 if not self.api.alive(hwnd):
@@ -386,9 +422,14 @@ class WindowScanner(QObject):
                     active = now_active
                     self.active_changed.emit(active)
                 if rect is not None:
-                    self._scan_once(pipeline, grabber, rect, last_rect, wake)
+                    full = rect != last_rect or t0 - last_full >= self._interval - 0.01
+                    if not full and self._quick_once(pipeline, grabber, rect, wake):
+                        full = True
+                    if full:
+                        self._scan_once(pipeline, grabber, rect, last_rect, wake)
+                        last_full = t0
                     last_rect = rect
-                stop.wait(max(0.05, self._interval - (self._clock() - t0)))
+                stop.wait(max(0.02, tick - (self._clock() - t0)))
         except Exception as e:  # noqa: BLE001 - báo lên giao diện thay vì chết lặng
             log.exception("Luồng quét cửa sổ lỗi")
             self._finish(stop, f"Lỗi khi quét cửa sổ game: {e}")
@@ -399,6 +440,30 @@ class WindowScanner(QObject):
                         res.close()
                     except Exception:  # noqa: BLE001
                         log.exception("Đóng tài nguyên quét lỗi")
+
+    def _quick_once(
+        self, pipeline: ScreenPipeline, grabber: FrameGrabber, rect: Rect, wake: threading.Event
+    ) -> bool:
+        """Xem nhanh, không OCR. True nếu có chữ đã biến mất (nên quét đầy đủ ngay)."""
+        if not self._tracker.regions():
+            return False
+        try:
+            frame, origin = grabber.grab(rect)
+        except (ValueError, OSError) as e:
+            log.warning("Không chụp được cửa sổ game: %s", e)
+            return False
+        removed = pipeline.quick_check(frame, origin)
+        if not removed:
+            return False
+        with self._lock:
+            self._frame, self._origin = frame, origin
+            for rid in removed:
+                self._settle.pop(rid, None)
+        if self.trace is not None:
+            self.trace.write({"ev": "quick", "rm": removed})
+        self.regions_changed.emit()
+        wake.set()
+        return True
 
     def _scan_once(
         self,
@@ -429,6 +494,18 @@ class WindowScanner(QObject):
             for rid in res.removed:
                 self._settle.pop(rid, None)
         self.stats["scans"] += 1
+        trace = self.trace
+        if trace is not None:
+            trace.scan(
+                frame,
+                origin,
+                res.scanned,
+                res.segments,
+                [*dropped, *res.removed],
+                self._tracker.regions(),
+                res.timings_ms,
+                moved,
+            )
         if res.segments:
             log.info(
                 "Cửa sổ game: %d đoạn mới/đổi, %s",
@@ -472,15 +549,23 @@ class WindowScanner(QObject):
         self, service: TranslationService, ctx: TranslationContext, stop: threading.Event
     ) -> float:
         """Một vòng dịch. Trả về số giây nên chờ trước vòng sau (nếu không bị đánh thức)."""
-        segments, next_due = self._ready_segments(self._clock())
+        segments, settled, next_due = self._ready_segments(self._clock())
         idle = 0.5 if next_due is None else max(0.05, min(0.5, next_due - self._clock()))
         if not segments:
             return idle
+        # Bộ nhớ dịch tra ngay, không đợi chữ đứng yên: quay lại màn hình đã gặp (đóng mở menu,
+        # chuyển qua lại các tab) là bản dịch hiện liền. Chỉ lượt gọi model mới đợi chữ đứng yên.
         cached, misses = service.lookup(segments, ctx)
         accepted = [t for t in cached if self._tracker.accept(t)]
         self.stats["cache_hits"] += len(accepted)
+        trace = self.trace
+        if trace is not None and cached:
+            hit = {(t.region_id, t.version) for t in cached}
+            sent = [s for s in segments if (s.region_id, s.version) in hit]
+            trace.translated(sent, cached, accepted, 0.0, cached=True)
         if accepted:
             self.regions_changed.emit()
+        misses = [s for s in misses if (s.region_id, s.version) in settled]
         if not misses:
             return idle
         wait = self.gate.wait_time(self._clock())
@@ -509,6 +594,8 @@ class WindowScanner(QObject):
                 self._attempts[key] = max(0, self._attempts.get(key, 1) - 1)
             delay = self.gate.on_error(self._clock(), e)
             log.warning("Dịch cả cửa sổ lỗi: %s (đợi %s s)", e, delay)
+            if trace is not None:
+                trace.error(f"{e} (đợi {delay} s)")
             if not stop.is_set():
                 serious = math.isinf(delay) or self.gate.failures >= 3
                 self.notice.emit(str(e), serious)
@@ -519,13 +606,16 @@ class WindowScanner(QObject):
             if t.region_id in src:
                 self.recent.add(src[t.region_id], t.text)
         ok = [t for t in results if self._tracker.accept(t)]
+        ms = (time.perf_counter() - t0) * 1000
         log.info(
             "Cửa sổ game: gửi %d đoạn, nhận %d, %.0f ms (lượt gọi thứ %d)",
             len(batch),
             len(ok),
-            (time.perf_counter() - t0) * 1000,
+            ms,
             self.stats["model_calls"],
         )
+        if trace is not None:
+            trace.translated(batch, results, ok, ms, cached=False)
         if ok:
             self.regions_changed.emit()
         return 0.05 if len(misses) > len(batch) else idle
@@ -557,19 +647,18 @@ class WindowScanner(QObject):
         found.sort(key=lambda t: t[0])
         return [line for _, line in found[:limit]]
 
-    def _ready_segments(self, now: float) -> tuple[list[Segment], float | None]:
-        """Đoạn cần dịch và đã đứng yên đủ lâu; kèm thời điểm đoạn kế tiếp sẽ đủ điều kiện."""
+    def _ready_segments(
+        self, now: float
+    ) -> tuple[list[Segment], set[tuple[int, int]], float | None]:
+        """Đoạn cần dịch; trong đó các đoạn (id, version) đã đứng yên đủ lâu để gọi model;
+        kèm thời điểm đoạn kế tiếp sẽ đứng yên đủ lâu."""
         out: list[Segment] = []
+        settled: set[tuple[int, int]] = set()
         next_due: float | None = None
         with self._lock:
             settle = dict(self._settle)
         for r in self._tracker.regions():
             if not r.needs_translation:
-                continue
-            version, since = settle.get(r.region_id, (r.version, -math.inf))
-            if version == r.version and now - since < self._settle_s:
-                due = since + self._settle_s
-                next_due = due if next_due is None else min(next_due, due)
                 continue
             if self._attempts.get((r.region_id, r.version), 0) >= self._max_attempts:
                 continue
@@ -577,9 +666,15 @@ class WindowScanner(QObject):
             if not worth_translating(text):
                 continue
             out.append(Segment(r.region_id, r.version, text, r.kind))
+            version, since = settle.get(r.region_id, (r.version, -math.inf))
+            if version == r.version and now - since < self._settle_s:
+                due = since + self._settle_s
+                next_due = due if next_due is None else min(next_due, due)
+            else:
+                settled.add((r.region_id, r.version))
         # Đoạn dài (hội thoại, nhiệm vụ) trước, chữ HUD ngắn sau.
         out.sort(key=lambda s: -len(s.text))
-        return out, next_due
+        return out, settled, next_due
 
     def _is_current(self, seg: Segment) -> bool:
         region = self._tracker.get(seg.region_id)

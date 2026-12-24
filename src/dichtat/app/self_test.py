@@ -980,7 +980,7 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
     liệu để xem bằng mắt.
     """
     from PySide6.QtCore import QRect, QRectF, Qt
-    from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter
+    from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter
 
     from dichtat.config import data_dir
     from dichtat.render.font_check import clipped_px, color_fringe, missing_glyphs
@@ -990,6 +990,7 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         OverlayItem,
         OverlayWindow,
         fit_font,
+        layout_ink,
         layout_replace,
     )
     from dichtat.render.subtitle import SubtitleWindow
@@ -1066,40 +1067,49 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         f"lệch màu lớn nhất {fringe}/255",
     )
 
-    # Menu dọc: nhãn dịch ra dài hơn khung gốc thì nới ngang, không đè xuống mục dưới.
+    # Menu dọc, nhãn dịch dài hơn chữ gốc: chữ dịch co lại, nằm gọn trong khung chữ gốc.
     menu_bg = (40, 40, 90)
     menu = [
         OverlayItem(20, 20 + 24 * i, 64, 22, text, menu_bg) for i, text in enumerate(RENDER_MENU)
     ]
     menu_font = make_font(settings.overlay_font, 20, settings.overlay_bold)
-    min_px = settings.overlay_font_min_px
+
+    def outside(item: OverlayItem, lay) -> bool:  # noqa: ANN001
+        box = QRectF(item.x, item.y, item.w, item.h)
+        return lay.box != box or not box.adjusted(-0.5, -0.5, 0.5, 0.5).contains(layout_ink(lay))
+
     bad = []
-    boxes = []
+    sizes = []
     for item in menu:
-        font, box, _ = layout_replace(item, item.text, menu_font, 48, min_px, menu, 1920, 1080)
-        boxes.append(box)
-        if box.height() >= 2 * QFontMetricsF(font).height():
-            bad.append(f"{item.text}: xuống dòng")
-    for a, b, item in zip(boxes, boxes[1:], menu[1:], strict=False):
-        if a.bottom() > b.top() + 0.5:
-            bad.append(f"{item.text}: chồng khung trên")
+        lay = layout_replace(item, item.text, menu_font, 48)
+        sizes.append(lay.font.pixelSize())
+        if outside(item, lay):
+            bad.append(item.text)
     r.check(
-        "Nhãn menu dài ra được nới ngang, không đè mục dưới",
+        "Nhãn menu: chữ dịch nằm gọn trong khung chữ gốc",
         not bad,
-        f"{len(menu)} nhãn, khung 64x22" + (f"; lỗi: {bad}" if bad else ""),
+        f"{len(menu)} nhãn, khung 64x22, chữ {min(sizes)}-{max(sizes)} px"
+        + (f"; tràn: {bad}" if bad else ""),
     )
-    # Nút một dòng (như Master Duel): chữ dịch gần bằng chữ gốc, căn giữa nút.
+    # Nút một dòng (như Master Duel): chữ dịch trong khung, cỡ gần bằng chữ gốc, căn giữa.
     button = OverlayItem(300, 300, 330, 34, "Tên của lá bài này là gì?", menu_bg)
-    font, box, center = layout_replace(button, button.text, menu_font, 48, min_px, [], 1920, 1080)
+    lay = layout_replace(button, button.text, menu_font, 48)
     r.check(
-        "Chữ dịch trên nút một dòng gần bằng chữ gốc và căn giữa",
-        center and font.pixelSize() >= 0.7 * (button.h - 4) and box.height() <= 34 * 1.31,
-        f"khung cao 34 px, chữ {font.pixelSize()} px, khung vẽ cao {box.height():.0f} px",
+        "Chữ dịch trên nút một dòng nằm trong khung, gần bằng chữ gốc, căn giữa",
+        lay.single and not outside(button, lay) and lay.font.pixelSize() >= 0.75 * (button.h - 4),
+        f"khung cao 34 px, chữ {lay.font.pixelSize()} px",
+    )
+    # Khung quá chật cho bản dịch: rút gọn bằng "…", vẫn không tràn.
+    tiny = OverlayItem(300, 400, 40, 12, "Nhận phần thưởng nhiệm vụ hằng ngày", menu_bg)
+    lay = layout_replace(tiny, tiny.text, menu_font, 48)
+    r.check(
+        "Khung quá chật: rút gọn, không tràn ra ngoài",
+        not outside(tiny, lay),
+        f"khung 40x12, chữ {lay.font.pixelSize()} px: {lay.text!r}",
     )
     menu_win = OverlayWindow(DisplayMode.REPLACE)
     menu_win.resize(260, 30 + 24 * len(menu))
     menu_win.set_font(settings.overlay_font, settings.overlay_bold)
-    menu_win.min_font_px = float(settings.overlay_font_min_px)
     menu_win.set_items(menu)
     menu_img = menu_win.grab().toImage()
     menu_win.close()

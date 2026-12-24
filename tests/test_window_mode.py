@@ -469,3 +469,35 @@ def test_controller_window_mode(qapp):
         assert not ctrl.overlay.isVisible()
     finally:
         ctrl.stop()
+
+
+def test_scanner_scene_change_clears_old_translation_fast_and_traces(qapp, tmp_path):
+    """Đóng menu/chuyển cảnh: bản dịch cũ mất ngay (kiểm tra nhanh giữa hai lần quét), quay
+    lại màn hình cũ thì bản dịch từ bộ nhớ hiện ngay, không đợi chữ đứng yên. Ghi vết đủ."""
+    from dichtat.app.trace import WindowTrace
+
+    scene = Scene()
+    scene.set({QUEST: Rect(20, 20, 220, 30), DIALOG: Rect(20, 200, 420, 30)})
+    tr = MockTranslator()
+    scanner, _ = make_scanner(scene, tr, quick_ms=100)
+    scanner._interval = 2.0  # quét đầy đủ thưa: chỉ kiểm tra nhanh mới kịp xoá
+    scanner._settle_s = 1.0
+    scanner.trace_factory = lambda: WindowTrace(tmp_path / "trace")
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: len(texts(scanner)) == 2, timeout=6)
+        t0 = time.perf_counter()
+        scene.set({QUEST: Rect(20, 20, 220, 30)})  # hộp thoại đóng
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
+        assert time.perf_counter() - t0 < 1.0  # không đợi hết nhịp quét 2 s
+        calls = len(tr.calls)
+        t0 = time.perf_counter()
+        scene.set({QUEST: Rect(20, 20, 220, 30), DIALOG: Rect(20, 200, 420, 30)})
+        assert wait(qapp, lambda: len(texts(scanner)) == 2, timeout=4)
+        assert len(tr.calls) == calls  # từ bộ nhớ dịch
+    finally:
+        scanner.stop()
+    lines = (tmp_path / "trace" / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    kinds = {__import__("json").loads(x)["ev"] for x in lines}
+    assert {"start", "window", "scan", "tr", "quick", "stop"} <= kinds
+    assert any(p.suffix == ".jpg" for p in (tmp_path / "trace").iterdir())

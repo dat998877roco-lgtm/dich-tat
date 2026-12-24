@@ -22,6 +22,19 @@ def normalize_text(text: str) -> str:
     return _WS.sub(" ", unicodedata.normalize("NFKC", text)).strip()
 
 
+def loose_key(text: str) -> str:
+    """Khóa so sánh lỏng: chỉ giữ chữ và số, bỏ dấu phụ, không phân biệt hoa thường.
+
+    Dùng để nhận ra cùng một dòng chữ game qua các lần OCR: nền động (hạt sáng, vệt sáng
+    quét qua nút) làm OCR đọc lệch dấu câu, khoảng trắng hay thêm dấu lạ ("archetype" thành
+    "archėty'pe", "and earn" thành "and,earn"). Không dùng làm khóa cache.
+    """
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(
+        ch for ch in decomposed.casefold() if ch.isalnum() and unicodedata.category(ch) != "Mn"
+    )
+
+
 def clean_display_text(text: str) -> str:
     """Chữ bản dịch trước khi hiện: NFC, bỏ ký tự vô hình/điều khiển, giữ xuống dòng.
 

@@ -84,7 +84,7 @@ def test_window_scanner_sends_previous_dialogue(qapp):
     ctx = TranslationContext()
     scanner.recent.add("Who goes there, stranger?", "Kẻ nào đó, lạ mặt?")
     seg = Segment(7, 1, "Answer me, or leave this place.")
-    scanner._ready_segments = lambda now: ([seg], None)
+    scanner._ready_segments = lambda now: ([seg], {(seg.region_id, seg.version)}, None)
     scanner._is_current = lambda s: True
     scanner._translate_step(service, ctx, threading.Event())
     assert spy.ctxs[-1].recent_lines == ["Who goes there, stranger? => Kẻ nào đó, lạ mặt?"]

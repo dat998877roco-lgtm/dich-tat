@@ -27,6 +27,7 @@ def test_stale_translation_is_rejected():
     t = RegionTracker()
     r = Rect(0, 0, 100, 20)
     rid = t.update([block("Line 1", r)]).changed[0].region_id
+    t.update([block("Line 2", r)])  # đổi chút ít: chờ thấy lại
     t.update([block("Line 2", r)])  # version 2
     assert t.accept(Translation(rid, 1, "Dòng 1")) is False
     assert t.get(rid).translated_text is None
@@ -56,3 +57,102 @@ def test_invalid_args():
         RegionTracker(iou_threshold=0)
     with pytest.raises(ValueError):
         RegionTracker(max_missed_frames=-1)
+
+
+def test_ocr_noise_does_not_change_text_or_move_box():
+    """Nền động làm OCR đọc lệch dấu, ký tự và khung lệch vài px: chữ dịch phải đứng yên."""
+    t = RegionTracker()
+    r = Rect(100, 100, 300, 30)
+    rid = t.update([block("Learn the story of each archetype", r)]).changed[0].region_id
+    assert t.accept(Translation(rid, 1, "Tìm hiểu cốt truyện"))
+    noisy = [
+        "Learn the story of each archetype.",  # chỉ khác dấu câu
+        "Lęarn the story of each archetype",  # dấu lạ
+        "Learn the story of each archėty'pe",
+        "Learn the story of each archetvpe",  # đọc sai một ký tự, mỗi lần một kiểu
+        "Learn the stoiy of each archetype",
+    ]
+    for i, text in enumerate(noisy):
+        res = t.update([block(text, Rect(100 + i % 3, 99 + i % 2, 296 + i, 31))])
+        assert res.changed == ()
+    region = t.get(rid)
+    assert region.version == 1 and region.rect == r
+    assert region.display_text == "Tìm hiểu cốt truyện"
+
+
+def test_box_moves_only_when_text_really_shifts():
+    t = RegionTracker()
+    rid = t.update([block("Rewards", Rect(200, 470, 136, 33))]).changed[0].region_id
+    t.update([block("Rewards", Rect(200, 456, 136, 59))])  # OCR ôm thêm vệt sáng: giữ khung
+    assert t.get(rid).rect == Rect(200, 470, 136, 33)
+    t.update([block("Rewards", Rect(200, 485, 136, 33))])  # danh sách cuộn: dời theo
+    assert t.get(rid).rect == Rect(200, 485, 136, 33)
+
+
+def test_small_real_change_keeps_old_translation_until_new_one():
+    t = RegionTracker()
+    r = Rect(0, 0, 200, 20)
+    rid = t.update([block("Cleared 3/10 gates", r)]).changed[0].region_id
+    t.accept(Translation(rid, 1, "Đã qua 3/10 cổng"))
+    assert t.update([block("Cleared 4/10 gates", r)]).changed == ()
+    assert t.pending_rects() == [r]  # lần quét sau phải đọc lại chỗ này
+    changed = t.update([block("Cleared 4/10 gates", r)]).changed
+    assert [c.region_id for c in changed] == [rid]
+    region = t.get(rid)
+    assert region.needs_translation and region.display_text == "Đã qua 3/10 cổng"
+    t.accept(Translation(rid, 2, "Đã qua 4/10 cổng"))
+    assert t.get(rid).display_text == "Đã qua 4/10 cổng" and t.pending_rects() == []
+
+
+def test_big_change_hides_old_translation_at_once():
+    t = RegionTracker()
+    r = Rect(0, 0, 200, 20)
+    rid = t.update([block("Normal Pass", r)]).changed[0].region_id
+    t.accept(Translation(rid, 1, "Vé thường"))
+    assert [c.region_id for c in t.update([block("Gate Duel", r)]).changed] == [rid]
+    assert t.get(rid).display_text is None  # chuyển cảnh: không để bản dịch cũ nằm lại
+
+
+def test_merged_or_split_ocr_blocks_keep_existing_regions():
+    t = RegionTracker()
+    a = t.update([block("Normal Pass", Rect(100, 100, 190, 36))]).changed[0].region_id
+    b = (
+        t.update(
+            [
+                block("Normal Pass", Rect(100, 100, 190, 36)),
+                block("Gold Pass", Rect(110, 180, 160, 36)),
+            ]
+        )
+        .changed[0]
+        .region_id
+    )
+    # OCR lần này gộp hai nút thành một khối: không tạo vùng mới đè lên hai vùng cũ
+    res = t.update([block("Normal Pass Gold Pass", Rect(100, 100, 190, 116))])
+    assert res.changed == () and res.removed == ()
+    assert {r.region_id for r in t.regions()} == {a, b}
+    # Một mảnh của vùng đã có: cũng không tạo vùng mới
+    t2 = RegionTracker()
+    p = t2.update([block("Complete missions to earn rewards", Rect(0, 0, 400, 60))])
+    pid = p.changed[0].region_id
+    res = t2.update([block("missions to earn", Rect(100, 0, 150, 28))])
+    assert res.changed == () and [r.region_id for r in t2.regions()] == [pid]
+
+
+def test_new_text_over_old_region_replaces_it_immediately():
+    t = RegionTracker(max_missed_frames=5)
+    old = t.update([block("Mission List", Rect(100, 300, 200, 40))]).changed[0].region_id
+    res = t.update([block("Choose a deck to duel with", Rect(90, 290, 500, 120))])
+    assert old in res.removed and len(res.changed) == 1
+
+
+def test_presence_decides_missing_regions():
+    from dichtat.core.tracker import Presence
+
+    t = RegionTracker(max_missed_frames=2)
+    a = t.update([block("Title", Rect(0, 0, 100, 30))]).changed[0].region_id
+    b = t.update([block("Title", Rect(0, 0, 100, 30)), block("Body", Rect(0, 50, 100, 30))])
+    b = b.changed[0].region_id
+    verdict = {a: Presence.SAME, b: Presence.GONE}
+    res = t.update([], presence=lambda r: verdict[r.region_id])
+    assert res.removed == (b,) and t.get(a) is not None and t.get(a).missed_frames == 0
+    assert set(res.seen) == {a}

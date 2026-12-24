@@ -48,7 +48,11 @@ def test_changed_dialogue_gets_new_version_and_old_result_dropped(db):
     ocr.lines = [("Line two", rect)]
     f2 = paint(blank(), rect, 90)
     ocr.frame = f2
-    seg_new = pipe.scan(f2, ORIGIN).segments
+    # Chữ chỉ khác chút ít: lần quét này chưa tính là đổi (có thể là OCR đọc lệch vì nền động),
+    # lần quét sau đọc lại dù ảnh không đổi, thấy đúng chữ đó thì mới nhận.
+    assert pipe.scan(f2, ORIGIN).segments == []
+    ocr.frame = f3 = f2.copy()
+    seg_new = pipe.scan(f3, ORIGIN).segments
     assert seg_new[0].region_id == seg_old[0].region_id
     assert seg_new[0].version == seg_old[0].version + 1
 
@@ -69,7 +73,9 @@ def test_partial_change_rescans_whole_known_region(db):
     f2 = f1.copy()
     f2[100:120, 260:300, :3] = 10  # chỉ đuôi câu đổi
     ocr.frame = f2
-    res = pipe.scan(f2, ORIGIN)
+    assert pipe.scan(f2, ORIGIN).segments == []  # chờ xác nhận ở lần quét sau
+    ocr.frame = f3 = f2.copy()
+    res = pipe.scan(f3, ORIGIN)
     assert [s.text for s in res.segments] == ["A long dialogue word"]
 
 
@@ -82,3 +88,22 @@ def test_longer_text_prioritised(db):
     ocr.frame = f
     res = pipe.scan(f, ORIGIN)
     assert [s.text for s in res.segments] == ["Find the lost sword in the cave", "HP"]
+
+
+def test_ocr_miss_on_unchanged_pixels_keeps_region_and_quick_check_removes_gone(db):
+    rect = Rect(20, 40, 200, 24)
+    pipe, ocr, _ = make(db, [("Gold Pass", rect)])
+    f1 = paint(blank(), rect, 200)
+    ocr.frame = f1
+    rid = pipe.scan(f1, ORIGIN).segments[0].region_id
+    # Ô khác thay đổi (hạt sáng) làm quét lại cả vùng, OCR lần này sót chữ, ảnh chỗ chữ y nguyên
+    ocr.lines = []
+    f2 = f1.copy()
+    f2[150:190, 250:300, :3] = 255
+    ocr.frame = f2
+    res = pipe.scan(f2, ORIGIN)
+    assert res.removed == () and pipe.tracker.get(rid) is not None
+    # Kiểm tra nhanh (không OCR): chỗ chữ đã đổi hẳn -> xoá ngay
+    f3 = blank()
+    assert pipe.quick_check(f3, ORIGIN) == [rid]
+    assert pipe.tracker.get(rid) is None

@@ -2,10 +2,17 @@
 
 Mỗi khung hình, pipeline đưa danh sách TextBlock mới vào `RegionTracker.update()`.
 Tracker ghép khối mới với vùng cũ theo độ chồng (IoU):
-- Ghép được, chữ không đổi  -> giữ nguyên region_id và version.
-- Ghép được, chữ đổi        -> giữ region_id, tăng version.
+- Ghép được, chữ không đổi  -> giữ nguyên region_id, version và cả khung (trừ khi chữ dời
+  chỗ thật), để chữ dịch không xê dịch theo sai số vài pixel của OCR.
+- Ghép được, chữ đổi nhiều  -> giữ region_id, tăng version ngay (chuyển cảnh, câu thoại mới).
+- Ghép được, chữ đổi chút ít -> chờ lần quét sau thấy lại đúng chữ đó mới tăng version. Nền
+  động của game (hạt sáng, vệt sáng quét qua nút) làm OCR đọc lệch vài ký tự ở mỗi lần quét;
+  trước đây mỗi lần lệch là một lần xoá bản dịch rồi dịch lại, chữ dịch chớp liên tục và bản
+  dịch về tới nơi bị bỏ vì chữ "đã đổi". Khi chữ đổi chút ít thật, bản dịch cũ vẫn hiện tới
+  khi có bản dịch mới.
 - Không ghép được           -> vùng mới.
-- Vùng cũ không còn thấy    -> đếm số khung vắng mặt, quá ngưỡng thì xóa.
+- Vùng cũ không còn thấy    -> nếu ảnh chỗ đó gần như không đổi thì coi là OCR sót, giữ lại;
+  ảnh đổi hẳn (chữ biến mất) thì xoá ngay; còn lại đếm số khung vắng mặt, quá ngưỡng thì xóa.
 
 Kết quả dịch trả về được kiểm tra bằng `accept()`: chỉ nhận khi vùng còn tồn tại
 và version khớp version hiện tại. Nhờ vậy bản dịch cũ không bao giờ đè bản mới.
@@ -13,30 +20,94 @@ và version khớp version hiện tại. Nhờ vậy bản dịch cũ không bao
 
 from __future__ import annotations
 
+import difflib
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from enum import Enum
 
-from dichtat.context.normalize import normalize_text
+from dichtat.context.normalize import loose_key, normalize_text
 from dichtat.core.models import Rect, TextBlock, TextRegion, Translation
+
+
+class Presence(Enum):
+    """Ảnh tại chỗ một vùng chữ mà OCR lần này không thấy."""
+
+    SAME = "same"  # gần như không đổi: OCR sót, chữ vẫn ở đó
+    GONE = "gone"  # đổi hẳn: chữ đã biến mất
+    UNSURE = "unsure"
 
 
 @dataclass(frozen=True, slots=True)
 class TrackerUpdate:
-    """Kết quả một lần update: vùng cần dịch, vùng đã biến mất."""
+    """Kết quả một lần update: vùng cần dịch, vùng đã biến mất, vùng đã thấy lần này."""
 
     changed: tuple[TextRegion, ...]
     removed: tuple[int, ...]
+    seen: tuple[int, ...] = ()
+
+
+# Hai chữ giống nhau từ mức này trở lên (so khóa lỏng) là "đổi chút ít": chờ xác nhận.
+MINOR_CHANGE_RATIO = 0.7
+
+
+def is_minor_change(old: str, new: str) -> bool:
+    """Chữ mới chỉ khác chữ cũ chút ít: OCR đọc lệch vài ký tự, hoặc thêm/bớt một phần
+    (OCR lúc gộp lúc tách hai dòng gần nhau, chữ đang hiện dần từng ký tự)."""
+    a, b = loose_key(old), loose_key(new)
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return True
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= MINOR_CHANGE_RATIO
+
+
+def fuzzy_contains(small: str, big: str) -> bool:
+    """Khóa lỏng `small` nằm trong `big`, cho phép OCR đọc lệch vài ký tự."""
+    if not small:
+        return True
+    if small in big:
+        return True
+    sm = difflib.SequenceMatcher(None, small, big, autojunk=False)
+    return sum(b.size for b in sm.get_matching_blocks()) >= 0.8 * len(small)
+
+
+def overlap(a: Rect, b: Rect) -> float:
+    """Phần chồng nhau so với khung nhỏ hơn (1.0 = khung nhỏ nằm trọn trong khung lớn)."""
+    inter = a.intersection(b)
+    if inter is None:
+        return 0.0
+    return inter.area / max(1, min(a.area, b.area))
+
+
+def rect_moved(old: Rect, new: Rect) -> bool:
+    """Chữ không đổi mà khung dời chỗ thật (cuộn danh sách, cửa sổ con trượt vào).
+
+    Dời thật thì hai mép cùng dịch về một phía quá sai số. Khung chỉ to ra hay nhỏ lại (OCR
+    lúc ôm thêm vệt sáng, dấu câu cuối dòng, lúc không) là sai số OCR: giữ khung cũ để chữ
+    dịch không nhảy.
+    """
+    tol = max(4.0, 0.3 * min(old.h, new.h))
+    dx0, dx1 = new.x - old.x, new.right - old.right
+    dy0, dy1 = new.y - old.y, new.bottom - old.bottom
+    shift_x = abs(dx0) > tol and abs(dx1) > tol and dx0 * dx1 > 0
+    shift_y = abs(dy0) > tol and abs(dy1) > tol and dy0 * dy1 > 0
+    return shift_x or shift_y
 
 
 class RegionTracker:
-    def __init__(self, iou_threshold: float = 0.3, max_missed_frames: int = 2) -> None:
+    def __init__(
+        self, iou_threshold: float = 0.3, max_missed_frames: int = 2, confirm_minor: int = 2
+    ) -> None:
         if not 0.0 < iou_threshold <= 1.0:
             raise ValueError("iou_threshold phải nằm trong (0, 1]")
         if max_missed_frames < 0:
             raise ValueError("max_missed_frames không được âm")
+        if confirm_minor < 1:
+            raise ValueError("confirm_minor phải >= 1")
         self._iou_threshold = iou_threshold
         self._max_missed = max_missed_frames
+        self._confirm_minor = confirm_minor
         self._regions: dict[int, TextRegion] = {}
         self._next_id = 1
         self._lock = threading.Lock()
@@ -50,6 +121,12 @@ class RegionTracker:
         with self._lock:
             return self._regions.get(region_id)
 
+    def pending_rects(self) -> list[Rect]:
+        """Khung các vùng có chữ đổi chút ít đang chờ xác nhận: lần quét sau phải đọc lại,
+        kể cả khi ảnh chỗ đó không đổi (nếu không, chữ đổi thật sẽ không bao giờ được nhận)."""
+        with self._lock:
+            return [r.rect for r in self._regions.values() if r.pending_text is not None]
+
     def clear(self) -> list[int]:
         """Xóa toàn bộ vùng (khi tắt Game Translator). Trả về id đã xóa."""
         with self._lock:
@@ -59,17 +136,22 @@ class RegionTracker:
 
     # ----- cập nhật theo khung hình -----
     def update(
-        self, blocks: Iterable[TextBlock], scanned_areas: Sequence[Rect] | None = None
+        self,
+        blocks: Iterable[TextBlock],
+        scanned_areas: Sequence[Rect] | None = None,
+        presence: Callable[[TextRegion], Presence] | None = None,
     ) -> TrackerUpdate:
         """Ghép khối mới với vùng cũ.
 
         `scanned_areas`: nếu chỉ OCR một phần màn hình (các vùng thay đổi), chỉ những vùng
         cũ chạm vào các phần đó mới bị coi là vắng mặt. Vùng ở chỗ khác giữ nguyên.
         None = đã quét toàn bộ.
+        `presence`: xem ảnh tại chỗ một vùng cũ mà OCR không thấy (None = không xem).
         """
         with self._lock:
             changed: list[TextRegion] = []
             matched: set[int] = set()
+            removed_now: list[int] = []
             candidates = list(self._regions.values())
 
             for block in blocks:
@@ -78,6 +160,14 @@ class RegionTracker:
                     continue
                 region = self._best_match(block.rect, candidates, matched)
                 if region is None:
+                    kept = self._regroup(block, candidates, removed_now, matched)
+                    if kept is not None:
+                        # OCR lúc gộp lúc tách các dòng gần nhau: khối này chỉ là các vùng đã có
+                        # gộp lại, hoặc một mảnh của vùng đã có. Giữ nguyên các vùng cũ.
+                        for r in kept:
+                            r.missed_frames = 0
+                            matched.add(r.region_id)
+                        continue
                     region = TextRegion(
                         region_id=self._next_id,
                         rect=block.rect,
@@ -87,31 +177,106 @@ class RegionTracker:
                     self._next_id += 1
                     self._regions[region.region_id] = region
                     changed.append(region)
-                else:
-                    region.rect = block.rect
-                    region.missed_frames = 0
-                    if normalize_text(region.source_text) != key:
-                        region.source_text = block.text
-                        region.lang = block.lang
-                        region.version += 1
-                        region.translated_text = None
-                        changed.append(region)
+                elif self._apply(region, block):
+                    changed.append(region)
+                region.missed_frames = 0
                 matched.add(region.region_id)
 
-            removed: list[int] = []
+            removed: list[int] = list(removed_now)
             for region in candidates:
-                if region.region_id in matched:
+                if region.region_id in matched or region.region_id in removed_now:
                     continue
                 if scanned_areas is not None and not any(
                     area.intersection(region.rect) is not None for area in scanned_areas
                 ):
                     continue
+                seen = presence(region) if presence is not None else Presence.UNSURE
+                if seen is Presence.SAME:
+                    region.missed_frames = 0
+                    matched.add(region.region_id)
+                    continue
                 region.missed_frames += 1
-                if region.missed_frames > self._max_missed:
+                if seen is Presence.GONE or region.missed_frames > self._max_missed:
                     del self._regions[region.region_id]
                     removed.append(region.region_id)
 
-            return TrackerUpdate(changed=tuple(changed), removed=tuple(removed))
+            return TrackerUpdate(
+                changed=tuple(changed), removed=tuple(removed), seen=tuple(sorted(matched))
+            )
+
+    def _regroup(
+        self,
+        block: TextBlock,
+        candidates: list[TextRegion],
+        removed_now: list[int],
+        matched: set[int],
+    ) -> list[TextRegion] | None:
+        """Khối mới không ghép được theo độ chồng: xem nó có đè lên các vùng đã có không.
+
+        - Khối là các vùng cũ gộp lại, hoặc là một mảnh của một vùng cũ: trả về các vùng cũ đó
+          (giữ nguyên, không tạo vùng mới chồng lên làm hai bản dịch đè nhau).
+        - Khối là chữ khác đè lên chỗ vùng cũ (chuyển cảnh, mở menu): xoá ngay các vùng cũ bị
+          đè (bản dịch cũ biến mất ngay, không nằm lại chờ đếm khung vắng mặt), trả về None.
+        - Không đè lên vùng nào: None.
+        """
+        key = loose_key(block.text)
+        hits = [
+            r
+            for r in candidates
+            if r.region_id in self._regions
+            and r.region_id not in removed_now
+            and overlap(r.rect, block.rect) >= 0.5
+        ]
+        if not hits:
+            return None
+        real = [r for r in hits if len(loose_key(r.source_text)) >= 2]
+        if real and len(key) >= 2:
+            if all(fuzzy_contains(loose_key(r.source_text), key) for r in real):
+                return real
+            part_of = [r for r in real if fuzzy_contains(key, loose_key(r.source_text))]
+            if part_of:
+                return part_of[:1]
+        for r in hits:
+            if r.region_id in matched:  # vùng vừa thấy chữ của nó ở lần quét này: giữ
+                continue
+            del self._regions[r.region_id]
+            removed_now.append(r.region_id)
+        return None
+
+    def remove(self, region_ids: Iterable[int]) -> list[int]:
+        """Xoá các vùng (chữ đã biến mất). Trả về id thật sự đã xoá."""
+        with self._lock:
+            out = [rid for rid in region_ids if self._regions.pop(rid, None) is not None]
+            return out
+
+    def _apply(self, region: TextRegion, block: TextBlock) -> bool:
+        """Cập nhật vùng đã ghép được với khối mới. True nếu chữ đổi (cần dịch lại)."""
+        if loose_key(block.text) == loose_key(region.source_text):
+            region.pending_text, region.pending_count = None, 0
+            if rect_moved(region.rect, block.rect):
+                region.rect = block.rect
+            return False
+        if is_minor_change(region.source_text, block.text):
+            if region.pending_text is not None and loose_key(region.pending_text) == loose_key(
+                block.text
+            ):
+                region.pending_count += 1
+            else:
+                region.pending_text, region.pending_count = block.text, 1
+            if region.pending_count < self._confirm_minor:
+                return False
+            # Đổi chút ít thật: giữ bản dịch cũ trên màn hình tới khi có bản dịch mới.
+            if not region.needs_translation and region.translated_text:
+                region.stale_text = region.translated_text
+        else:
+            region.stale_text = None
+        region.source_text = block.text
+        region.lang = block.lang
+        region.rect = block.rect
+        region.version += 1
+        region.translated_text = None
+        region.pending_text, region.pending_count = None, 0
+        return True
 
     def _best_match(
         self, rect: Rect, candidates: list[TextRegion], taken: set[int]
@@ -135,4 +300,5 @@ class RegionTracker:
                 return False
             region.translated_text = result.text
             region.translated_version = result.version
+            region.stale_text = None
             return True

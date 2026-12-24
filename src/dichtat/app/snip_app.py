@@ -59,6 +59,7 @@ from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
 from dichtat.app.settings_dialog import SettingsDialog
 from dichtat.app.single_instance import SingleInstance
+from dichtat.app.trace import compose_overlay
 from dichtat.app.tray import TrayIcon, app_icon
 from dichtat.app.voice_mode import SOURCE_TEXT, VoiceTranslator
 from dichtat.app.window_mode import FrameGrabber, MssGrabber, WindowApi, WindowScanner
@@ -954,7 +955,8 @@ class SnipController(QObject):
         screen = screen_containing(self._screen_maps(), rect)
         if screen is None:
             return
-        items = items_for_regions(self.window_scanner.snapshot(), screen)
+        views = self.window_scanner.snapshot()
+        items = items_for_regions(views, screen)
         notice = self._window_notice
         if notice is not None and time.monotonic() < notice[2]:
             x, y = screen.to_logical(rect.x, rect.y)
@@ -977,6 +979,29 @@ class SnipController(QObject):
             self.overlay.hide()
             return
         self._set_overlay_items(items, screen)
+        if self.window_scanner.trace is not None:
+            self._trace_paint(views, screen)
+
+    def _trace_paint(self, views: list, screen: ScreenMap) -> None:  # noqa: ANN001
+        """Ghi vết lần vẽ: khung chữ dịch và ảnh ghép đúng thứ người chơi đang thấy."""
+        trace = self.window_scanner.trace
+        frame, origin = self.window_scanner.latest_frame()
+        if trace is None or frame is None or origin is None:
+            return
+        items = [
+            [v.rect.x - origin.x, v.rect.y - origin.y, v.rect.w, v.rect.h, v.text] for v in views
+        ]
+        if not trace.paint_changed(items):
+            return
+        composite = None
+        if trace.image_due() and self.overlay.isVisible():
+            try:
+                composite = compose_overlay(
+                    frame, origin, self.overlay.grab().toImage(), screen, self.overlay.width()
+                )
+            except Exception:  # noqa: BLE001 - ghi vết không được làm hỏng app
+                log.exception("Ghép ảnh ghi vết lỗi")
+        trace.paint(items, composite)
 
     def stop(self) -> None:
         self._countdown_token += 1

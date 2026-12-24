@@ -116,10 +116,24 @@ class TextRegion:
     translated_text: str | None = None
     translated_version: int = 0
     missed_frames: int = 0
+    # Chữ OCR khác chữ đang có một chút (thường là đọc lệch vì nền động): phải thấy lại ở
+    # lần quét sau mới tính là chữ đổi. Lưu chữ đang chờ và số lần đã thấy liên tiếp.
+    pending_text: str | None = None
+    pending_count: int = 0
+    # Bản dịch của version trước, vẫn hiện trong lúc chờ bản dịch mới khi chữ chỉ đổi chút ít
+    # (không để chữ gốc lộ ra rồi bản dịch hiện lại, nhìn như chớp).
+    stale_text: str | None = None
 
     @property
     def needs_translation(self) -> bool:
         return self.translated_version != self.version
+
+    @property
+    def display_text(self) -> str | None:
+        """Chữ dịch nên hiện lúc này: bản dịch đúng version, không có thì bản dịch cũ giữ chỗ."""
+        if not self.needs_translation and self.translated_text:
+            return self.translated_text
+        return self.stale_text
 
 
 @dataclass(frozen=True, slots=True)

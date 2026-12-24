@@ -58,60 +58,62 @@ def test_fit_font_picks_largest_whole_size(qapp):
             assert needed(px + 1, text, w) > h  # cỡ lớn hơn 1 px đã tràn: đúng cỡ lớn nhất
 
 
-def test_widen_short_label_instead_of_growing_down(qapp):
+def _inside(item, lay):
+    from PySide6.QtCore import QRectF
+
+    from dichtat.render.overlay import layout_ink
+
+    box = QRectF(item.x, item.y, item.w, item.h)
+    return lay.box == box and box.adjusted(-0.5, -0.5, 0.5, 0.5).contains(layout_ink(lay))
+
+
+def test_layout_replace_stays_inside_original_box(qapp):
+    """Che chữ gốc: chữ dịch luôn nằm gọn trong khung chữ gốc (thử Master Duel 24/12)."""
     from PySide6.QtGui import QFont
 
-    from dichtat.render.overlay import OverlayItem, fit_font, widen_for_overflow
+    from dichtat.render.overlay import REPLACE_MIN_PX, OverlayItem, fit_font, layout_replace
 
     base = QFont("DejaVu Sans")
-    label = OverlayItem(100, 200, 60, 20, "Nhật ký nhiệm vụ")  # "Quest Log" trong menu
-    below = OverlayItem(100, 222, 60, 20, "Túi đồ")
-    assert fit_font(base, label.text, 60, 20, 48, 12)[1] > 20  # khung gốc: phải nới xuống
-    wide = widen_for_overflow(label, label.text, base, 48, 12, [label, below], 1920)
-    assert wide is not None
-    font, x, width, needed = wide
-    assert x == 100 and needed <= 20.5 and 60 < width <= 60 * 2.5 and font.pixelSize() >= 12
-    # căn giữa: nới đều hai bên, giữ tâm khung gốc
-    font, x, width, needed = widen_for_overflow(
-        label, label.text, base, 48, 12, [label, below], 1920, center=True
-    )
-    assert x < 100 and abs((x + width / 2) - 130) < 0.01 and needed <= 20.5
-    # khung khác cùng hàng bên phải chặn lại: không nới đè lên nó
-    right = OverlayItem(170, 200, 60, 20, "Bản đồ")
-    assert widen_for_overflow(label, label.text, base, 48, 12, [label, right], 1920) is None
-    # sát mép phải lớp phủ: không có chỗ
-    edge = OverlayItem(1860, 200, 60, 20, label.text)
-    assert widen_for_overflow(edge, edge.text, base, 48, 12, [edge], 1920) is None
-    # câu quá dài so với chỗ nới được: giữ cách cũ (nới xuống)
-    long_text = "Hãy tìm thanh kiếm bị mất trong hang động phía bắc ngôi làng cổ"
-    assert widen_for_overflow(label, long_text, base, 48, 12, [label], 1920) is None
-
-
-def test_layout_replace_matches_original_size_and_centers(qapp):
-    from PySide6.QtGui import QFont
-
-    from dichtat.render.overlay import OverlayItem, fit_font, layout_replace
-
-    base = QFont("DejaVu Sans")
-    # Nút một dòng cao 34 px: chữ to gần bằng chữ gốc, căn giữa, khung nới đều trên dưới
+    # Nút một dòng cao 34 px: một dòng căn giữa, cỡ đo theo nét chữ nên to hơn cách đo theo
+    # chiều cao dòng (trước đây chữ dịch chỉ bằng 2/3 chữ game)
     button = OverlayItem(300, 300, 330, 34, "Tên của lá bài này là gì?")
-    old = fit_font(base, button.text, 330, 34, 48, 12)[0].pixelSize()
-    font, box, center = layout_replace(button, button.text, base, 48, 12, [], 1920, 1080)
-    assert center and font.pixelSize() > old and font.pixelSize() >= 0.7 * 30
-    assert box.height() <= 34 + 0.3 * 34 + 0.5
-    assert abs(box.center().y() - (300 + 17)) < 0.5 and box.x() == 300
-    # Đoạn nhiều dòng (khung thoại): căn trái
+    lay = layout_replace(button, button.text, base, 48)
+    by_line = fit_font(base, button.text, 330, 34, 48, 8)[0].pixelSize()
+    assert lay.single and _inside(button, lay)
+    assert lay.font.pixelSize() > by_line and lay.font.pixelSize() >= 0.75 * 30
+    # Nhãn menu dịch ra dài hơn nhiều: co chữ, không nới ngang, không nới xuống
+    label = OverlayItem(100, 200, 60, 20, "Nhật ký nhiệm vụ")
+    lay = layout_replace(label, label.text, base, 48)
+    assert _inside(label, lay) and lay.text == label.text
+    assert REPLACE_MIN_PX <= lay.font.pixelSize() < 16
+    # Đoạn nhiều dòng (khung thoại): tự xuống dòng, căn trái, trong khung
     para = OverlayItem(100, 600, 500, 90, "Hãy tìm thanh kiếm bị mất trong hang động phía bắc " * 2)
-    _, pbox, pcenter = layout_replace(para, para.text, base, 48, 12, [], 1920, 1080)
-    assert not pcenter and pbox.x() == 100
-    # Menu xếp sát (cách 2 px): không nới chiều cao lấn sang mục trên/dưới
-    menu = [OverlayItem(20, 20 + 24 * i, 64, 22, t) for i, t in enumerate(("A", "Túi đồ", "B"))]
-    _, mbox, _ = layout_replace(menu[1], menu[1].text, base, 48, 12, menu, 1920, 1080)
-    assert mbox.top() >= menu[0].y + menu[0].h and mbox.bottom() <= menu[2].y
-    # Sát đáy màn hình: không vẽ ra ngoài
-    low = OverlayItem(300, 1060, 200, 20, "Tiếp")
-    _, lbox, _ = layout_replace(low, low.text, base, 48, 12, [], 1920, 1080)
-    assert lbox.bottom() <= 1080
+    lay = layout_replace(para, para.text.strip(), base, 48)
+    assert not lay.single and _inside(para, lay)
+    # Khung quá chật: rút gọn bằng "…", vẫn trong khung
+    tiny = OverlayItem(10, 10, 40, 12, "Nhận phần thưởng nhiệm vụ hằng ngày")
+    lay = layout_replace(tiny, tiny.text, base, 48)
+    assert lay.text.endswith("…") and lay.font.pixelSize() == REPLACE_MIN_PX
+    assert _inside(tiny, lay)
+    tall = OverlayItem(10, 10, 60, 40, "Nhận phần thưởng nhiệm vụ hằng ngày của tuần này")
+    lay = layout_replace(tall, tall.text, base, 48)
+    assert _inside(tall, lay)  # 8 px, 4 dòng: vừa đủ, không phải rút gọn
+    two = OverlayItem(10, 10, 60, 22, "Nhận phần thưởng nhiệm vụ hằng ngày của tuần này " * 2)
+    lay = layout_replace(two, two.text.strip(), base, 48)
+    assert lay.text.endswith("…") and not lay.single and _inside(two, lay)
+
+
+def test_layout_replace_single_line_ink_centred(qapp):
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, layout_ink, layout_replace
+
+    base = QFont("DejaVu Sans")
+    for text in ("TIẾP", "Tiếp tục", "Ổn", "gg"):
+        item = OverlayItem(50, 80, 200, 30, text)
+        ink = layout_ink(layout_replace(item, text, base, 48))
+        assert abs(ink.center().y() - 95) <= 1.0, text
+        assert abs(ink.center().x() - 150) <= 2.0, text
 
 
 @pytest.mark.parametrize("mode", ["replace", "bilingual"])

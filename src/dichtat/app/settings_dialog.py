@@ -183,6 +183,10 @@ class SettingsDialog(QDialog):
         self.opacity.setRange(30, 100)
         self.opacity.setValue(s.overlay_opacity_pct)
         self.opacity_label = QLabel(f"{s.overlay_opacity_pct}%")
+        self.opacity.setToolTip(
+            "Độ đậm nền bản dịch ở kiểu song ngữ. Kiểu che chữ gốc luôn che kín để chữ gốc không "
+            "lộ bóng ra sau chữ dịch."
+        )
         self.opacity.valueChanged.connect(lambda v: self.opacity_label.setText(f"{v}%"))
         op_row = QHBoxLayout()
         op_row.addWidget(self.opacity, 1)
@@ -197,8 +201,9 @@ class SettingsDialog(QDialog):
         self.font_min.setSuffix(" px")
         self.font_min.setValue(s.overlay_font_min_px)
         self.font_min.setToolTip(
-            "Không co chữ nhỏ hơn cỡ này; chữ dài hơn khung thì nới khung. Dưới 12 px, chữ có hai "
-            "dấu như Ỗ, Ẫ, Ữ khó đọc ở mọi phông; Tahoma đọc rõ hơn ở cỡ nhỏ."
+            "Kiểu song ngữ: không co chữ nhỏ hơn cỡ này, chữ dài thì khung cao thêm. Kiểu che chữ "
+            "gốc: chữ dịch luôn nằm trong khung chữ gốc, thiếu chỗ thì co tới 8 px rồi rút gọn. "
+            "Dưới 12 px, chữ có hai dấu như Ỗ, Ẫ, Ữ khó đọc ở mọi phông; Tahoma đọc rõ hơn."
         )
         fonts = vietnamese_fonts()
         self.font_box = _combo([(f, f) for f in fonts], s.overlay_font)
