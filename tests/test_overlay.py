@@ -186,3 +186,41 @@ def test_tabs_in_one_row_get_even_sizes(qapp):
     alone = [layout_replace(it, it.text, base, 48).font.pixelSize() for it in tabs]
     sizes = [lay.font.pixelSize() for lay in layout_replace_all(tabs, base, 48)]
     assert max(sizes) == sorted(alone)[len(alone) // 2] < max(alone)
+
+
+def test_web_paragraphs_in_one_column_get_even_sizes(qapp):
+    """Trang truyện trên web: các đoạn cùng cột cùng cỡ chữ gốc thì bản dịch cũng gần cùng cỡ,
+    không đoạn 25 px cạnh đoạn 20 px."""
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, layout_replace, layout_replace_all
+
+    base = QFont("DejaVu Sans")
+    texts = [
+        "Bà Bennet nói với chồng rằng Netherfield cuối cùng đã có người thuê, và bà muốn ông "
+        "biết ngay.",
+        "Ông Bennet trả lời rằng ông chưa nghe. Bà bảo ông rằng chắc chắn đã có người thuê, vì "
+        "bà Long vừa ở đó và kể lại cho bà nghe mọi chuyện về người đàn ông trẻ giàu có ấy.",
+        "Ông không đáp lại một lời nào, chỉ tiếp tục đọc tờ báo buổi sáng của mình.",
+        "Bà nói tiếp, giọng sốt ruột, rằng ông không muốn biết ai đã thuê sao, và ông đáp rằng "
+        "bà muốn kể thì ông nghe.",
+    ]
+    heights = [72, 120, 48, 72]  # 24 px mỗi dòng chữ gốc
+    y, paras = 80, []
+    for i, (text, h) in enumerate(zip(texts, heights, strict=True)):
+        paras.append(OverlayItem(120 + (i % 2), y, 640 - 2 * (i % 2), h, text))
+        y += h + 20
+    alone = [layout_replace(it, it.text, base, 48) for it in paras]
+    assert not any(lay.single for lay in alone) and len({a.font.pixelSize() for a in alone}) > 1
+    lays = layout_replace_all(paras, base, 48)
+    sizes = [lay.font.pixelSize() for lay in lays]
+    lower = sorted(a.font.pixelSize() for a in alone)[(len(alone) - 1) // 2]
+    assert max(sizes) == lower and max(sizes) - min(sizes) < max(
+        alone_px := [a.font.pixelSize() for a in alone]
+    ) - min(alone_px)
+    assert all(s <= a.font.pixelSize() for s, a in zip(sizes, alone, strict=True))
+    assert all(_inside(it, lay) for it, lay in zip(paras, lays, strict=True))
+    # Đoạn ở cột khác (khung bên lề) không bị kéo theo
+    side = OverlayItem(900, 80, 200, 96, texts[2])
+    lays = layout_replace_all([*paras, side], base, 48)
+    assert lays[-1].font.pixelSize() == layout_replace(side, side.text, base, 48).font.pixelSize()

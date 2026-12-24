@@ -260,6 +260,26 @@ def layout_replace_all(
         median = sizes[len(sizes) // 2]
         if lays[i].font.pixelSize() > median:
             lays[i] = layout_replace(items[i], items[i].text, base, median)
+
+    # Đoạn văn trên trang web (tự xuống dòng) cùng một cột: cùng cỡ chữ gốc, nhưng mỗi bản dịch
+    # dài ngắn khác nhau nên mỗi đoạn co một cỡ, đoạn 15 px cạnh đoạn 12 px nhìn lổn nhổn. Đoạn to
+    # hơn trung vị dưới của cột được hạ về đó; đoạn nhỏ hơn giữ cỡ của nó (không tràn khung).
+    wraps = [i for i, lay in enumerate(lays) if lay is not None and not lay.single]
+
+    def same_page_column(a: OverlayItem, b: OverlayItem) -> bool:
+        return abs(a.x - b.x) <= 8 and abs(a.w - b.w) <= 0.15 * max(a.w, b.w)
+
+    wanted: dict[int, int] = {}
+    for i in wraps:
+        group = [j for j in wraps if same_page_column(items[i], items[j])]
+        if len(group) < 2:
+            continue
+        sizes = sorted(lays[j].font.pixelSize() for j in group)
+        lower = sizes[(len(sizes) - 1) // 2]
+        if lays[i].font.pixelSize() > lower:
+            wanted[i] = lower
+    for i, px in wanted.items():
+        lays[i] = layout_replace(items[i], items[i].text, base, px)
     return lays
 
 
