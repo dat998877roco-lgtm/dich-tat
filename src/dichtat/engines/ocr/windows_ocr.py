@@ -16,6 +16,7 @@ Lưu ý:
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 
 import numpy as np
@@ -110,12 +111,26 @@ class WindowsOcr:
         )
         result = self._loop.run_until_complete(_await(self._engine.recognize_async(bitmap)))
 
+        angle = _text_angle(result)
+        bh, bw = bgra.shape[:2]
         out: list[OcrLine] = []
         for line in result.lines:
             words = list(line.words)
             if not words:
                 continue
-            rect = _words_rect(words, scale)
+            boxes = [
+                unrotate_box(
+                    w.bounding_rect.x,
+                    w.bounding_rect.y,
+                    w.bounding_rect.width,
+                    w.bounding_rect.height,
+                    angle,
+                    bw / 2,
+                    bh / 2,
+                )
+                for w in words
+            ]
+            rect = boxes_rect(boxes, scale)
             text = clean_cjk_spaces(line.text) if self._lang in ("zh", "ja", "zh-tw") else line.text
             out.append(OcrLine(text=text, rect=rect, lang=self._lang))
         return out
@@ -142,11 +157,42 @@ def _to_bgra(image: np.ndarray) -> np.ndarray:
     raise ValueError(f"Ảnh không hợp lệ: shape={image.shape}")
 
 
-def _words_rect(words, scale: int) -> Rect:  # noqa: ANN001
-    x0 = min(w.bounding_rect.x for w in words)
-    y0 = min(w.bounding_rect.y for w in words)
-    x1 = max(w.bounding_rect.x + w.bounding_rect.width for w in words)
-    y1 = max(w.bounding_rect.y + w.bounding_rect.height for w in words)
+def _text_angle(result) -> float:  # noqa: ANN001
+    """Góc chữ Windows OCR tự đoán (độ, theo chiều kim đồng hồ quanh tâm ảnh); 0 nếu không có."""
+    try:
+        angle = result.text_angle
+    except (AttributeError, OSError):
+        return 0.0
+    try:
+        return float(angle) if angle is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def unrotate_box(
+    x: float, y: float, w: float, h: float, angle: float, cx: float, cy: float
+) -> tuple[float, float, float, float]:
+    """Đưa khung chữ Windows OCR về toạ độ ảnh thật.
+
+    Thấy nét chéo (viền lá bài, vạch xiên của nền) Windows OCR tự cho chữ bị nghiêng `angle` độ,
+    xoay ảnh cho thẳng rồi trả khung chữ theo ảnh ĐÃ XOAY. Laptop 24/12, Master Duel: 'Not Set'
+    góc 6,5 độ, app đặt khung ở (435,159) trong khi chữ ở (451,128), lệch 31 điểm ảnh, và nét chữ
+    để xét chữ còn/mất bị lấy trên nút bên cạnh. Xoay tâm khung ngược lại quanh tâm ảnh, giữ cỡ."""
+    if abs(angle) < 0.05:
+        return x, y, w, h
+    t = math.radians(angle)
+    dx, dy = x + w / 2 - cx, y + h / 2 - cy
+    nx = cx + dx * math.cos(t) - dy * math.sin(t)
+    ny = cy + dx * math.sin(t) + dy * math.cos(t)
+    return nx - w / 2, ny - h / 2, w, h
+
+
+def boxes_rect(boxes: list[tuple[float, float, float, float]], scale: int) -> Rect:
+    """Khung ôm các từ của một dòng (toạ độ ảnh đã phóng `scale` lần) theo toạ độ ảnh gốc."""
+    x0 = max(0.0, min(b[0] for b in boxes))
+    y0 = max(0.0, min(b[1] for b in boxes))
+    x1 = max(b[0] + b[2] for b in boxes)
+    y1 = max(b[1] + b[3] for b in boxes)
     return Rect(
         int(x0 // scale),
         int(y0 // scale),

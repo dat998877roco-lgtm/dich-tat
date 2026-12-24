@@ -201,7 +201,8 @@ def test_web_paragraphs_in_one_column_get_even_sizes(qapp):
         "biết ngay.",
         "Ông Bennet trả lời rằng ông chưa nghe. Bà bảo ông rằng chắc chắn đã có người thuê, vì "
         "bà Long vừa ở đó và kể lại cho bà nghe mọi chuyện về người đàn ông trẻ giàu có ấy.",
-        "Ông không đáp lại một lời nào, chỉ tiếp tục đọc tờ báo buổi sáng của mình.",
+        "Ông không đáp lại một lời nào, chỉ tiếp tục đọc tờ báo buổi sáng của mình, còn bà "
+        "thì ngồi im chờ.",
         "Bà nói tiếp, giọng sốt ruột, rằng ông không muốn biết ai đã thuê sao, và ông đáp rằng "
         "bà muốn kể thì ông nghe.",
     ]
@@ -211,6 +212,8 @@ def test_web_paragraphs_in_one_column_get_even_sizes(qapp):
         paras.append(OverlayItem(120 + (i % 2), y, 640 - 2 * (i % 2), h, text))
         y += h + 20
     alone = [layout_replace(it, it.text, base, 48) for it in paras]
+    # Máy Windows không có DejaVu Sans (Qt thay bằng Tahoma): chỉ cần mọi đoạn tự xuống dòng
+    # và cỡ khác nhau, không phụ thuộc cỡ cụ thể.
     assert not any(lay.single for lay in alone) and len({a.font.pixelSize() for a in alone}) > 1
     lays = layout_replace_all(paras, base, 48)
     sizes = [lay.font.pixelSize() for lay in lays]

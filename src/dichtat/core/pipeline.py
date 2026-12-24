@@ -63,7 +63,9 @@ LOW_NCC_CONFIRM = 2  # kiểm tra nhanh (không OCR): cần chừng này lần t
 
 
 def signature_ncc(old: np.ndarray, cur: np.ndarray) -> float | None:
-    """Tương quan chuẩn hoá của hai ảnh thu nhỏ cùng cỡ, None nếu không so được."""
+    """Độ lớn tương quan chuẩn hoá của hai ảnh thu nhỏ cùng cỡ (0..1), None nếu không so được.
+    Lấy trị tuyệt đối: nút đổi màu ngược (nền xanh lá chữ đen -> nền xanh dương chữ trắng, laptop
+    24/12 'Discovery') cho NCC -0,97 mà chữ vẫn còn."""
     if old.shape != cur.shape or old.size < 4:
         return None
     a = old - old.mean()
@@ -74,7 +76,7 @@ def signature_ncc(old: np.ndarray, cur: np.ndarray) -> float | None:
     sb = float(np.sqrt((b * b).mean()))
     if sb < NCC_FLAT_STD:
         return 0.0
-    return float((a * b).mean() / (sa * sb))
+    return abs(float((a * b).mean() / (sa * sb)))
 
 
 PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại

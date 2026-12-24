@@ -4,9 +4,11 @@ import pytest
 from dichtat.core.metrics import cer, edit_distance, percentile
 from dichtat.core.models import Rect
 from dichtat.engines.ocr.windows_ocr import (
+    _text_angle,
     _to_bgra,
-    _words_rect,
+    boxes_rect,
     clean_cjk_spaces,
+    unrotate_box,
     upscale_factor,
 )
 from dichtat.render.style import border_color, text_color_for
@@ -66,7 +68,27 @@ class _W:
 
 def test_words_rect_scales_back():
     words = [_W(30, 60, 60, 30), _W(120, 60, 90, 36)]
-    assert _words_rect(words, 3) == Rect(10, 20, 60, 12)
+    boxes = [
+        (w.bounding_rect.x, w.bounding_rect.y, w.bounding_rect.width, w.bounding_rect.height)
+        for w in words
+    ]
+    assert boxes_rect(boxes, 3) == Rect(10, 20, 60, 12)
+
+
+def test_windows_ocr_box_rotated_back_by_its_text_angle():
+    """Laptop 24/12, Master Duel: ảnh cắt 720x336, Windows OCR cho góc chữ 6,5 độ và đặt 'Not Set'
+    ở (27,39) trong ảnh cắt, chữ thật ở (43,8): xoay ngược quanh tâm ảnh ra khoảng (42,6)."""
+    x, y, w, h = unrotate_box(27, 39, 70, 21, 6.5, 360, 168)
+    assert abs(x - 42.3) < 1 and abs(y - 6.0) < 1 and (w, h) == (70, 21)
+    assert unrotate_box(27, 39, 70, 21, 0.0, 360, 168) == (27, 39, 70, 21)
+
+    class Result:
+        text_angle = None
+
+    assert _text_angle(Result()) == 0.0
+    Result.text_angle = 6.5
+    assert _text_angle(Result()) == 6.5
+    assert _text_angle(object()) == 0.0
 
 
 def test_strip_footnotes():
