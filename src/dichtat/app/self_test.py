@@ -426,6 +426,7 @@ def run_e2e(app: QApplication, settings: Settings) -> int:
         hotkey_select=E2E_HOTKEY_SELECT,
         hotkey_repeat=E2E_HOTKEY_REPEAT,
         watch_after_select=False,
+        show_overlay=True,  # bài thử chấm cả bản dịch đè, không theo cài đặt ẩn của người dùng
     )
     grabber = ScreenGrabber()
     controller = SnipController(app, test_settings, grabber, save=lambda _s: None)

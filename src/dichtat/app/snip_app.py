@@ -413,6 +413,7 @@ class SnipController(QObject):
         self.stop_window()
         # Lớp chữ của vùng cũ không được nằm đè lên màn chọn vùng; chọn xong vùng mới tự quét.
         self.stop_region_scan()
+        self._ensure_visible_output()
         self._remember_game_window()
         try:
             shot, origin = self._grabber.grab_all()
@@ -430,6 +431,7 @@ class SnipController(QObject):
             self.status.emit("Chưa có vùng nào. Bấm chọn vùng trước.")
             return
         self.stop_window()
+        self._ensure_visible_output()
         self._remember_game_window()
         if self._region_on:
             self.start_region_scan(self._region)  # đọc lại cả vùng từ đầu
@@ -618,6 +620,7 @@ class SnipController(QObject):
         """Quét liên tục vùng đã chọn bằng bộ quét cả cửa sổ: chữ đổi, trang cuộn, sang
         chương mới đều tự đọc và dịch lại; chữ biến mất thì bản dịch của nó xoá ngay."""
         self.stop_window()
+        self._ensure_visible_output()
         self._countdown_token += 1
         owner = self._window_under(region)
         api = self.window_scanner.api
@@ -693,6 +696,18 @@ class SnipController(QObject):
     def toggle_overlay(self) -> None:
         self.set_overlay(not self.settings.show_overlay)
 
+    def _ensure_visible_output(self) -> None:
+        """Bật một chế độ dịch mà bản dịch đè và cửa sổ kết quả đều tắt thì dịch xong cũng không
+        hiện gì: người dùng từng lỡ ẩn bản dịch (phím ẩn/hiện) rồi tưởng app không dịch.
+        Khi đó hiện lại bản dịch đè và báo rõ."""
+        if self.settings.show_overlay or self.settings.show_result_window:
+            return
+        log.info("Bản dịch đè và cửa sổ kết quả đều đang tắt: hiện lại bản dịch đè")
+        self.set_overlay(True)
+        self.status.emit(
+            f"Bản dịch đang bị ẩn ({hotkey_label(self.settings.hotkey_overlay)}) nên đã hiện lại"
+        )
+
     def set_show_result_window(self, on: bool) -> None:
         self.settings.show_result_window = on
         self._persist()
@@ -734,6 +749,7 @@ class SnipController(QObject):
         self.set_watch(False)
         self.selector.cancel()
         self._clear_overlay()
+        self._ensure_visible_output()
         self._window_notice = None
         self._window_on = True
         self._window_active = False

@@ -633,3 +633,45 @@ def test_controller_stop_does_not_wait_for_slow_translation(qapp):
     c.stop()
     assert time.perf_counter() - t0 < 1.0
     release.set()
+
+
+def test_starting_a_mode_shows_hidden_translations_again(qapp):
+    """Bản dịch đè và cửa sổ kết quả đều tắt (người dùng lỡ bấm phím ẩn) thì bật quét vùng là
+    hiện lại bản dịch đè, không để app dịch mà không hiện gì."""
+    from dichtat.app.snip_app import SnipController
+
+    m = screen_map(qapp)
+    region = Rect(m.physical.x + 20, m.physical.y + 20, 300, 160)
+    scene = RegionScene(region)
+    scene.set({"Chapter one begins.": Rect(10, 10, 200, 20)})
+    saved = []
+    c = SnipController(
+        qapp,
+        Settings(
+            translator="mock",
+            last_region=region,
+            window_min_call_ms=0,
+            show_overlay=False,
+            show_result_window=False,
+        ),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: RegionSceneOcr(scene),
+        screen_maps=lambda: [m],
+        save=lambda s: saved.append(s.show_overlay),
+        db_factory=lambda: Database(":memory:"),
+        window_grab_factory=lambda: RegionSceneGrabber(scene),
+    )
+    try:
+        c.set_watch(True)
+        assert c.settings.show_overlay and saved and saved[-1] is True
+        assert wait(
+            qapp, lambda: [i.text for i in c.overlay._items] == ["[vi] Chapter one begins."], 5000
+        )
+        c.set_watch(False)
+        # có cửa sổ kết quả thì tôn trọng lựa chọn ẩn bản dịch đè
+        c.set_overlay(False)
+        c.settings.show_result_window = True
+        c.set_watch(True)
+        assert not c.settings.show_overlay
+    finally:
+        c.stop()
