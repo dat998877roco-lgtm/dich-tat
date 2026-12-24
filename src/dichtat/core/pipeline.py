@@ -22,7 +22,7 @@ import numpy as np
 
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
-from dichtat.core.grouping import group_lines
+from dichtat.core.grouping import group_lines, line_ink
 from dichtat.core.models import (
     OcrLine,
     Rect,
@@ -600,8 +600,19 @@ class ScreenPipeline:
             local = [ln.rect.offset(-origin.x, -origin.y) for ln in lines]
             subs.feed(subtitle_boxes(local, w, h), self.clock())
             lines = [ln for ln, r in zip(lines, local, strict=True) if subs.contains(r, w, h)]
+        inks: dict[int, tuple[int, int, int] | None] = {}
+
+        def ink(ln: OcrLine) -> tuple[int, int, int] | None:  # mỗi dòng đo màu một lần
+            if id(ln) not in inks:
+                inks[id(ln)] = line_ink(frame, ln.rect.offset(-origin.x, -origin.y))
+            return inks[id(ln)]
+
         blocks = group_lines(
-            lines, lang=self._ocr_lang, reading=self.follow_scroll, leading=self._leading
+            lines,
+            lang=self._ocr_lang,
+            reading=self.follow_scroll,
+            leading=self._leading,
+            ink=ink,
         )
         if hidden:
             blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]

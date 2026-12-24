@@ -33,9 +33,23 @@ def _is_wide(ch: str) -> bool:
     return 0x2E80 <= code <= 0x9FFF or 0xAC00 <= code <= 0xD7A3 or 0xF900 <= code <= 0xFFEF
 
 
-def _units(text: str) -> float:
+def text_units(text: str) -> float:
     """Bề ngang ước lượng theo cỡ chữ: chữ Hán, Kana, Hangul 1; chữ Latin và dấu cách 0.5."""
     return sum(1.0 if _is_wide(ch) else 0.5 for ch in text)
+
+
+def other_size(a: OcrLine, b: OcrLine) -> bool:
+    """Khác cỡ chữ. Chiều cao một mình không đủ: khung sát nét của dòng không có chữ cao hay
+    chữ có đuôi thấp hơn hẳn, nên hỏi thêm bề ngang trung bình của một chữ."""
+    tall = max(a.rect.h, b.rect.h) / max(1, min(a.rect.h, b.rect.h))
+    ua, ub = text_units(a.text.strip()), text_units(b.text.strip())
+    if min(ua, ub) < 3:
+        return tall > 1.6
+    wa, wb = a.rect.w / ua, b.rect.w / ub
+    if (a.rect.h > b.rect.h) != (wa > wb):
+        return False
+    wide = max(wa, wb) / max(0.1, min(wa, wb))
+    return tall > 1.12 and wide > 1.12 and tall * wide > 1.4
 
 
 def _first_word(text: str) -> str:
@@ -101,7 +115,7 @@ class PageLayout:
         """`cur` mở đoạn mới dù `prev` chưa có dấu hết câu: khác cỡ chữ, gạch đầu dòng, hoặc
         `prev` dừng khi vẫn còn chỗ cho từ đầu của `cur`."""
         text = cur.text.strip()
-        if self._other_size(prev, cur) or _BULLET.match(text):
+        if other_size(prev, cur) or _BULLET.match(text):
             return True
         if text[0].islower() or not self._could_start(text):
             return False  # chữ thường, dấu phẩy, ngoặc đóng đầu dòng: câu trên còn đang chạy
@@ -129,20 +143,6 @@ class PageLayout:
     def _could_start(text: str) -> bool:
         return text[0] not in ",.;:!?)]}»”’、。，．！？：；）」』】〉》…~"
 
-    @staticmethod
-    def _other_size(a: OcrLine, b: OcrLine) -> bool:
-        """Khác cỡ chữ. Chiều cao một mình không đủ: khung sát nét của dòng không có chữ cao hay
-        chữ có đuôi thấp hơn hẳn, nên hỏi thêm bề ngang trung bình của một chữ."""
-        tall = max(a.rect.h, b.rect.h) / max(1, min(a.rect.h, b.rect.h))
-        ua, ub = _units(a.text.strip()), _units(b.text.strip())
-        if min(ua, ub) < 3:
-            return tall > 1.6
-        wa, wb = a.rect.w / ua, b.rect.w / ub
-        if (a.rect.h > b.rect.h) != (wa > wb):
-            return False
-        wide = max(wa, wb) / max(0.1, min(wa, wb))
-        return tall > 1.12 and wide > 1.12 and tall * wide > 1.5
-
     def _column(self, line: OcrLine) -> list[OcrLine]:
         """Các dòng cùng cột, cùng cỡ quanh `line` (kể cả nó)."""
         r, h = line.rect, max(1, line.rect.h)
@@ -152,7 +152,7 @@ class PageLayout:
             if abs(ln.rect.x - r.x) <= 2.5 * h
             and abs(ln.rect.y - r.y) <= 14 * h
             and 0.6 <= ln.rect.h / h <= 1.7
-            and not self._other_size(line, ln)
+            and not other_size(line, ln)
         ]
 
     def _right(self, line: OcrLine) -> int:
@@ -161,8 +161,8 @@ class PageLayout:
     @staticmethod
     def _room(prev: OcrLine, right: int, next_text: str) -> bool:
         """Còn chỗ cho từ đầu của `next_text` sau `prev` không (chừa thêm một cỡ chữ)."""
-        unit = prev.rect.w / max(1.0, _units(prev.text.strip()))
-        return right - prev.rect.right > (_units(_first_word(next_text)) + 1.0) * unit
+        unit = prev.rect.w / max(1.0, text_units(prev.text.strip()))
+        return right - prev.rect.right > (text_units(_first_word(next_text)) + 1.0) * unit
 
     @staticmethod
     def _ragged(line: OcrLine) -> float:
@@ -227,7 +227,7 @@ class PageLayout:
                 and not self._early[id(line)]
                 and self._edge_mates(line)
                 and not self._in_list(line)
-                and not self._other_size(line, cur)
+                and not other_size(line, cur)
             ):
                 out[id(line)] = step
         return out

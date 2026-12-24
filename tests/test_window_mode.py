@@ -686,6 +686,39 @@ def test_text_still_appearing_letter_by_letter_waits_for_model():
     assert label.pending_text is not None and not is_growing(label)
 
 
+def test_speaker_name_waits_for_dialogue_still_appearing():
+    """Game: tên người nói đã đứng yên nhưng lời thoại ngay dưới còn hiện dần: chưa gửi riêng cái
+    tên (phí một lượt model, câu thoại phải chờ lượt sau); lời thoại xong thì gửi cả hai. Nhãn ở xa
+    lời thoại thì gửi như thường."""
+    from dichtat.app.window_mode import SPEAKER_HOLD_S
+    from dichtat.core.models import TextBlock
+
+    scanner, _ = make_scanner(Scene(), MockTranslator())
+    tracker = scanner._tracker
+    name_box, body_box, far_box = (
+        Rect(20, 262, 80, 24),
+        Rect(20, 300, 500, 30),
+        Rect(900, 20, 90, 24),
+    )
+    blocks = [
+        TextBlock((), name_box, "Guide"),
+        TextBlock((), body_box, "Welcome back,"),
+        TextBlock((), far_box, "Missions"),
+    ]
+    name, body, far = tracker.update(blocks).changed
+    for r in (name, body, far):
+        scanner._settle[r.region_id] = (r.version, 99.0)  # cả ba hiện lúc 99 s
+    tracker.update([blocks[0], TextBlock((), body_box, "Welcome back, duelist!"), blocks[2]])
+    _, settled, next_due = scanner._ready_segments(100.0)
+    assert settled == {(far.region_id, far.version)} and next_due is not None
+    # Chữ bên dưới đổi mãi (đồng hồ, số đếm): nhãn không chờ quá SPEAKER_HOLD_S.
+    _, settled, _ = scanner._ready_segments(99.0 + SPEAKER_HOLD_S)
+    assert (name.region_id, name.version) in settled
+    tracker.update([blocks[0], TextBlock((), body_box, "Welcome back, duelist!"), blocks[2]])
+    _, settled, _ = scanner._ready_segments(101.0)
+    assert settled == {(r.region_id, r.version) for r in (name, body, far)}
+
+
 def test_cover_pad_grows_with_text_size():
     from dichtat.app.window_mode import cover_pad
 
