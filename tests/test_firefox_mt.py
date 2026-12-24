@@ -272,3 +272,83 @@ def test_real_model_translates_story_lines():
         [Segment(1, 1, "Get out of my way!"), Segment(2, 1, "CHAPTER II")], TranslationContext()
     )
     assert "Tránh" in out[1] and out[2] == "CHƯƠNG II"
+
+
+class _OracleModel:
+    """Giả bộ giải mã: trạng thái ở mỗi bước (khi các từ trước đúng) là one-hot của từ đúng, nên
+    phép chiếu cả bảng từ (ma trận đơn vị) chọn đúng; trong tập từ thiếu từ đúng thì chọn từ 1 (sai)
+    rồi kết thúc câu."""
+
+    _eos = 0
+    _shortlist = (0, None, None)
+
+    def __init__(self, truth):
+        import numpy as np
+
+        self.truth, self.calls = truth, []
+        self._out_t, self._out_b = np.eye(8, dtype=np.float32), np.zeros(8, np.float32)
+
+    def _candidates(self, ids):  # noqa: ARG002
+        import numpy as np
+
+        return np.array([0, 1, 3])
+
+    def _decode(self, batch, words, prefixes):
+        import numpy as np
+
+        self.calls.append(([r[0] for r in batch], None if words is None else words.tolist()))
+        outs, states, ended = [], [], []
+        for row, prefix in zip(batch, prefixes, strict=True):
+            want = [*self.truth[row[0]], 0]
+            seq, h = [], []
+            for s, good in enumerate(want):
+                right = seq == want[:s]
+                h.append(np.eye(8, dtype=np.float32)[good if right else 0])
+                if s < len(prefix):
+                    tok = prefix[s]
+                elif right and (words is None or good in words):
+                    tok = good
+                else:
+                    tok = 1 if right else 0
+                if tok == 0:
+                    break
+                seq.append(tok)
+            outs.append(seq)
+            states.append(np.stack(h))
+            ended.append(True)
+        return outs, states, ended
+
+
+def test_shortlist_choice_is_checked_against_full_vocabulary():
+    """Bản shortlist chọn sai ở bước nào thì ép từ đúng ở bước đó và giải mã lại riêng câu ấy."""
+    model = _OracleModel({7: [3, 4, 5], 8: [3]})
+    out = firefox_mt.MarianModel._greedy(model, [[7], [8]])
+    assert out == [[3, 4, 5], [3]]
+    assert model.calls == [([7, 8], [0, 1, 3]), ([7], [0, 1, 3, 4]), ([7], [0, 1, 3, 4, 5])]
+
+
+def test_shortlist_falls_back_to_full_vocabulary_after_too_many_fixes(monkeypatch):
+    monkeypatch.setattr(firefox_mt, "SHORTLIST_FIXES", 1)
+    model = _OracleModel({7: [3, 4, 5]})
+    assert firefox_mt.MarianModel._greedy(model, [[7]]) == [[3, 4, 5]]
+    assert model.calls == [([7], [0, 1, 3]), ([7], None)]
+
+
+@pytest.mark.skipif(not os.environ.get("DICHTAT_FX_MODEL"), reason="cần thư mục model thật")
+def test_real_model_shortlist_output_matches_full_vocabulary(monkeypatch):
+    """Laptop 24/12: shortlist không kiểm lại cho 10/60 đoạn khác bản đầy đủ ("ngớn", "xiếm").
+    Thu nhỏ shortlist (không thêm từ đầu bảng) để bước kiểm phải sửa nhiều lần."""
+    model = firefox_mt.MarianModel(os.environ["DICHTAT_FX_MODEL"])
+    if model._shortlist is None:
+        pytest.skip("thư mục model không có tệp lex")
+    texts = [
+        "Dine out with us tonight, Jane.",
+        "His impertinence was matched only by the slyness with which he concealed it.",
+        "What a silly, rattling creature she is, and how garish her bonnet looked!",
+        "The carriage rattled over the cobbles. Mud splashed the startled pedestrians.",
+    ]
+    monkeypatch.setattr(firefox_mt, "SHORTLIST_TOP", 0)
+    model._always, model._case_pair = model._shortlist_extras()
+    small = model.translate(texts)
+    model._shortlist = None
+    assert small == model.translate(texts)

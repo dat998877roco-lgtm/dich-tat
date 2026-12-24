@@ -116,6 +116,8 @@ _SHORTLIST_MAGIC = 0xF11A48D5013417F5
 # ra ngoài"); container, 60 đoạn: 50 -> 58/60 giống, 66 ms/đoạn; 2000 -> 60/60, 82 ms (không
 # shortlist 146 ms).
 SHORTLIST_TOP = 2000
+# Số lượt sửa tối đa khi bản shortlist chọn khác bản đầy đủ; quá thì giải mã nốt bằng cả bảng từ.
+SHORTLIST_FIXES = 4
 _CHUNK = 1 << 20
 MAX_TOKENS = 255  # câu dài hơn bị cắt (model học trên câu tới chừng đó)
 
@@ -329,6 +331,51 @@ class MarianModel:
 
     # ----- dịch -----
     def _greedy(self, batch: list[list[int]]) -> list[list[int]]:
+        """Giải mã tham lam. Có shortlist thì giải mã trong tập từ nhỏ rồi kiểm lại.
+
+        Trạng thái bộ giải mã ở mỗi bước chỉ phụ thuộc các từ đã ra trước đó, nên một phép nhân
+        ma trận các trạng thái với toàn bộ bảng từ cho biết bản không shortlist có chọn đúng từ ấy
+        không. Bước đầu tiên chọn khác: giữ phần trước, ép từ đúng ở bước đó, giải mã lại câu ấy.
+        Kết quả giống hệt bản không shortlist (laptop 24/12: không kiểm thì 10/60 đoạn khác, có
+        từ hỏng như "ngớn", "xiếm")."""
+        if self._shortlist is None:
+            return self._decode(batch, None, [[] for _ in batch])[0]
+        words = self._candidates(np.concatenate([np.asarray(row) for row in batch]))
+        final: list[list[int]] = [[] for _ in batch]
+        prefixes: list[list[int]] = [[] for _ in batch]
+        todo = list(range(len(batch)))
+        for _ in range(SHORTLIST_FIXES):
+            out, states, ended = self._decode(
+                [batch[r] for r in todo], words, [prefixes[r] for r in todo]
+            )
+            again: list[int] = []
+            for r, seq, h, end in zip(todo, out, states, ended, strict=True):
+                chosen = seq + [self._eos] if end else seq
+                known = len(prefixes[r])  # phần ép đã được kiểm ở lượt trước
+                best = (h[known:] @ self._out_t + self._out_b).argmax(axis=1)
+                diff = np.flatnonzero(best != np.asarray(chosen[known:], dtype=np.int64))
+                if diff.size == 0:
+                    final[r] = seq
+                    continue
+                i = known + int(diff[0])
+                prefixes[r] = chosen[:i] + [int(best[i - known])]
+                again.append(r)
+            if not again:
+                return final
+            words = np.union1d(words, [prefixes[r][-1] for r in again])
+            todo = again
+        out = self._decode([batch[r] for r in todo], None, [prefixes[r] for r in todo])[0]
+        for r, seq in zip(todo, out, strict=True):
+            final[r] = seq
+        return final
+
+    def _decode(
+        self, batch: list[list[int]], words: np.ndarray | None, prefixes: list[list[int]]
+    ) -> tuple[list[list[int]], list[np.ndarray], list[bool]]:
+        """Giải mã tham lam trong tập từ `words` (None = cả bảng), bắt đầu bằng các từ ép sẵn.
+
+        Trả về (các từ ra, không kể dấu hết câu; trạng thái trước phép chiếu ra từ ở mỗi bước;
+        câu có kết thúc bằng dấu hết câu không)."""
         longest = max(map(len, batch))
         ids = np.full((len(batch), longest), self._eos)
         mask = np.full((len(batch), 1, 1, longest), -1e9, dtype=np.float32)
@@ -342,15 +389,16 @@ class MarianModel:
             x = self._ffn(x, p + "_ffn")
         layers = range(1, self._dec + 1)
         memory = [self._keys(x, f"decoder_l{i}_context") for i in layers]
-        out_t, out_b, words = self._out_t, self._out_b, None
-        if self._shortlist is not None:
-            words = self._candidates(ids)
+        out_t, out_b = self._out_t, self._out_b
+        if words is not None:
             out_t, out_b = self._out_t[:, words], self._out_b[words]
         cells = [np.zeros((len(batch), 1, self._dim), np.float32) for _ in layers]
         y = np.zeros((len(batch), 1, self._dim), np.float32)
         out: list[list[int]] = [[] for _ in batch]
+        states: list[list[np.ndarray]] = [[] for _ in batch]
+        ended = [False] * len(batch)
         rows = np.arange(len(batch))  # câu chưa xong; câu xong thì rút khỏi lô
-        for step in range(3 * longest):
+        for step in range(max(3 * longest, *map(len, prefixes))):
             x = self._position(y, step)
             for i in layers:
                 p = f"decoder_l{i}"
@@ -363,7 +411,13 @@ class MarianModel:
             tokens = (x[:, 0] @ out_t + out_b).argmax(axis=1)
             if words is not None:
                 tokens = words[tokens]
+            for k, row in enumerate(rows):
+                states[row].append(x[k, 0])
+                if step < len(prefixes[row]):
+                    tokens[k] = prefixes[row][step]
             alive = tokens != self._eos
+            for row in rows[~alive]:
+                ended[row] = True
             for row, token in zip(rows[alive], tokens[alive], strict=True):
                 out[row].append(int(token))
             if not alive.any():
@@ -373,7 +427,7 @@ class MarianModel:
                 cells = [c[alive] for c in cells]
                 memory = [(k[alive], v[alive]) for k, v in memory]
             y = self._tgt[tokens][:, None]
-        return out
+        return out, [np.stack(s) for s in states], ended
 
     def _shortlist_extras(self) -> tuple[np.ndarray, np.ndarray]:
         """Bổ sung cho shortlist: (các từ luôn xét, bản đối hoa/thường của mỗi từ).
