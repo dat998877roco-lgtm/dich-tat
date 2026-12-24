@@ -339,6 +339,9 @@ class WindowScanner(QObject):
         # Ghi vết để tìm lỗi trong game thật, chỉ khi đặt DICHTAT_TRACE (xem app/trace.py)
         self.trace_factory: Callable[[], WindowTrace | None] = WindowTrace.from_env
         self.trace: WindowTrace | None = None
+        # False: quét cả khi game không được chọn (bài thử --window-test chạy không cần ai bấm
+        # vào game). Phần bị cửa sổ khác che vẫn bỏ qua như thường.
+        self.follow_focus = True
 
     # ----- điều khiển (luồng giao diện) -----
     @property
@@ -463,7 +466,8 @@ class WindowScanner(QObject):
                 if not self.api.alive(hwnd):
                     self._finish(stop, "Cửa sổ game đã đóng, đã tắt dịch cả cửa sổ")
                     break
-                rect = self.api.rect(hwnd) if self.api.is_foreground(hwnd) else None
+                focused = not self.follow_focus or self.api.is_foreground(hwnd)
+                rect = self.api.rect(hwnd) if focused else None
                 now_active = rect is not None
                 if now_active != active:
                     active = now_active

@@ -587,3 +587,18 @@ def test_covered_parts_and_mask():
     assert (frame[:, :, 3] == 200).all()  # kênh alpha giữ nguyên
     assert touches_hidden(Rect(200, 60, 47, 10), parts)  # sát mép 3 px
     assert not touches_hidden(Rect(200, 60, 40, 10), parts)
+
+
+def test_scanner_can_scan_without_focus_for_unattended_test(qapp):
+    scene = Scene()
+    scene.set({QUEST: Rect(20, 20, 220, 30)})
+    api = FakeApi()
+    api.fg = 999  # người dùng đang ở cửa sổ khác
+    tr = MockTranslator()
+    scanner, _ = make_scanner(scene, tr, api=api)
+    scanner.follow_focus = False
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
+    finally:
+        scanner.stop()

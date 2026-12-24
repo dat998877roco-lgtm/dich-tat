@@ -654,6 +654,39 @@ class SnipController(QObject):
         self.status.emit(reason or "Đã tắt dịch cả cửa sổ")
         self.window_toggled.emit(False)
 
+    def run_window_test(self, exe: str, seconds: float, on_done: Callable[[], None]) -> bool:
+        """Bài thử không cần ai bấm: dịch cả cửa sổ của chương trình `exe` (vd. masterduel.exe)
+        trong `seconds` giây kể cả khi nó không được chọn, rồi tắt và gọi `on_done`.
+        Dùng kèm DICHTAT_TRACE để ghi vết màn hình game đang mở."""
+        from dichtat.platform import win32
+
+        exe = exe.lower()
+        try:
+            hwnd = next(
+                (w.hwnd for w in win32.list_windows() if win32.window_exe_name(w.hwnd) == exe), 0
+            )
+        except OSError as e:
+            log.warning("Thử dịch cả cửa sổ: không liệt kê được cửa sổ: %s", e)
+            hwnd = 0
+        if not hwnd:
+            log.warning("Thử dịch cả cửa sổ: không thấy cửa sổ của %s", exe)
+            on_done()
+            return False
+        self.window_scanner.follow_focus = False
+        if not self.start_window(hwnd):
+            self.window_scanner.follow_focus = True
+            on_done()
+            return False
+        log.info("Thử dịch cả cửa sổ %s trong %.0f s", exe, seconds)
+
+        def finish() -> None:
+            self.stop_window("Hết giờ thử dịch cả cửa sổ")
+            self.window_scanner.follow_focus = True
+            on_done()
+
+        QTimer.singleShot(int(seconds * 1000), finish)
+        return True
+
     def toggle_window(self) -> None:
         if self._window_on:
             self.stop_window()
@@ -1606,6 +1639,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="mở thẳng xuống khay hệ thống (dùng khi tự mở cùng Windows)",
     )
+    ap.add_argument(
+        "--window-test",
+        metavar="EXE",
+        help="thử dịch cả cửa sổ của chương trình EXE (vd. masterduel.exe) kể cả khi không được"
+        " chọn, trong --seconds giây rồi thoát; dùng kèm DICHTAT_TRACE",
+    )
+    ap.add_argument("--seconds", type=float, default=180.0, help="thời gian cho --window-test")
     _ensure_std_streams()
     args = ap.parse_args(argv)
     _setup_logging()
@@ -1696,6 +1736,11 @@ def main(argv: list[str] | None = None) -> int:
             ", ".join(getattr(settings, f) for f in HOTKEY_FIELDS),
         ),
     )
+    if args.window_test:
+        QTimer.singleShot(
+            1500,
+            lambda: controller.run_window_test(args.window_test, args.seconds, app.quit),
+        )
     t0 = time.perf_counter()
     code = app.exec()
     log.info("Thoát sau %.0f s", time.perf_counter() - t0)
