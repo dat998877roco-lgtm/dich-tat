@@ -96,7 +96,7 @@ from dichtat.render.selector import RegionSelector
 from dichtat.render.subtitle import SubtitleWindow
 from dichtat.render.text_style import usable_font
 from dichtat.storage.db import Database
-from dichtat.version import __version__
+from dichtat.version import __version__, version_text
 
 log = logging.getLogger("dichtat.snip")
 
@@ -1804,7 +1804,7 @@ def _setup_logging(test_run: bool = False) -> None:
         handlers=handlers,
     )
     frozen = " (bản đóng gói)" if getattr(sys, "frozen", False) else ""
-    log.info("Dịch Tất %s%s", __version__, frozen)
+    log.info("Dịch Tất %s%s", version_text(), frozen)
 
 
 def register_hotkeys(hotkeys: GlobalHotkeys, s: Settings) -> list[str]:
@@ -1878,7 +1878,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=("whisper", "livecaptions"),
         help="cách nghe dùng cho --voice-test (mặc định theo Cài đặt)",
     )
-    ap.add_argument("--version", action="version", version=f"Dịch Tất {__version__}")
+    ap.add_argument("--version", action="version", version=f"Dịch Tất {version_text()}")
     ap.add_argument(
         "--tray",
         action="store_true",

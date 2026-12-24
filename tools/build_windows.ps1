@@ -44,6 +44,18 @@ $Version = (& $Python -c "import sys; sys.path.insert(0, 'src'); from dichtat.ve
 if (-not $Version) { throw "Could not read version from src\dichtat\version.py" }
 Write-Host "Dich Tat version $Version"
 
+# Commit of this build, logged by the app at start (dichtat/_build.py is git-ignored).
+$Commit = (& git -C $Root rev-parse --short=7 HEAD 2>$null)
+if ($LASTEXITCODE -ne 0 -or -not $Commit) { $Commit = "" }
+$Dirty = (& git -C $Root status --porcelain --untracked-files=no 2>$null)
+if ($Commit -and $Dirty) { $Commit = "$Commit+" }
+Set-Content -Path (Join-Path $Root "src\dichtat\_build.py") -Encoding UTF8 -Value @(
+    '"""Ghi lúc dựng bản Windows (tools/build_windows.ps1), không đưa lên git."""',
+    "",
+    "COMMIT = `"$($Commit.Trim())`""
+)
+Write-Host "Commit: $Commit"
+
 Step "Install PyInstaller"
 Invoke-Checked $Python @("-m", "pip", "install", "--disable-pip-version-check", "-q", "pyinstaller>=6.22,<7")
 

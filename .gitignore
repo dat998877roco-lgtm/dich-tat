@@ -9,3 +9,5 @@ dist/
 *.sqlite3
 .env
 reports/
+# Ghi lúc dựng bản Windows (tools/build_windows.ps1): mã commit của bản đóng gói
+src/dichtat/_build.py
