@@ -232,3 +232,42 @@ def test_pipeline_comic_mode_reads_bubbles_only_when_page_is_still(db):
     res = pipe.scan(frame2, ORIGIN)
     assert det.calls == 2 and [s.text for s in res.segments] == ["Next page text."]
     assert [r.source_text for r in pipe.tracker.regions()] == ["Next page text."]
+
+
+def test_dialogue_gets_the_room_of_its_bubble():
+    """Tiếng Việt dài hơn chữ Trung/Hàn nhiều: bản dịch đặt trong phần trong của bong bóng, không
+    chỉ trong khung chữ gốc (laptop 24/12: 'Komon', '...nhưng' bị cắt)."""
+    from dichtat.core.comic import drawing_room
+
+    labels = np.array([0, 1, 1, 0], np.int64)
+    boxes = np.array(
+        [
+            [100, 100, 300, 260],  # bong bóng
+            [170, 150, 230, 210],  # lời thoại trong bong bóng
+            [500, 40, 560, 60],  # lời thoại không có bong bóng nào quanh
+            [0, 0, 400, 300],  # bong bóng lớn hơn cũng chứa: lấy cái nhỏ nhất
+        ],
+        np.float32,
+    )
+    scores = np.array([0.9, 0.95, 0.9, 0.8], np.float32)
+    out = boxes_from_output(labels, boxes, scores, 640, 480)
+    inside = next(b for b in out if b.rect == Rect(170, 150, 60, 60))
+    alone = next(b for b in out if b.rect == Rect(500, 40, 60, 20))
+    assert inside.bubble == Rect(100, 100, 200, 160) and alone.bubble is None
+    room = drawing_room(inside)
+    assert room == Rect(128, 122, 144, 115)  # 72% bong bóng quanh tâm, ôm trọn chữ gốc
+    assert drawing_room(alone) == alone.rect
+    # Chữ gốc lệch ra ngoài phần 72%: khung vẽ vẫn che hết chữ gốc
+    wide = ComicBox(Rect(110, 170, 180, 20), 0.9, True, Rect(100, 100, 200, 160))
+    r = drawing_room(wide)
+    assert r.x <= 110 and r.right >= 290 and r.y <= 122 and r.bottom >= 237
+
+
+def test_read_comic_returns_bubble_room_as_block_rect():
+    from dichtat.core.comic import read_comic
+
+    image = np.zeros((300, 400, 3), np.uint8)
+    box = ComicBox(Rect(170, 150, 60, 60), 0.9, True, Rect(100, 100, 200, 160))
+    line = OcrLine("你好", Rect(175, 160, 50, 20), 0.99, "zh")
+    blocks = read_comic(image, [box], lambda img: [line] if img.shape[0] == 300 else [], "zh")
+    assert [(b.text, b.rect) for b in blocks] == [("你好", Rect(128, 122, 144, 115))]

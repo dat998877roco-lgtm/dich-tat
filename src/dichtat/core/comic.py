@@ -31,6 +31,27 @@ class ComicBox:
     rect: Rect
     score: float
     in_bubble: bool
+    bubble: Rect | None = None  # khung bong bóng chứa lời thoại (nếu bộ dò thấy)
+
+
+# Phần trong bong bóng thoại dùng để vẽ bản dịch: hình chữ nhật lớn nhất nằm trong một hình elip
+# rộng 1/căn 2 (~71%) mỗi chiều; lấy 72% quanh tâm bong bóng. Tiếng Việt dài hơn chữ Trung, Hàn
+# nhiều (10 chữ Hán thành 30-40 ký tự): chỉ dùng khung chữ gốc thì phải co chữ rồi cắt "…" (thử
+# laptop 24/12: 'Komon', '...nhưng').
+BUBBLE_ROOM = 0.72
+
+
+def drawing_room(box: ComicBox) -> Rect:
+    """Khung để đặt bản dịch của một lời thoại: phần trong bong bóng (luôn ôm trọn chữ gốc để che
+    hết), hoặc chính khung chữ khi không có bong bóng."""
+    rect, bubble = box.rect, box.bubble
+    if bubble is None:
+        return rect
+    w, h = round(bubble.w * BUBBLE_ROOM), round(bubble.h * BUBBLE_ROOM)
+    inner = Rect(bubble.x + (bubble.w - w) // 2, bubble.y + (bubble.h - h) // 2, w, h)
+    x0, y0 = min(rect.x, inner.x), min(rect.y, inner.y)
+    x1, y1 = max(rect.right, inner.right), max(rect.bottom, inner.bottom)
+    return Rect(x0, y0, x1 - x0, y1 - y0)
 
 
 def join_horizontal(lines: Sequence[OcrLine], sep: str = " ") -> str:
@@ -137,6 +158,6 @@ def read_comic(
             continue
         text = join_vertical(mine) if is_vertical(mine) else join_horizontal(mine, sep)
         if text.strip():
-            out.append(TextBlock(tuple(mine), rect, text, mine[0].lang))
+            out.append(TextBlock(tuple(mine), drawing_room(box), text, mine[0].lang))
     out.sort(key=lambda b: (b.rect.y, b.rect.x))
     return out

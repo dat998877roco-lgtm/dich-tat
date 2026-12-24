@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.request
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -129,25 +130,38 @@ def boxes_from_output(
     height: int,
     min_score: float = MIN_SCORE,
 ) -> list[ComicBox]:
-    """Đầu ra model -> khung chữ: bỏ nhãn bong bóng (0) và điểm thấp, cắt vào khung ảnh, bỏ khung
-    trùng phần lớn với khung điểm cao hơn."""
+    """Đầu ra model -> khung chữ: cắt vào khung ảnh, bỏ điểm thấp và khung trùng phần lớn với
+    khung điểm cao hơn. Bong bóng (nhãn 0) không phải chữ, chỉ để biết chỗ đặt bản dịch: mỗi lời
+    thoại trong bong bóng (nhãn 1) nhận bong bóng nhỏ nhất chứa tâm của nó."""
     out: list[ComicBox] = []
+    bubbles: list[Rect] = []
     for i in np.argsort(-scores):
         score, label = float(scores[i]), int(labels[i])
         if score < min_score:
             break
-        if label == 0:
-            continue
         x0, y0, x1, y1 = (float(v) for v in boxes[i])
         x0, y0 = max(0.0, x0), max(0.0, y0)
         x1, y1 = min(float(width), x1), min(float(height), y1)
         if x1 - x0 < 2 or y1 - y0 < 2:
             continue
         rect = Rect(int(x0), int(y0), max(1, round(x1 - x0)), max(1, round(y1 - y0)))
+        if label == 0:
+            bubbles.append(rect)
+            continue
         if any(_inter(rect, k.rect) > 0.6 * min(rect.area, k.rect.area) for k in out):
             continue
         out.append(ComicBox(rect, score, label == 1))
-    return out
+    return [
+        replace(box, bubble=_bubble_of(box.rect, bubbles)) if box.in_bubble else box for box in out
+    ]
+
+
+def _bubble_of(rect: Rect, bubbles: list[Rect]) -> Rect | None:
+    cx, cy = rect.x + rect.w / 2, rect.y + rect.h / 2
+    around = [
+        b for b in bubbles if b.x <= cx <= b.right and b.y <= cy <= b.bottom and b.area >= rect.area
+    ]
+    return min(around, key=lambda b: b.area) if around else None
 
 
 def _inter(a: Rect, b: Rect) -> int:
