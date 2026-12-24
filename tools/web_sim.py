@@ -336,6 +336,7 @@ class WebSim:
             self.i += 1
 
     def run(self) -> None:
+        from dichtat.app.window_mode import DRAFT_GROUP
         from dichtat.context.profiles import default_profile
         from dichtat.core.service import TranslationService
         from dichtat.storage.db import Database
@@ -343,7 +344,9 @@ class WebSim:
         self.ctx = default_profile().context("en")
         self.scanner.ctx = self.ctx
         service = TranslationService(FakeMain(self), Database(":memory:"), batch_size=40)
-        self.draft_service = TranslationService(FakeDraft(), Database(":memory:"), batch_size=1)
+        self.draft_service = TranslationService(
+            FakeDraft(), Database(":memory:"), batch_size=DRAFT_GROUP
+        )
         stop = threading.Event()
         while self.i < len(self.frames):
             self.step_until(self.now)

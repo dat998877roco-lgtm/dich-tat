@@ -32,7 +32,7 @@ from dichtat.app.trace import WindowTrace
 from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
-from dichtat.core.chunks import LONG_TEXT_CHARS, split_chunks
+from dichtat.core.chunks import CHUNK_CHARS, LONG_TEXT_CHARS, split_chunks
 from dichtat.core.comic import BoxReader
 from dichtat.core.models import (
     OcrLine,
@@ -71,7 +71,10 @@ READING_BATCH_CHARS = {"ollama": 320}
 READING_BATCH_CHARS_DEFAULT = 1600
 # Dịch nháp từng đoạn một rồi hiện ngay (laptop 24/12: lô 8 đoạn mất 2,5-5 s, xong thì phần lớn đã
 # cuộn qua; một câu chỉ ~70-80 ms). Mỗi đoạn xong lại chọn đoạn tiếp theo trong số đang hiện.
-DRAFT_BATCH = 1
+# Riêng các đoạn ngắn liền nhau (lời thoại) nháp chung một lượt, tối đa DRAFT_GROUP đoạn và
+# CHUNK_CHARS ký tự, bằng một nhóm câu của đoạn dài: model Firefox en-vi dịch chung nhanh hơn từng
+# đoạn một (container 25/12: 2 đoạn 109 -> 81 ms, 4 đoạn 202 -> 141 ms).
+DRAFT_GROUP = 4
 DRAFT_POLL_S = 0.15  # không có gì để dịch nháp: xem lại sau chừng này giây
 # Đã có bản nháp thì chỉ gọi model chính khi trang đứng yên chừng này giây: lúc đang cuộn, đa số
 # bản dịch của model chính về thì đoạn đã trôi qua (laptop 24/12: dùng được 5/13), chỉ tốn CPU.
@@ -1381,7 +1384,7 @@ class WindowScanner(QObject):
             return
         if drafter is None:
             return
-        service = TranslationService(drafter, self._db_factory(), batch_size=DRAFT_BATCH)
+        service = TranslationService(drafter, self._db_factory(), batch_size=DRAFT_GROUP)
         busy = False
         while not stop.wait(0.0 if busy else DRAFT_POLL_S):
             job = self.draft_pick()
@@ -1401,16 +1404,28 @@ class WindowScanner(QObject):
             self.draft_apply(job, results, (time.perf_counter() - t0) * 1000)
 
     def draft_pick(self) -> _DraftJob | None:
-        """Lượt nháp kế tiếp: đoạn (hoặc nhóm câu của đoạn dài) cần nháp trước nhất, None nếu
-        không còn gì. Tách khỏi vòng lặp để bản mô phỏng đọc web chạy được với đồng hồ giả."""
+        """Lượt nháp kế tiếp: đoạn (hoặc nhóm câu của đoạn dài) cần nháp trước nhất, kèm các đoạn
+        ngắn liền sau nó; None nếu không còn gì. Tách khỏi vòng lặp để bản mô phỏng đọc web chạy
+        được với đồng hồ giả."""
         batch = self._draft_candidates()
         if not batch:
             return None
         part = self._draft_part(batch[0])
         if part is not None:  # đoạn dài: nháp từng nhóm câu, hiện dần
             state, index = part
-            batch = [Segment(batch[0].region_id, state.version, state.parts[index])]
-        return _DraftJob(batch, part)
+            return _DraftJob([Segment(batch[0].region_id, state.version, state.parts[index])], part)
+        return _DraftJob(self._short_run(batch), None)
+
+    def _short_run(self, batch: list[Segment]) -> list[Segment]:
+        """Đoạn đầu của `batch` và các đoạn ngắn ngay sau nó, cộng lại tới CHUNK_CHARS ký tự.
+        Gặp đoạn dài (nháp theo nhóm câu) hay đoạn không còn vừa thì dừng, giữ thứ tự đọc."""
+        run, total = batch[:1], len(batch[0].text)
+        for seg in batch[1:]:
+            total += len(seg.text)
+            if total > CHUNK_CHARS or self._chunked(seg) is not None:
+                break
+            run.append(seg)
+        return run
 
     def draft_apply(
         self, job: _DraftJob, results: list[Translation], ms: float
@@ -1478,9 +1493,9 @@ class WindowScanner(QObject):
                 leaving.append(seg)
                 continue
             out.append(seg)
-            if len(out) >= DRAFT_BATCH:
+            if len(out) >= DRAFT_GROUP:
                 return out
-        return (out + later + leaving)[:DRAFT_BATCH]
+        return out or (later + leaving)[:1]
 
     def _exit_line(self) -> int | None:
         """Đang cuộn: toạ độ màn hình của mép dải sắp trôi ra (vùng nằm hẳn bên kia mép thì nháp

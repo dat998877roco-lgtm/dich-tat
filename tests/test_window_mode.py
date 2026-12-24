@@ -1083,10 +1083,44 @@ def test_draft_queue_skips_text_about_to_scroll_out_while_scrolling(qapp):
     ).changed[0]
     scanner._saw_scroll(clock[0], -120)  # chữ trôi lên: đang đọc tiếp xuống dưới
     assert [s.region_id for s in scanner.draft_pick().batch] == [mid.region_id]
-    clock[0] += 2.0  # trang đứng yên: từ trên xuống như người đọc
-    assert [s.region_id for s in scanner.draft_pick().batch] == [top.region_id]
+    clock[0] += 2.0  # trang đứng yên: từ trên xuống như người đọc (hai đoạn ngắn nháp chung)
+    both = [top.region_id, mid.region_id]
+    assert [s.region_id for s in scanner.draft_pick().batch] == both
     scanner._saw_scroll(clock[0], 120)  # cuộn ngược lên: đoạn ở dải dưới cùng sắp ra
-    assert [s.region_id for s in scanner.draft_pick().batch] == [top.region_id]
+    assert [s.region_id for s in scanner.draft_pick().batch] == both
+
+
+def test_short_paragraphs_share_one_draft_call(qapp):
+    """Dòng gom theo dàn trang thì lời thoại thành nhiều đoạn ngắn riêng. Mô phỏng đọc web 25/12,
+    cuộn liên tục: nháp từng đoạn một thì 5 đoạn trôi qua chưa kịp có bản dịch nào. Đoạn ngắn liền
+    nhau nháp chung một lượt, tới CHUNK_CHARS ký tự; đoạn dài vẫn nháp riêng từng nhóm câu."""
+    from dichtat.core.chunks import CHUNK_CHARS
+    from dichtat.core.models import TextBlock, Translation
+
+    scanner, _ = make_scanner(Scene(), MockTranslator(), draft_factory=lambda lang: None)
+    scanner.follow_scroll = True
+    tracker = scanner._tracker
+    a = '"Is he married or single?" asked Mrs. Bennet, who had heard the news from Mrs. Long.'
+    b = '"Oh! Single, my dear, to be sure! A single man of large fortune," said Mr. Bennet.'
+    c = (
+        "What a fine thing for our girls! How can it affect them, she wondered all evening long,"
+        " until the candles burned low and the whole house was quiet."
+    )
+    d = " ".join(["She was a woman of mean understanding, little information, and temper."] * 8)
+    assert len(a) + len(b) <= CHUNK_CHARS < len(a) + len(b) + len(c) and len(d) > 450
+    blocks = [TextBlock((), Rect(20, 100 + 60 * i, 700, 40), t) for i, t in enumerate((a, b, c, d))]
+    ra, rb, rc, rd = sorted(tracker.update(blocks).changed, key=lambda r: r.rect.y)
+
+    job = scanner.draft_pick()
+    assert [s.region_id for s in job.batch] == [ra.region_id, rb.region_id]
+    drafts = [Translation(s.region_id, s.version, "[nháp] " + s.text) for s in job.batch]
+    assert len(scanner.draft_apply(job, drafts, 1.0)) == 2
+    job = scanner.draft_pick()
+    assert [s.region_id for s in job.batch] == [rc.region_id]  # đoạn sau là đoạn dài: dừng
+    scanner.draft_apply(job, [Translation(rc.region_id, rc.version, "[nháp] c")], 1.0)
+    job = scanner.draft_pick()
+    assert job.part is not None and [s.region_id for s in job.batch] == [rd.region_id]
+    assert len(job.batch[0].text) <= CHUNK_CHARS
 
 
 def test_draft_queue_serves_text_showing_nothing_before_ocr_churn(qapp):
