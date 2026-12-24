@@ -95,3 +95,18 @@ def test_japanese_page_with_wide_leading():
         lines.append(OcrLine(text, Rect(80, y, 18 * len(text), 17)))
         y += 36
     assert [len(b.lines) for b in group_lines(lines, reading=True, lang="ja")] == [3, 2]
+
+
+def test_line_cut_by_the_screen_edge_does_not_join_the_paragraph_above():
+    """Trang cuộn: dòng cuối màn hình chỉ thấy nửa trên, khung thấp nên bước dòng tính theo tâm
+    ngắn lại và đoạn mới bị nối vào đoạn trên (web_sim 25/12, đoạn cách nhau 1,5 bước dòng)."""
+    rows = [
+        *NOVEL[:2],
+        ("by the window and counted all the boats at sea.", 0),  # hết đoạn, chạy hết dòng
+        ("Nobody knew what he was waiting for, and nobody", 9),  # bước 35 = 1,35 lần bước dòng
+    ]
+    lines = _lines(rows, step=26)
+    assert len(_texts(lines)) == 2
+    last = lines[-1]
+    lines[-1] = OcrLine(last.text, Rect(last.rect.x, last.rect.y, last.rect.w, 9))
+    assert len(_texts(lines)) == 2

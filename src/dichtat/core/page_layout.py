@@ -119,7 +119,10 @@ class PageLayout:
 
     @staticmethod
     def _step(prev: OcrLine, cur: OcrLine) -> float:
-        """Bước dòng, lấy theo tâm: khung sát nét cao thấp theo chữ có đuôi hay không."""
+        """Bước dòng, lấy theo tâm: khung sát nét cao thấp theo chữ có đuôi hay không. Dòng nằm
+        cắt ngang mép dưới màn hình chỉ thấy nửa trên, tâm bị kéo lên: lấy theo mép trên."""
+        if cur.rect.h < 0.85 * prev.rect.h:
+            return cur.rect.y - prev.rect.y
         return (cur.rect.y + cur.rect.bottom - prev.rect.y - prev.rect.bottom) / 2
 
     @staticmethod
