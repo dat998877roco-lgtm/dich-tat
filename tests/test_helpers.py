@@ -89,3 +89,34 @@ def test_strip_footnotes():
     assert strip_footnotes("游戏（英语：RPG）［1］，是") == "游戏（英语：RPG），是"
     assert strip_footnotes("real-time[12][l.") == "real-time."
     assert strip_footnotes("[1]x") == "[1]x"  # ngay sau là chữ Latinh: không phải chú thích
+
+
+def test_text_color_reads_game_text_colour():
+    """Bản dịch cùng màu chữ game (Master Duel: chữ vàng chanh trên nền tối)."""
+    from dichtat.core.models import Rect
+    from dichtat.render.style import text_color, text_color_for
+
+    def frame_with(fg, bg, stroke=3):
+        f = np.zeros((40, 120, 4), dtype=np.uint8)
+        f[..., :3] = (bg[2], bg[1], bg[0])  # BGRA
+        for x in range(10, 110, 9):  # các nét chữ dọc, viền khử răng cưa nửa màu
+            f[8:32, x : x + stroke, :3] = (fg[2], fg[1], fg[0])
+            mid = [(a + b) // 2 for a, b in zip(fg, bg, strict=True)]
+            f[8:32, x + stroke, :3] = (mid[2], mid[1], mid[0])
+        f[12:14, 10:110, :3] = (fg[2], fg[1], fg[0])
+        return f
+
+    rect = Rect(5, 5, 110, 30)
+    lime, dark = (220, 235, 60), (25, 25, 30)
+    assert text_color(frame_with(lime, dark), rect, dark) == lime
+    black, yellow = (0, 0, 0), (210, 180, 40)
+    assert text_color(frame_with(black, yellow), rect, yellow) == black
+    # Không chắc chắn thì dùng đen/trắng như trước: chữ gần màu nền, vùng quá nhỏ, không có chữ
+    near = (35, 35, 40)
+    assert text_color(frame_with(near, dark), rect, dark) == text_color_for(dark)
+    assert text_color(frame_with(lime, dark), Rect(5, 5, 3, 3), dark) == text_color_for(dark)
+    blank = frame_with(dark, dark)
+    assert text_color(blank, rect, dark) == text_color_for(dark)
+    # Màu đo được không đủ tương phản với nền: đen/trắng
+    grey = (120, 120, 120)
+    assert text_color(frame_with((150, 150, 150), grey), rect, grey) == text_color_for(grey)

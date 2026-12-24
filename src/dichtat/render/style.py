@@ -137,3 +137,43 @@ def background_patch(
 def mean_rgb(patch: np.ndarray) -> tuple[int, int, int]:
     r, g, b = patch.reshape(-1, 3).mean(axis=0)
     return int(r), int(g), int(b)
+
+
+def contrast_ratio(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    la, lb = relative_luminance(a), relative_luminance(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def text_color(frame: np.ndarray, rect: Rect, bg: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Màu chữ thật của chữ gốc trong rect (khung hình BGR/BGRA), để bản dịch cùng màu chữ game.
+
+    Thử Master Duel 24/12: chữ game vàng chanh, bản dịch trắng nên trông lạc. Lấy trung vị các
+    điểm khác màu nền nhiều nhất (tâm nét, bỏ viền khử răng cưa). Không chắc chắn (chữ gần màu
+    nền, vùng quá nhỏ, quá ít hoặc quá nhiều điểm khác nền) hoặc màu đo được không đủ tương
+    phản với nền thì dùng đen/trắng như trước.
+
+    Độ đậm của chữ thì không đo: thử trên chữ dựng sẵn (DejaVu, Liberation, Carlito; thường và
+    đậm, 14-48 px), các cách đo nét chồng lấn nhau giữa chữ thường và chữ đậm, dễ đoán sai.
+    """
+    fallback = text_color_for(bg)
+    h, w = frame.shape[:2]
+    x0, y0 = max(0, rect.x), max(0, rect.y)
+    x1, y1 = min(w, rect.right), min(h, rect.bottom)
+    if x1 - x0 < 4 or y1 - y0 < 6:
+        return fallback
+    patch = frame[y0:y1, x0:x1, :3].astype(np.int16)
+    ref = np.array([bg[2], bg[1], bg[0]], dtype=np.int16)
+    dist = np.abs(patch - ref).sum(axis=2)
+    peak = float(np.percentile(dist, 98))
+    if peak < 90:
+        return fallback
+    ink = dist > max(60.0, 0.5 * peak)
+    if not 0.02 <= float(ink.mean()) <= 0.6:
+        return fallback
+    core = dist >= max(60.0, 0.8 * peak)
+    if int(core.sum()) < 8:
+        return fallback
+    b, g, r = np.median(patch[core], axis=0)
+    fg = (int(r), int(g), int(b))
+    return fg if contrast_ratio(fg, bg) >= 2.0 else fallback

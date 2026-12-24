@@ -26,7 +26,7 @@ from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
-from dichtat.render.style import background_patch, border_color, text_color_for
+from dichtat.render.style import background_patch, border_color, text_color
 from dichtat.storage.db import Database
 
 log = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ def lines_to_result(
     if image is not None:
         for b in groups:
             bg = border_color(image, b.rect)
-            colors.append((bg, text_color_for(bg)))
+            colors.append((bg, text_color(image, b.rect, bg)))
             patches.append(background_patch(image, b.rect))
     return OcrResult(
         "\n\n".join(blocks),

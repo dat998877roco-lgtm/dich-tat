@@ -37,7 +37,7 @@ from dichtat.core.service import TranslationService
 from dichtat.core.tracker import RegionTracker
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
-from dichtat.render.style import background_patch, border_color, text_color_for
+from dichtat.render.style import background_patch, border_color, text_color
 from dichtat.storage.db import Database
 
 log = logging.getLogger("dichtat.window")
@@ -357,7 +357,9 @@ class WindowScanner(QObject):
             bg = border_color(frame, local)
             patch = background_patch(frame, local)
             out.append(
-                RegionView(r.region_id, r.rect, r.translated_text, bg, text_color_for(bg), patch)
+                RegionView(
+                    r.region_id, r.rect, r.translated_text, bg, text_color(frame, local, bg), patch
+                )
             )
         return out
 
