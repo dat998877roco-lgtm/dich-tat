@@ -1,0 +1,142 @@
+"""Đọc lời thoại truyện tranh theo các vùng chữ do bộ dò bong bóng trả về.
+
+Cách làm theo thread nghiên cứu truyện tranh (24/12/2026, doc_truyen_tranh.py, đo trên
+Pepper&Carrot CC BY 4.0): OCR cả màn hình một lần, gom dòng theo từng vùng chữ (mỗi vùng là một lời
+thoại, không dính sang bong bóng bên cạnh), chỉ đọc lại ở ảnh phóng 2 lần vùng nào đáng ngờ (dòng
+tin cậy thấp, hoặc chữ lấp chưa tới 60% chiều cao vùng: chữ Hàn sít dòng hay bị OCR gộp hai dòng
+làm một). Chữ dọc (Nhật, Trung phồn thể) ghép cột phải trước; chữ ngang ghép hàng trên xuống.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from dichtat.core.grouping import join_vertical
+from dichtat.core.models import OcrLine, Rect, TextBlock
+
+ZOOM = 2.0
+MIN_CONFIDENCE = 0.9
+MARGIN = 8  # dòng có tâm nằm trong vùng nới chừng này điểm ảnh thì thuộc vùng
+CROP_PAD = 10
+NO_SPACE_LANGS = ("zh", "ja")
+
+
+@dataclass(frozen=True, slots=True)
+class ComicBox:
+    """Một vùng chữ (một lời thoại) theo toạ độ ảnh."""
+
+    rect: Rect
+    score: float
+    in_bubble: bool
+
+
+def join_horizontal(lines: Sequence[OcrLine], sep: str = " ") -> str:
+    """Ghép các dòng ngang của MỘT lời thoại: mẩu cùng hàng trái sang phải, hàng trên xuống."""
+    rows: list[tuple[float, float, list[OcrLine]]] = []  # tâm, chiều cao, các mẩu
+    items = sorted((ln for ln in lines if ln.text.strip()), key=lambda ln: ln.rect.center_y)
+    for ln in items:
+        cy, h = ln.rect.center_y, ln.rect.h
+        if rows and abs(cy - rows[-1][0]) < 0.5 * min(h, rows[-1][1]):
+            rows[-1][2].append(ln)
+        else:
+            rows.append((cy, h, [ln]))
+    return sep.join(
+        ln.text.strip() for _, _, row in rows for ln in sorted(row, key=lambda ln: ln.rect.x)
+    )
+
+
+def is_vertical(lines: Sequence[OcrLine]) -> bool:
+    """Phần lớn chữ nằm trong các cột dọc (truyện Nhật, một số truyện Trung phồn thể)."""
+    long = [ln for ln in lines if len(ln.text.strip()) >= 2]
+    total = sum(len(ln.text) for ln in long)
+    tall = sum(len(ln.text) for ln in long if ln.rect.h > 1.3 * ln.rect.w)
+    return total > 0 and tall > 0.5 * total
+
+
+def _strength(lines: Sequence[OcrLine]) -> float:
+    return sum(ln.confidence * len(ln.text.strip()) for ln in lines)
+
+
+def _doubtful(rect: Rect, lines: Sequence[OcrLine], min_confidence: float) -> bool:
+    if not lines or min(ln.confidence for ln in lines) < min_confidence:
+        return True
+    if is_vertical(lines):
+        return False
+    return sum(ln.rect.h for ln in lines) < 0.6 * rect.h
+
+
+def _zoom(image: np.ndarray, factor: float) -> np.ndarray:
+    try:
+        import cv2
+
+        return cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
+    except ImportError:  # không có opencv: phóng bằng lặp điểm ảnh (kém nét hơn chút)
+        k = max(1, round(factor))
+        return np.repeat(np.repeat(image, k, axis=0), k, axis=1)
+
+
+def _inside(line: OcrLine, rect: Rect, margin: int) -> bool:
+    cx, cy = line.rect.x + line.rect.w / 2, line.rect.center_y
+    return (
+        rect.x - margin <= cx <= rect.right + margin
+        and rect.y - margin <= cy <= rect.bottom + margin
+    )
+
+
+def read_comic(
+    image: np.ndarray,
+    boxes: Sequence[ComicBox],
+    recognize: Callable[[np.ndarray], Sequence[OcrLine]],
+    lang: str | None,
+    zoom: float = ZOOM,
+    min_confidence: float = MIN_CONFIDENCE,
+) -> list[TextBlock]:
+    """Đọc các lời thoại trên `image` (toạ độ ảnh). `recognize(ảnh)` trả các dòng theo toạ độ
+    của ảnh đưa vào. Chữ nằm ngoài mọi vùng (thanh trang web, menu) không có trong kết quả."""
+    if not boxes:
+        return []
+    h, w = image.shape[:2]
+    everything = list(recognize(image))
+    taken: set[int] = set()
+    sep = "" if (lang or "").split("-")[0].lower() in NO_SPACE_LANGS else " "
+    out: list[TextBlock] = []
+    # Vùng nhỏ trước: dòng nằm ở chỗ hai vùng chồng nhau thuộc về vùng sát nó hơn.
+    for box in sorted(boxes, key=lambda b: b.rect.area):
+        rect = box.rect
+        mine = []
+        for i, ln in enumerate(everything):
+            if i not in taken and _inside(ln, rect, MARGIN):
+                taken.add(i)
+                mine.append(ln)
+        if _doubtful(rect, mine, min_confidence):
+            left, top = max(0, rect.x - CROP_PAD), max(0, rect.y - CROP_PAD)
+            crop = image[top : min(h, rect.bottom + CROP_PAD), left : min(w, rect.right + CROP_PAD)]
+            again: list[OcrLine] = []
+            if crop.size:
+                for ln in recognize(_zoom(crop, zoom)):
+                    r = ln.rect
+                    again.append(
+                        OcrLine(
+                            ln.text,
+                            Rect(
+                                int(r.x / zoom) + left,
+                                int(r.y / zoom) + top,
+                                max(1, round(r.w / zoom)),
+                                max(1, round(r.h / zoom)),
+                            ),
+                            ln.confidence,
+                            ln.lang,
+                        )
+                    )
+            if again and _strength(again) >= 0.95 * _strength(mine):
+                mine = again
+        if not mine:
+            continue
+        text = join_vertical(mine) if is_vertical(mine) else join_horizontal(mine, sep)
+        if text.strip():
+            out.append(TextBlock(tuple(mine), rect, text, mine[0].lang))
+    out.sort(key=lambda b: (b.rect.y, b.rect.x))
+    return out

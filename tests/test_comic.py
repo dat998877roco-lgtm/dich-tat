@@ -1,0 +1,234 @@
+"""Chế độ truyện tranh: gom chữ theo vùng lời thoại do bộ dò trả về (ý tưởng và số đo của thread
+nghiên cứu 24/12, Pepper&Carrot)."""
+
+import hashlib
+
+import numpy as np
+import pytest
+
+from dichtat.core.comic import ComicBox, join_horizontal, read_comic
+from dichtat.core.grouping import group_lines
+from dichtat.core.models import OcrLine, Rect, TranslationContext
+from dichtat.core.pipeline import ScreenPipeline
+from dichtat.core.service import TranslationService
+from dichtat.engines.detect.comic import (
+    ComicDetectorProvider,
+    boxes_from_output,
+    install_model,
+)
+from dichtat.engines.translate.mock import MockTranslator
+from tests.conftest import FakeOcr, blank, paint
+
+
+def box(x, y, w, h, in_bubble=True):
+    return ComicBox(Rect(x, y, w, h), 0.9, in_bubble)
+
+
+def line(text, x, y, w, h=20, conf=0.98):
+    return OcrLine(text, Rect(x, y, w, h), conf)
+
+
+def test_adjacent_bubbles_stay_separate_and_text_outside_is_dropped():
+    """Hai bong bóng sát nhau: gom theo khoảng cách thì dính lời hai nhân vật (app cũ sai 11-17
+    câu ở truyện Trung); gom theo vùng dò được thì mỗi bong bóng một khối."""
+    lines = [
+        line("Where are you", 100, 100, 120),
+        line("going?", 120, 122, 80),
+        line("To the market,", 100, 150, 130),  # bong bóng bên dưới, sát ngay
+        line("of course.", 110, 172, 100),
+        line("Chapter 12 - Next page", 0, 0, 300),  # thanh trang web, ngoài mọi bong bóng
+    ]
+    merged = group_lines(lines[:4])
+    assert len(merged) == 1  # cách cũ: dính làm một
+    blocks = read_comic(
+        np.zeros((300, 400, 4), np.uint8),
+        [box(90, 95, 150, 50), box(90, 146, 150, 50)],
+        lambda img: lines,
+        "en",
+    )
+    assert [b.text for b in blocks] == ["Where are you going?", "To the market, of course."]
+    assert blocks[0].rect == Rect(90, 95, 150, 50)
+
+
+def test_vertical_japanese_reads_right_column_first_and_chinese_has_no_spaces():
+    cols = [line("学校に", 100, 100, 22, 70), line("早く", 130, 100, 22, 50)]
+    blocks = read_comic(
+        np.zeros((300, 300, 4), np.uint8), [box(95, 95, 60, 80)], lambda i: cols, "ja"
+    )
+    assert [b.text for b in blocks] == ["早く学校に"]
+    rows = [line("你好，", 100, 100, 60), line("朋友。", 100, 122, 60)]
+    blocks = read_comic(
+        np.zeros((300, 300, 4), np.uint8), [box(95, 95, 80, 50)], lambda i: rows, "zh"
+    )
+    assert [b.text for b in blocks] == ["你好，朋友。"]
+
+
+def test_doubtful_bubble_is_read_again_zoomed_and_better_reading_wins():
+    """Chữ Hàn sít dòng: lần đọc cả màn hình gộp hai dòng làm một (chữ vô nghĩa, tin cậy thấp);
+    đọc lại vùng đó ở ảnh phóng 2 lần ra hai dòng đúng (thread nghiên cứu: 46 -> 90/108 câu)."""
+    image = np.zeros((400, 400, 4), np.uint8)
+    calls = []
+
+    def recognize(img):
+        calls.append(img.shape[:2])
+        if img.shape[:2] == (400, 400):
+            return [line("뭐야이건정말", 100, 100, 120, 30, conf=0.55)]
+        # ảnh phóng: vùng (90..250, 90..170) nới 10 điểm ảnh, phóng 2 lần
+        return [line("뭐야 이건", 40, 40, 200, 36), line("정말?", 40, 90, 120, 36)]
+
+    blocks = read_comic(image, [box(100, 100, 140, 60)], recognize, "ko")
+    assert len(calls) == 2 and calls[1] == ((60 + 20) * 2, (140 + 20) * 2)
+    assert [b.text for b in blocks] == ["뭐야 이건 정말?"]
+    # toạ độ đổi về ảnh gốc
+    assert blocks[0].lines[0].rect == Rect(90 + 20, 90 + 20, 100, 18)
+    # Lần đọc lại tệ hơn thì giữ lần đầu
+    blocks = read_comic(
+        image,
+        [box(100, 100, 140, 60)],
+        lambda img: (
+            [line("뭐야이건정말", 100, 100, 120, 30, conf=0.55)]
+            if img.shape[:2] == (400, 400)
+            else []
+        ),
+        "ko",
+    )
+    assert [b.text for b in blocks] == ["뭐야이건정말"]
+
+
+def test_join_horizontal_orders_fragments_in_a_row():
+    parts = [line("world", 160, 100, 60), line("Hello", 100, 102, 50), line("again", 100, 130, 60)]
+    assert join_horizontal(parts) == "Hello world again"
+
+
+def test_model_output_filters_bubbles_low_scores_and_duplicates():
+    labels = np.array([1, 0, 2, 1, 1])
+    boxes = np.array(
+        [
+            [10, 10, 110, 60],  # chữ trong bong bóng
+            [0, 0, 200, 200],  # bong bóng: bỏ
+            [300, 20, 380, 50],  # chữ ngoài bong bóng
+            [12, 12, 108, 58],  # trùng khung đầu: bỏ
+            [500, 500, 600, 600],  # điểm thấp: bỏ
+        ],
+        np.float32,
+    )
+    scores = np.array([0.95, 0.99, 0.8, 0.7, 0.2], np.float32)
+    out = boxes_from_output(labels, boxes, scores, 400, 300)
+    assert [(b.rect, b.in_bubble) for b in out] == [
+        (Rect(10, 10, 100, 50), True),
+        (Rect(300, 20, 80, 30), False),
+    ]
+
+
+def test_install_model_checks_sha_and_leaves_nothing_behind(tmp_path):
+    data = b"onnx model bytes"
+    target = tmp_path / "models" / "comic" / "detector.onnx"
+
+    def fetch(url, dest):
+        dest.write_bytes(data)
+
+    install_model(
+        target, url="https://x/detector.onnx", sha256=hashlib.sha256(data).hexdigest(), fetch=fetch
+    )
+    assert target.read_bytes() == data
+    target.unlink()
+    with pytest.raises(OSError, match="sai mã"):
+        install_model(target, url="u", sha256="0" * 64, fetch=fetch)
+    assert list(target.parent.iterdir()) == []
+
+
+def test_provider_downloads_in_background_then_gives_detector(tmp_path):
+    import threading
+
+    target = tmp_path / "detector.onnx"
+    gate = threading.Event()
+    status = []
+
+    def installer(path):
+        gate.wait(2)
+        path.write_bytes(b"x")
+
+    made = []
+    prov = ComicDetectorProvider(
+        target,
+        on_status=lambda text, serious: status.append(text),
+        installer=installer,
+        factory=lambda p: made.append(p) or "detector",
+    )
+    assert prov.get() is None  # đang tải: luồng quét không đứng chờ
+    assert prov.get() is None
+    gate.set()
+    prov._thread.join(2)
+    assert prov.get() == "detector" and made == [target]
+    assert any("168 MB" in s for s in status)
+
+    # Tải lỗi: báo, rồi chỉ thử lại sau một lúc
+    now = [0.0]
+    tries = []
+
+    def broken(path):
+        tries.append(now[0])
+        raise OSError("mất mạng")
+
+    prov = ComicDetectorProvider(
+        tmp_path / "other.onnx", on_status=lambda *a: None, installer=broken, clock=lambda: now[0]
+    )
+    assert prov.get() is None
+    prov._thread.join(2)
+    now[0] = 30.0
+    assert prov.get() is None and len(tries) == 1
+    now[0] = 500.0
+    prov.get()
+    prov._thread.join(2)
+    assert len(tries) == 2
+
+
+class FakeDetector:
+    def __init__(self, boxes):
+        self.boxes = boxes
+        self.calls = 0
+
+    def detect(self, image):
+        self.calls += 1
+        return list(self.boxes)
+
+
+ORIGIN = Rect(1000, 500, 320, 200)
+
+
+def test_pipeline_comic_mode_reads_bubbles_only_when_page_is_still(db):
+    frame = blank()
+    paint(frame, Rect(20, 20, 120, 40))
+    paint(frame, Rect(20, 64, 120, 40))
+    ocr = FakeOcr(
+        [
+            ("Hello there,", Rect(24, 22, 110, 18)),
+            ("friend.", Rect(24, 41, 60, 18)),
+            ("Who are", Rect(24, 66, 80, 18)),
+            ("you?", Rect(24, 85, 50, 18)),
+        ]
+    )
+    ocr.frame = frame
+    det = FakeDetector([box(20, 20, 120, 40), box(20, 64, 120, 40)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db), follow_scroll=True)
+    pipe.comic = det
+    first = pipe.scan(frame, ORIGIN)  # khung đầu: coi như đang đổi, chưa đọc
+    assert first.segments == [] and det.calls == 0
+    second = pipe.scan(frame, ORIGIN)
+    assert det.calls == 1
+    assert [s.text for s in second.segments] == ["Hello there, friend.", "Who are you?"]
+    rects = sorted((r.rect for r in pipe.tracker.regions()), key=lambda r: (r.y, r.x))
+    assert rects == [Rect(1020, 520, 120, 40), Rect(1020, 564, 120, 40)]
+    pipe.translate(second.segments, TranslationContext())
+    again = pipe.scan(frame, ORIGIN)  # vẫn đứng yên: không dò lại
+    assert again.segments == [] and det.calls == 1
+    # Trang đổi hẳn (chuyển trang): đợi đứng yên rồi mới dò lại
+    frame2 = blank()
+    paint(frame2, Rect(20, 120, 200, 40))
+    ocr.frame, ocr.lines = frame2, [("Next page text.", Rect(24, 124, 150, 18))]
+    det.boxes = [box(20, 120, 200, 40)]
+    pipe.scan(frame2, ORIGIN)
+    assert det.calls == 1
+    res = pipe.scan(frame2, ORIGIN)
+    assert det.calls == 2 and [s.text for s in res.segments] == ["Next page text."]
+    assert [r.source_text for r in pipe.tracker.regions()] == ["Next page text."]

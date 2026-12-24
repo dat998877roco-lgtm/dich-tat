@@ -61,6 +61,9 @@ class Settings:
     # Đọc web tiếng Anh: hiện ngay bản nháp của model dịch Firefox (chạy trên máy, tải ~32 MB lần
     # đầu), bản dịch của bộ dịch chính thay vào khi trang đứng yên.
     fast_draft: bool = True
+    # Truyện tranh (đọc web, vùng chọn): dò từng bong bóng thoại rồi mới đọc chữ, khi trang đứng
+    # yên. Tải model 168 MB lần đầu bật.
+    comic_mode: bool = False
     voice_show_original: bool = True  # phụ đề hiện cả câu gốc (nhỏ, mờ) phía trên bản dịch
     voice_font_px: int = 26
     subtitle_position: str = "bottom"  # "bottom" | "top"

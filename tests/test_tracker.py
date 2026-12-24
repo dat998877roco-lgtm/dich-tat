@@ -339,3 +339,38 @@ def test_long_paragraph_read_again_elsewhere_keeps_its_region_and_translation():
     other = "My dearest Lizzy will, I am sure, be incapable of triumphing in her better judgement"
     res = t.update([block(other, Rect(0, 600, 900, 64))], scanned_areas=[Rect(0, 590, 900, 80)])
     assert len(res.changed) == 1 and t.get(rid).rect.y == 304
+
+
+def test_doubtful_region_is_not_kept_by_a_fragment_of_itself():
+    """Trang vừa cuộn mà đoạn dài không dời theo được: phần còn thấy của chính đoạn đó (một mảnh
+    chữ của nó) nằm trong khung cũ. Trước đây luật "mảnh của vùng đã có thì giữ vùng" giữ nguyên
+    đoạn cũ ở chỗ cũ (kẹt 5,7 s). Vùng đáng ngờ thì không giữ, OCR không thấy lại thì bỏ."""
+    para = "It was a truth universally acknowledged that a single man in possession of a fortune"
+    t = RegionTracker()
+    rid = t.update([block(para, Rect(0, 3, 900, 220))]).changed[0].region_id
+    piece = block("a single man in possession of a fortune", Rect(0, 46, 900, 41))
+    res = t.update([piece], doubtful={rid})
+    assert rid in res.removed and [r.source_text for r in res.changed] == [piece.text]
+    # Không đáng ngờ (game: OCR lúc tách lúc gộp) thì vẫn giữ như cũ
+    t2 = RegionTracker()
+    rid2 = t2.update([block(para, Rect(0, 3, 900, 220))]).changed[0].region_id
+    res = t2.update([piece])
+    assert res.changed == () and [r.region_id for r in t2.regions()] == [rid2]
+
+
+def test_coverage_counts_height_of_lines_inside_the_region():
+    """Đoạn cũ cao 220 bị hai đoạn mới phủ 41 + 73 điểm ảnh chiều cao (52%) nhưng dòng cuối các
+    đoạn ngắn nên diện tích chưa tới một nửa: vẫn là chữ khác phủ quá nửa."""
+    from dichtat.core.tracker import Presence
+
+    t = RegionTracker(max_missed_frames=5)
+    oid = t.update([block("Old paragraph that scrolled away long ago", Rect(0, 3, 900, 220))])
+    oid = oid.changed[0].region_id
+    res = t.update(
+        [
+            block("A heading line here", Rect(0, 46, 500, 41)),
+            block("Another paragraph begins at this point", Rect(0, 150, 600, 152)),
+        ],
+        presence=lambda r: Presence.SAME,
+    )
+    assert oid in res.removed

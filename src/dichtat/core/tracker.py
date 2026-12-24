@@ -23,7 +23,7 @@ from __future__ import annotations
 import difflib
 import math
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -112,15 +112,28 @@ def holds_text(big: str, small: str) -> bool:
 
 
 def covered_by_other_text(region: TextRegion, blocks: Iterable[tuple[Rect, str]]) -> float:
-    """Phần diện tích vùng bị các khối chữ KHÁC phủ (cộng dồn, tối đa 1.0). Khối có chứa chữ
-    của vùng (OCR gộp hai nút gần nhau thành một khối) không tính."""
+    """Phần vùng bị các khối chữ KHÁC phủ: theo diện tích cộng dồn, hoặc theo chiều cao (hợp các
+    dải dòng của khối nằm trong bề ngang vùng; dòng cuối đoạn ngắn làm diện tích nhỏ đi dù chữ đã
+    phủ kín chiều cao). Khối có chứa chữ của vùng (OCR gộp hai nút gần nhau) không tính."""
     own = loose_key(region.source_text)
+    rr = region.rect
     total = 0
+    spans: list[tuple[int, int]] = []
     for rect, key in blocks:
-        inter = region.rect.intersection(rect)
-        if inter is not None and not holds_text(key, own):
-            total += inter.area
-    return min(1.0, total / max(1, region.rect.area))
+        inter = rr.intersection(rect)
+        if inter is None or holds_text(key, own):
+            continue
+        total += inter.area
+        if inter.w >= 0.5 * min(rect.w, rr.w):
+            spans.append((inter.y, inter.bottom))
+    rows = 0
+    end = rr.y
+    for top, bottom in sorted(spans):
+        top = max(top, end)
+        if bottom > top:
+            rows += bottom - top
+            end = bottom
+    return min(1.0, max(total / max(1, rr.area), rows / max(1, rr.h)))
 
 
 def overlap(a: Rect, b: Rect) -> float:
@@ -203,6 +216,7 @@ class RegionTracker:
         blocks: Iterable[TextBlock],
         scanned_areas: Sequence[Rect] | None = None,
         presence: Callable[[TextRegion], Presence] | None = None,
+        doubtful: Collection[int] = (),
     ) -> TrackerUpdate:
         """Ghép khối mới với vùng cũ.
 
@@ -210,6 +224,8 @@ class RegionTracker:
         cũ chạm vào các phần đó mới bị coi là vắng mặt. Vùng ở chỗ khác giữ nguyên.
         None = đã quét toàn bộ.
         `presence`: xem ảnh tại chỗ một vùng cũ mà OCR không thấy (None = không xem).
+        `doubtful`: vùng không chắc còn ở chỗ cũ (trang vừa cuộn mà vùng không dời theo được):
+        không được giữ lại nhờ khối mới "là một mảnh" của nó, OCR không thấy lại thì bỏ.
         """
         blocks = list(blocks)
         read = [(b.rect, loose_key(b.text)) for b in blocks if normalize_text(b.text)]
@@ -226,7 +242,7 @@ class RegionTracker:
                     continue
                 region = self._best_match(block.rect, candidates, matched)
                 if region is None:
-                    kept = self._regroup(block, candidates, removed_now, matched)
+                    kept = self._regroup(block, candidates, removed_now, matched, doubtful)
                     if kept is not None:
                         # OCR lúc gộp lúc tách các dòng gần nhau: khối này chỉ là các vùng đã có
                         # gộp lại, hoặc một mảnh của vùng đã có. Giữ nguyên các vùng cũ.
@@ -270,6 +286,10 @@ class RegionTracker:
             removed: list[int] = list(removed_now)
             for region in candidates:
                 if region.region_id in matched or region.region_id in removed_now:
+                    continue
+                if region.region_id in doubtful:
+                    del self._regions[region.region_id]
+                    removed.append(region.region_id)
                     continue
                 if scanned_areas is not None and not any(
                     area.intersection(region.rect) is not None for area in scanned_areas
@@ -332,6 +352,7 @@ class RegionTracker:
         candidates: list[TextRegion],
         removed_now: list[int],
         matched: set[int],
+        doubtful: Collection[int] = (),
     ) -> list[TextRegion] | None:
         """Khối mới không ghép được theo độ chồng: xem nó có đè lên các vùng đã có không.
 
@@ -349,6 +370,7 @@ class RegionTracker:
             for r in candidates
             if r.region_id in self._regions
             and r.region_id not in removed_now
+            and r.region_id not in doubtful
             and overlap(r.rect, block.rect) >= 0.5
         ]
         if not hits:

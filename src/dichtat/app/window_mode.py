@@ -34,7 +34,7 @@ from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
 from dichtat.core.chunks import LONG_TEXT_CHARS, split_chunks
 from dichtat.core.models import OcrLine, Rect, Segment, Translation, TranslationContext
-from dichtat.core.pipeline import ScreenPipeline
+from dichtat.core.pipeline import ComicDetector, ScreenPipeline
 from dichtat.core.service import TranslationService
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
@@ -447,6 +447,27 @@ def cover_pad(h: int) -> int:
     return min(6, max(3, round(0.12 * h)))
 
 
+def separate_stacked(rects: list[Rect], max_ratio: float = 0.4) -> list[Rect]:
+    """Hai khung chồng nhau một chút theo chiều dọc (hai đoạn văn liền nhau mà OCR ôm trùng một
+    dòng, laptop 24/12: chồng 18 điểm ảnh suốt 10 giây) thì cắt đáy khung trên tới đỉnh khung
+    dưới, để hai bản dịch không vẽ đè lên nhau. Chồng nhiều hơn max_ratio chiều cao khung thấp
+    hơn thì để drop_overlapping xét."""
+    out = list(rects)
+    order = sorted(range(len(out)), key=lambda i: out[i].y)
+    for a_pos, i in enumerate(order):
+        for j in order[a_pos + 1 :]:
+            a, b = out[i], out[j]
+            if b.y >= a.bottom:
+                continue
+            x_overlap = min(a.right, b.right) - max(a.x, b.x)
+            depth = a.bottom - b.y
+            if x_overlap < 0.5 * min(a.w, b.w) or b.y <= a.y:
+                continue
+            if depth <= max_ratio * min(a.h, b.h) and b.y - a.y >= 0.5 * a.h:
+                out[i] = Rect(a.x, a.y, a.w, b.y - a.y)
+    return out
+
+
 def drop_overlapping(views: list[RegionView]) -> list[RegionView]:
     """Không vẽ hai bản dịch chồng lên nhau: khung nằm phần lớn (từ một nửa) trong một khung
     lớn hơn đã vẽ thì bỏ. Lưới an toàn khi OCR lúc gộp lúc tách dòng để lại hai vùng chồng nhau."""
@@ -481,12 +502,15 @@ class WindowScanner(QObject):
         max_attempts: int = 2,
         clock: Callable[[], float] = time.monotonic,
         draft_factory: Callable[[str], Translator | None] | None = None,
+        comic_provider: Callable[[], ComicDetector | None] | None = None,
     ) -> None:
-        """draft_factory(lang): bộ dịch nhanh cho bản nháp khi đọc trang (None: không có/tắt)."""
+        """draft_factory(lang): bộ dịch nhanh cho bản nháp khi đọc trang (None: không có/tắt).
+        comic_provider(): bộ dò bong bóng thoại khi đọc trang (None: tắt hoặc model đang tải)."""
         super().__init__()
         self._ocr_factory = ocr_factory
         self._translator_factory = translator_factory
         self._draft_factory = draft_factory
+        self._comic_provider = comic_provider
         self._db_factory = db_factory
         self._grab_factory = grab_factory
         self._api_given = window_api
@@ -647,6 +671,7 @@ class WindowScanner(QObject):
             return []
         out = []
         keep: dict[int, tuple] = {}
+        shown = []
         for r in self._tracker.regions():
             text = r.display_text
             if not text:
@@ -655,18 +680,21 @@ class WindowScanner(QObject):
                 # Bản dịch y như chữ gốc (tên riêng, chữ cách điệu OCR đọc ra chữ vô nghĩa như
                 # 'IDI-JEL' cho logo DUEL): để nguyên chữ gốc, vẽ đè chỉ làm xấu đi.
                 continue
-            pad = cover_pad(r.rect.h)
-            key = (r.version, r.rect, origin)
+            shown.append((r, text))
+        rects = separate_stacked([r.rect for r, _ in shown])
+        for (r, text), rect in zip(shown, rects, strict=True):
+            pad = cover_pad(rect.h)
+            key = (r.version, rect, origin)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
                 bg, fg, patch = cached[1]
             else:
-                local = r.rect.offset(-origin.x, -origin.y)
+                local = rect.offset(-origin.x, -origin.y)
                 bg = border_color(frame, local)
                 fg = text_color(frame, local, bg)
                 patch = background_patch(frame, local, inflate=pad)
             keep[r.region_id] = (key, (bg, fg, patch))
-            out.append(RegionView(r.region_id, r.rect, text, bg, fg, patch, pad))
+            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad))
         self._looks = keep
         return drop_overlapping(out)
 
@@ -709,6 +737,8 @@ class WindowScanner(QObject):
                     if not full and self._quick_once(pipeline, grabber, hwnd, rect, wake):
                         full = True
                     if full:
+                        if self.follow_scroll and self._comic_provider is not None:
+                            pipeline.comic = self._comic_detector()
                         self._scan_once(pipeline, grabber, hwnd, rect, last_rect, wake)
                         last_full = t0
                     last_rect = rect
@@ -723,6 +753,13 @@ class WindowScanner(QObject):
                         res.close()
                     except Exception:  # noqa: BLE001
                         log.exception("Đóng tài nguyên quét lỗi")
+
+    def _comic_detector(self) -> ComicDetector | None:
+        try:
+            return self._comic_provider() if self._comic_provider is not None else None
+        except Exception:  # noqa: BLE001 - bộ dò lỗi thì đọc như trang thường
+            log.exception("Không lấy được bộ dò bong bóng thoại")
+            return None
 
     def _covered(self, hwnd: int, rect: Rect) -> list[Rect]:
         """Phần cửa sổ game đang bị cửa sổ khác che. Lỗi khi hỏi Windows thì coi như không che."""
@@ -774,7 +811,7 @@ class WindowScanner(QObject):
         frame, origin, covered = grabbed
         removed = pipeline.quick_check(frame, origin, hidden=covered)
         moved = list(pipeline.last_moved)
-        if moved:
+        if moved or pipeline.last_dy:
             self._saw_scroll(self._clock())
         if not removed and not moved:
             return False
@@ -808,7 +845,7 @@ class WindowScanner(QObject):
             dropped = pipeline.reset()
         res = pipeline.scan(frame, origin, hidden=covered)
         now = self._clock()
-        if pipeline.last_moved:
+        if pipeline.last_moved or pipeline.last_dy:
             self._saw_scroll(now)
         with self._lock:
             self._frame, self._origin = frame, origin

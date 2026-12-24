@@ -16,12 +16,22 @@ import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Protocol
 
 import numpy as np
 
+from dichtat.core.comic import ComicBox, read_comic
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines
-from dichtat.core.models import OcrLine, Rect, Segment, TextRegion, Translation, TranslationContext
+from dichtat.core.models import (
+    OcrLine,
+    Rect,
+    Segment,
+    TextBlock,
+    TextRegion,
+    Translation,
+    TranslationContext,
+)
 from dichtat.core.scroll import STEP as SCROLL_STEP
 from dichtat.core.scroll import estimate_scroll, gray_small
 from dichtat.core.service import TranslationService
@@ -81,6 +91,15 @@ def default_priority(region: TextRegion) -> tuple[int, int]:
     return (-len(region.source_text), region.rect.y)
 
 
+# Chế độ truyện tranh: khung hình đổi ít hơn chừng này phần diện tích (ảnh động quảng cáo, nút
+# nhấp nháy) vẫn coi là trang đứng yên để đọc.
+COMIC_STILL_AREA = 0.015
+
+
+class ComicDetector(Protocol):
+    def detect(self, image: np.ndarray) -> list[ComicBox]: ...
+
+
 class ScreenPipeline:
     def __init__(
         self,
@@ -114,7 +133,11 @@ class ScreenPipeline:
         # cũ được coi là "vẫn còn" rồi nằm đè lên trang đã cuộn đi: laptop 24/12, 7 giây).
         self._doubt: set[int] = set()
         self.last_moved: list[int] = []
+        self.last_dy = 0  # độ cuộn thấy ở lần gọi gần nhất (0: không cuộn), kể cả khi chưa có vùng
         self.scrolls = 0
+        # Chế độ truyện tranh: dò vùng lời thoại rồi gom chữ theo vùng, chỉ khi trang đứng yên.
+        self.comic: ComicDetector | None = None
+        self._comic_dirty = True
 
     def reset(self) -> list[int]:
         """Quên khung trước và mọi vùng (khi đổi cửa sổ hoặc tắt chế độ)."""
@@ -123,6 +146,7 @@ class ScreenPipeline:
         self._scroll_gray = None
         self._force = []
         self._doubt.clear()
+        self._comic_dirty = True
         self.last_moved = []
         return self.tracker.clear()
 
@@ -132,17 +156,21 @@ class ScreenPipeline:
         kiểm tra thường quyết định (biến mất thì xoá). Trả về id vùng đã cuộn ra khỏi khung
         (đã xoá)."""
         self.last_moved = []
+        self.last_dy = 0
         if not self.follow_scroll:
             return []
         gray = gray_small(frame)
         prev, prev_origin = self._scroll_gray, self._scroll_origin
         self._scroll_gray, self._scroll_origin = gray, origin
-        if prev is None or prev_origin != origin or not self.tracker.regions():
+        if prev is None or prev_origin != origin:
             return []
         d = estimate_scroll(prev, gray)
         if not d:
             return []
         dy = -d * SCROLL_STEP  # chữ chạy lên d hàng ảnh thu nhỏ: khung đi lên d*STEP điểm ảnh
+        self.last_dy = dy
+        if not self.tracker.regions():
+            return []
         h, w = frame.shape[:2]
         moved: list[int] = []
         out: list[int] = []
@@ -162,11 +190,12 @@ class ScreenPipeline:
                 continue
             target = local.offset(0, dy)
             if target.y < 0 or target.bottom > h:
-                if local.y + dy + local.h <= 0 or local.y + dy >= h:
-                    out.append(region.region_id)  # cuộn ra khỏi khung hẳn
-                elif (part := local.intersection(frame_rect)) is not None:
-                    recheck.append(part)  # còn một phần trong khung: đọc lại chỗ đó
-                    doubt.add(region.region_id)
+                # Cuộn ra khỏi khung, hẳn hay một phần: bỏ vùng. Phần còn thấy được đọc lại thành
+                # vùng mới (bản dịch cả đoạn không còn khớp phần chữ còn lại; laptop 24/12: đoạn
+                # 1.711 ký tự vắt qua mép trên nằm đè lên đoạn mới gần 6 giây).
+                out.append(region.region_id)
+                if (part := target.intersection(frame_rect)) is not None:
+                    recheck.append(part)
                 continue
             here = region_signature(frame, target)
             stay = region_signature(frame, local)
@@ -270,6 +299,8 @@ class ScreenPipeline:
         )
         self._prev = frame
         h, w = frame.shape[:2]
+        if self.comic is not None:
+            return self._scan_comic(frame, origin, hidden, hidden_gone, areas, t0)
         if self._force:  # dải mới lộ ra sau khi cuộn
             areas.extend(self._force)
             self._force = []
@@ -302,14 +333,24 @@ class ScreenPipeline:
             blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
         screen_areas = [a.offset(origin.x, origin.y) for a in areas]
         presence = self._presence(frame, origin)
-        if self._doubt:
-            doubt, look = set(self._doubt), presence
-            self._doubt.clear()
+        update = self.tracker.update(
+            blocks, scanned_areas=screen_areas, presence=presence, doubtful=self._take_doubt()
+        )
+        segments = self._after_update(update, frame, origin)
+        t3 = time.perf_counter()
+        return ScanResult(
+            segments,
+            (*hidden_gone, *update.removed),
+            areas,
+            {"diff": (t1 - t0) * 1000, "ocr": (t2 - t1) * 1000, "track": (t3 - t2) * 1000},
+        )
 
-            def presence(region: TextRegion) -> Presence:
-                return Presence.GONE if region.region_id in doubt else look(region)
+    def _take_doubt(self) -> set[int]:
+        """Vùng không dời theo được ở lần cuộn vừa rồi (tracker bỏ nếu OCR không thấy lại)."""
+        doubt, self._doubt = self._doubt, set()
+        return doubt
 
-        update = self.tracker.update(blocks, scanned_areas=screen_areas, presence=presence)
+    def _after_update(self, update, frame: np.ndarray, origin: Rect) -> list[Segment]:  # noqa: ANN001
         for rid in update.removed:
             self._sigs.pop(rid, None)
         for rid in update.seen:
@@ -322,13 +363,66 @@ class ScreenPipeline:
             else:
                 self._sigs[rid] = sig
         changed = sorted(update.changed, key=self._priority)
-        segments = [Segment(r.region_id, r.version, r.source_text, r.kind) for r in changed]
+        return [Segment(r.region_id, r.version, r.source_text, r.kind) for r in changed]
+
+    def _scan_comic(
+        self,
+        frame: np.ndarray,
+        origin: Rect,
+        hidden: Sequence[Rect],
+        hidden_gone: list[int],
+        areas: list[Rect],
+        t0: float,
+    ) -> ScanResult:
+        """Chế độ truyện tranh: lúc trang đang cuộn/đổi thì chỉ dời và xoá bản dịch cũ (đã làm ở
+        _follow_scroll); trang đứng yên qua một lần quét thì dò vùng lời thoại, OCR cả khung một
+        lần và gom chữ theo từng vùng (dò khoảng 0,5 s, đọc 1-2 s mỗi màn hình)."""
+        h, w = frame.shape[:2]
+        if self._force:
+            areas = [*areas, *self._force]
+            self._force = []
+        moving = sum(a.area for a in areas) > COMIC_STILL_AREA * max(1, w * h)
+        t1 = time.perf_counter()
+        if moving or not self._comic_dirty:
+            if moving:
+                self._comic_dirty = True
+            return ScanResult([], tuple(hidden_gone), [], {"diff": (t1 - t0) * 1000})
+        self._comic_dirty = False
+        detector = self.comic
+        boxes = detector.detect(frame) if detector is not None else []
+        t2 = time.perf_counter()
+        local = read_comic(
+            frame, boxes, lambda img: self._ocr.recognize(img, self._ocr_lang), self._ocr_lang
+        )
+        blocks = [
+            TextBlock(
+                tuple(
+                    OcrLine(ln.text, ln.rect.offset(origin.x, origin.y), ln.confidence, ln.lang)
+                    for ln in b.lines
+                ),
+                b.rect.offset(origin.x, origin.y),
+                b.text,
+                b.lang,
+            )
+            for b in local
+        ]
+        if hidden:
+            blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
         t3 = time.perf_counter()
+        presence = self._presence(frame, origin)
+        update = self.tracker.update(blocks, presence=presence, doubtful=self._take_doubt())
+        segments = self._after_update(update, frame, origin)
+        t4 = time.perf_counter()
         return ScanResult(
             segments,
             (*hidden_gone, *update.removed),
-            areas,
-            {"diff": (t1 - t0) * 1000, "ocr": (t2 - t1) * 1000, "track": (t3 - t2) * 1000},
+            [Rect(0, 0, w, h)],
+            {
+                "diff": (t1 - t0) * 1000,
+                "detect": (t2 - t1) * 1000,
+                "ocr": (t3 - t2) * 1000,
+                "track": (t4 - t3) * 1000,
+            },
         )
 
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> list[Translation]:

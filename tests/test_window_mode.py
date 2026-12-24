@@ -917,3 +917,58 @@ def test_reading_waits_longer_while_user_keeps_scrolling(qapp):
     scanner._saw_scroll(6.0)
     assert scanner._reading_idle_needed(8.5) == READING_BUSY_IDLE_S
     assert scanner._reading_idle_needed(17.0) == READING_IDLE_S  # đã dừng đọc một lúc
+
+
+def test_comic_mode_uses_detector_only_when_reading_and_survives_errors(qapp):
+    class NoBubbles:
+        def __init__(self):
+            self.calls = 0
+
+        def detect(self, image):
+            self.calls += 1
+            return []  # không có bong bóng nào: chữ trên trang không phải lời thoại
+
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    det = NoBubbles()
+    scanner, _ = make_scanner(scene, MockTranslator(), comic_provider=lambda: det)
+    scanner.start(42, "en", "mock", follow_scroll=True)
+    try:
+        assert wait(qapp, lambda: det.calls >= 1, 3.0)
+        qapp.processEvents()
+        time.sleep(0.3)
+        assert texts(scanner) == set()
+    finally:
+        scanner.stop()
+    det2 = NoBubbles()
+    scanner, _ = make_scanner(scene, MockTranslator(), comic_provider=lambda: det2)
+    scanner.start(42, "en", "mock")  # game: không dùng bộ dò
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
+        assert det2.calls == 0
+    finally:
+        scanner.stop()
+
+    def broken():
+        raise RuntimeError("onnxruntime hỏng")
+
+    scanner, _ = make_scanner(scene, MockTranslator(), comic_provider=broken)
+    scanner.start(42, "en", "mock", follow_scroll=True)
+    try:  # bộ dò lỗi: đọc như trang thường
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
+    finally:
+        scanner.stop()
+
+
+def test_stacked_paragraph_boxes_overlapping_by_a_line_are_separated():
+    from dichtat.app.window_mode import separate_stacked
+
+    a, b = Rect(5, 4, 900, 225), Rect(5, 211, 900, 202)  # chồng 18 điểm ảnh (một dòng)
+    assert separate_stacked([a, b]) == [Rect(5, 4, 900, 207), b]
+    assert separate_stacked([b, a]) == [b, Rect(5, 4, 900, 207)]
+    # Chồng nhiều (một khung nằm gần trọn trong khung kia) thì không cắt: để drop_overlapping xét
+    big, inner = Rect(0, 0, 900, 300), Rect(0, 100, 900, 150)
+    assert separate_stacked([big, inner]) == [big, inner]
+    # Hai cột cạnh nhau không đụng nhau
+    left, right = Rect(0, 0, 400, 100), Rect(420, 50, 400, 100)
+    assert separate_stacked([left, right]) == [left, right]

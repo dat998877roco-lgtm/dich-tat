@@ -152,6 +152,13 @@ class SettingsDialog(QDialog):
             "Bản nháp dịch sát chữ; bản dịch của bộ dịch chính thay vào khi trang đứng yên."
         )
         self.fast_draft.setChecked(s.fast_draft)
+        self.comic_mode = QCheckBox("Đọc truyện tranh: tách từng bong bóng thoại (web, vùng chọn)")
+        self.comic_mode.setToolTip(
+            "Dò bong bóng thoại trên trang truyện (manga, manhua, webtoon) rồi đọc chữ theo từng "
+            "bong bóng, để lời hai nhân vật không dính nhau. Chỉ đọc khi trang đứng yên. Tải model "
+            "168 MB lần đầu bật, chạy trên máy."
+        )
+        self.comic_mode.setChecked(s.comic_mode)
         self.watch_after_select = QCheckBox("Chọn vùng xong thì tự dịch lại khi chữ trong vùng đổi")
         self.watch_after_select.setToolTip(
             "Như bật tự đọc lại (theo dõi vùng): chuyển cảnh, câu thoại mới là dịch lại; chữ "
@@ -187,6 +194,7 @@ class SettingsDialog(QDialog):
         tr_form.addRow(self.hint_from_title)
         tr_form.addRow(self.learn_names)
         tr_form.addRow(self.fast_draft)
+        tr_form.addRow(self.comic_mode)
         tr_form.addRow(self.watch_after_select)
         tr_form.addRow("Model trên máy:", model_row)
         tr_form.addRow("", self.model_note)
@@ -342,6 +350,7 @@ class SettingsDialog(QDialog):
             hint_from_title=self.hint_from_title.isChecked(),
             learn_names=self.learn_names.isChecked(),
             fast_draft=self.fast_draft.isChecked(),
+            comic_mode=self.comic_mode.isChecked(),
             watch_after_select=self.watch_after_select.isChecked(),
             ollama_model=self.ollama_model.currentText().strip() or self._orig.ollama_model,
             window_min_call_ms=self.min_call.value() * 1000,

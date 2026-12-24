@@ -255,3 +255,40 @@ def test_scroll_drops_text_that_did_not_follow_even_if_thumbnail_looks_same(db, 
     # Các vùng dời theo được vẫn giữ nguyên
     moved = [before[t].region_id for t, _ in vis1[3:]]
     assert all(pipe.tracker.get(rid) is not None for rid in moved)
+
+
+def test_scroll_drops_regions_cut_by_the_frame_edge_and_rereads_the_rest(db):
+    """Đoạn vắt qua mép khung sau khi cuộn: bỏ luôn (bản dịch cả đoạn không khớp phần còn lại),
+    phần còn thấy được đọc lại."""
+    page, lines = _story_page()
+    texts = _distinct_texts(len(lines))
+    lines = [(texts[i], r) for i, (_, r) in enumerate(lines)]
+    f1, vis1 = _story_view(page, lines, 300)
+    ocr = FakeOcr(vis1)
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db), follow_scroll=True)
+    ocr.frame = f1
+    pipe.scan(f1, ORIGIN)
+    ocr.frame = f1b = f1.copy()
+    pipe.scan(f1b, ORIGIN)
+    first = min(pipe.tracker.regions(), key=lambda r: r.rect.y)
+    # Kéo dài vùng đầu xuống dưới để sau khi cuộn 60 px nó vắt qua mép trên
+    first.rect = Rect(first.rect.x, first.rect.y, first.rect.w, 90)
+    f2, vis2 = _story_view(page, lines, 360)
+    ocr.lines, ocr.frame = vis2, f2
+    removed = pipe.quick_check(f2, ORIGIN)
+    assert first.region_id in removed and pipe.last_dy == -60
+    res = pipe.scan(f2, ORIGIN)
+    assert any(a.y == 0 for a in res.scanned)  # phần còn lại ở mép trên được đọc lại
+
+
+def test_scroll_is_reported_even_when_no_region_exists_yet(db):
+    page, lines = _story_page()
+    f1, _ = _story_view(page, lines, 300)
+    ocr = FakeOcr([])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db), follow_scroll=True)
+    ocr.frame = f1
+    pipe.scan(f1, ORIGIN)
+    f2, _ = _story_view(page, lines, 360)
+    ocr.frame = f2
+    pipe.quick_check(f2, ORIGIN)
+    assert pipe.last_dy == -60 and pipe.last_moved == []

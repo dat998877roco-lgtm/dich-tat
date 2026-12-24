@@ -351,6 +351,7 @@ class SnipController(QObject):
             interval_ms=settings.window_interval_ms,
             min_call_s=settings.window_min_call_ms / 1000,
             draft_factory=draft_factory or self._draft_translator,
+            comic_provider=self._comic_detector,
         )
         ws = self.window_scanner
         ws.regions_changed.connect(self._render_window)
@@ -368,6 +369,7 @@ class SnipController(QObject):
         self._history_db: Database | None = None
         self._stt = None  # bộ nhận giọng, giữ lại giữa các lần bật để khỏi nạp model lại
         self._draft: Translator | None = None  # bộ dịch nháp khi đọc web (nạp model một lần)
+        self._comic = None  # bộ cấp model dò bong bóng thoại (tạo khi bật lần đầu)
         self.voice = voice or VoiceTranslator(
             source_factory=default_audio_source,
             engine_factory=self._voice_engine,
@@ -898,6 +900,19 @@ class SnipController(QObject):
         if self._draft is None:
             self._draft = FirefoxDraftTranslator()
         return self._draft
+
+    def _comic_detector(self):  # noqa: ANN202 - gọi từ luồng quét
+        """Bộ dò bong bóng thoại khi bật Đọc truyện tranh; None khi tắt hoặc model đang tải (tải
+        ở luồng riêng, trong lúc đó đọc như trang thường)."""
+        if not self.settings.comic_mode:
+            return None
+        if self._comic is None:
+            from dichtat.engines.detect.comic import ComicDetectorProvider
+
+            self._comic = ComicDetectorProvider(
+                on_status=lambda text, _serious: self.status.emit(text)
+            )
+        return self._comic.get()
 
     def _voice_engine(self):  # noqa: ANN202 - gọi từ luồng nhận giọng
         from dichtat.engines.stt.factory import make_stt_engine
