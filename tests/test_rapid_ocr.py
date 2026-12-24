@@ -151,3 +151,103 @@ def test_default_factory_routes_cjk_to_rapidocr():
     assert isinstance(snip_app.default_ocr_factory("ja"), RapidOcr)
     langs = snip_app.available_ocr_langs()
     assert {"en", "ja", "zh", "zh-tw", "ko"} <= set(langs)
+
+
+# ------------------------------------------------- chữ Hàn viết tay (chế độ truyện tranh)
+
+
+class _Result:
+    def __init__(self, text):
+        self.boxes = [[[0, 0], [50, 0], [50, 20], [0, 20]]]
+        self.txts = [text]
+        self.scores = [0.95]
+
+
+def _fake_engine(monkeypatch, tmp_path, fetch=None):
+    """RapidOcr với bộ đọc giả: model thường trả "thường", model viết tay trả "viết tay"."""
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    monkeypatch.setattr(mod, "is_available", lambda: True)
+    built = []
+
+    def engine(self, lang):
+        built.append(lang)
+        return lambda image: _Result("viết tay" if lang == "ko-hw" else "thường")
+
+    monkeypatch.setattr(mod.RapidOcr, "_engine", engine)
+    return mod.RapidOcr("ko", hw_dir=tmp_path / "hw", fetch=fetch), built
+
+
+def _fake_files(monkeypatch):
+    import hashlib
+
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    data = {name: f"nội dung {name}".encode() for name in mod.KO_HW_FILES}
+    monkeypatch.setattr(
+        mod, "KO_HW_FILES", {n: hashlib.sha256(b).hexdigest() for n, b in data.items()}
+    )
+    return lambda url, dest: dest.write_bytes(data[url.rsplit("/", 1)[1]])
+
+
+def test_ko_hw_install_checks_hash_and_leaves_nothing_on_error(monkeypatch, tmp_path):
+    from dichtat.engines.ocr.rapid_ocr import KO_HW_COMMIT, install_ko_hw, ko_hw_ready
+
+    target = tmp_path / "models" / "korean-handwriting-rec"
+    urls = []
+
+    def bad(url, dest):
+        urls.append(url)
+        dest.write_bytes(b"x")
+
+    with pytest.raises(OSError, match="sai mã"):
+        install_ko_hw(target, bad)
+    assert not target.exists() and list(target.parent.iterdir()) == []
+    assert KO_HW_COMMIT in urls[0] and urls[0].startswith("https://raw.githubusercontent.com/")
+    install_ko_hw(target, _fake_files(monkeypatch))
+    assert ko_hw_ready(target)
+
+
+def test_comic_korean_uses_handwriting_model_once_downloaded(monkeypatch, tmp_path):
+    import threading
+
+    gate = threading.Event()
+    fetch = _fake_files(monkeypatch)
+
+    def slow_fetch(url, dest):
+        gate.wait(5)
+        fetch(url, dest)
+
+    ocr, built = _fake_engine(monkeypatch, tmp_path, slow_fetch)
+    img = np.zeros((40, 80, 3), np.uint8)
+    # Đang tải: truyện vẫn đọc bằng model thường, không chờ
+    assert [ln.text for ln in ocr.recognize_comic(img, "ko")] == ["thường"]
+    gate.set()
+    for _ in range(100):
+        if ocr._hw_state != "loading":
+            break
+        threading.Event().wait(0.02)
+    lines = ocr.recognize_comic(img, "ko")
+    assert [(ln.text, ln.lang) for ln in lines] == [("viết tay", "ko")]
+    # Game và chữ in nhỏ (recognize thường) không đổi model; tiếng khác cũng không
+    assert [ln.text for ln in ocr.recognize(img, "ko")] == ["thường"]
+    assert [ln.text for ln in ocr.recognize_comic(img, "ja")] == ["thường"]
+    assert built.count("ko-hw") == 1
+
+
+def test_comic_korean_falls_back_when_download_fails(monkeypatch, tmp_path):
+    def offline(url, dest):
+        raise OSError("mất mạng")
+
+    ocr, built = _fake_engine(monkeypatch, tmp_path, offline)
+    img = np.zeros((40, 80, 3), np.uint8)
+    assert [ln.text for ln in ocr.recognize_comic(img, "ko")] == ["thường"]
+    for _ in range(100):
+        if ocr._hw_state != "loading":
+            break
+        import time
+
+        time.sleep(0.02)
+    assert ocr._hw_state == "failed"
+    assert [ln.text for ln in ocr.recognize_comic(img, "ko")] == ["thường"]
+    assert "ko-hw" not in built

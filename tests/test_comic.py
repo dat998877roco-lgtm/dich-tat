@@ -234,6 +234,28 @@ def test_pipeline_comic_mode_reads_bubbles_only_when_page_is_still(db):
     assert [r.source_text for r in pipe.tracker.regions()] == ["Next page text."]
 
 
+def test_pipeline_comic_mode_uses_the_ocr_comic_reader(db):
+    """Bộ đọc có cách đọc riêng cho truyện (RapidOCR: model chữ Hàn viết tay) thì chế độ truyện
+    tranh dùng cách đó; quét thường vẫn dùng recognize."""
+
+    class ComicOcr(FakeOcr):
+        comic_calls = 0
+
+        def recognize_comic(self, image, lang=None):
+            self.comic_calls += 1
+            return self.recognize(image, lang)
+
+    frame = blank()
+    paint(frame, Rect(20, 20, 120, 40))
+    ocr = ComicOcr([("Hello there,", Rect(24, 22, 110, 18))])
+    ocr.frame = frame
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db), follow_scroll=True)
+    pipe.comic = FakeDetector([box(20, 20, 120, 40)])
+    pipe.scan(frame, ORIGIN)
+    res = pipe.scan(frame, ORIGIN)
+    assert [s.text for s in res.segments] == ["Hello there,"] and ocr.comic_calls >= 1
+
+
 def test_dialogue_gets_the_room_of_its_bubble():
     """Tiếng Việt dài hơn chữ Trung/Hàn nhiều: bản dịch đặt trong phần trong của bong bóng, không
     chỉ trong khung chữ gốc (laptop 24/12: 'Komon', '...nhưng' bị cắt)."""

@@ -482,9 +482,9 @@ class ScreenPipeline:
         detector = self.comic
         boxes = detector.detect(frame) if detector is not None else []
         t2 = time.perf_counter()
-        local = read_comic(
-            frame, boxes, lambda img: self._ocr.recognize(img, self._ocr_lang), self._ocr_lang
-        )
+        # Bộ đọc có cách đọc riêng cho truyện (RapidOCR: chữ Hàn viết tay) thì dùng cách đó.
+        read = getattr(self._ocr, "recognize_comic", None) or self._ocr.recognize
+        local = read_comic(frame, boxes, lambda img: read(img, self._ocr_lang), self._ocr_lang)
         blocks = [
             TextBlock(
                 tuple(
