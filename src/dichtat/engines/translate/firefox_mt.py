@@ -84,6 +84,33 @@ PIVOTS: dict[str, tuple[str, dict[str, str]]] = {
         },
     ),
 }
+# Danh sách từ đích theo từ nguồn (lexical shortlist của Marian, Firefox cũng dùng): mỗi bước giải
+# mã chỉ tính điểm cho vài nghìn từ thay vì cả 32.000 từ. Phép chiếu ra từ vựng chiếm ~60% thời
+# gian dịch nháp (container 24/12), mà luồng nháp là nút thắt khi đọc web trên laptop (bận 86/92 s).
+# Tiếng nguồn -> (thư mục tải, tên tệp, SHA256 đo khi tải 24/12). Thiếu tệp thì dịch không dùng nó.
+SHORTLISTS: dict[str, tuple[str, str, str]] = {
+    "en": (
+        BASE_URL,
+        "lex.50.50.envi.s2t.bin",
+        "18116817fcd3d24dcdfd97cb57e9e60472800dae3b8a007f6f36d61d645f699c",
+    ),
+    "zh": (
+        PIVOTS["zh"][0],
+        "lex.50.50.zhen.s2t.bin",
+        "8524dd4c93ffd7f0ae7be32f77a7c14fea7cdbbebe34ea6ad0ec368d5ddd8b13",
+    ),
+    "ja": (
+        PIVOTS["ja"][0],
+        "lex.50.50.jaen.s2t.bin",
+        "525f412f0d210536c2933c78ae395fa0bf2b5ee6cc5dda61ebc2e79410ebaee4",
+    ),
+    "ko": (
+        PIVOTS["ko"][0],
+        "lex.50.50.koen.s2t.bin",
+        "b26291f063ce216a74239275f0485534a38111203e59d42a2a56ba62d6eeb196",
+    ),
+}
+_SHORTLIST_MAGIC = 0xF11A48D5013417F5
 _CHUNK = 1 << 20
 MAX_TOKENS = 255  # câu dài hơn bị cắt (model học trên câu tới chừng đó)
 
@@ -149,6 +176,8 @@ _FLOAT32, _INTGEMM8, _CHAR = 0x404, 0x4101, 0x101
 
 def _read_model(path: Path) -> tuple[dict[str, np.ndarray], dict[str, str]]:
     data = path.read_bytes()
+    if len(data) < 16:
+        raise ValueError("Tệp model Marian bị cụt")
     version, count = struct.unpack_from("<QQ", data, 0)
     if version != 1 or count > (len(data) - 16) // 32:
         raise ValueError("Tệp model Marian không hợp lệ")
@@ -189,6 +218,40 @@ def _read_model(path: Path) -> tuple[dict[str, np.ndarray], dict[str, str]]:
     return weights, config
 
 
+def _read_shortlist(path: Path, vocab: int) -> tuple[int, np.ndarray, np.ndarray]:
+    """Đọc lexical shortlist dạng nhị phân của Marian: đầu tệp 6 số uint64 (magic, checksum,
+    firstNum, bestNum, cỡ bảng vị trí, cỡ danh sách), rồi bảng vị trí uint64 (mỗi từ nguồn một ô,
+    thêm một ô cuối) và danh sách từ đích uint32."""
+    data = path.read_bytes()
+    if len(data) < 48:
+        raise ValueError("Tệp shortlist bị cụt")
+    magic, _, first, _, n_off, n_list = struct.unpack_from("<6Q", data, 0)
+    if magic != _SHORTLIST_MAGIC:
+        raise ValueError("Tệp shortlist không đúng định dạng")
+    if n_off < 2 or len(data) != 48 + 8 * n_off + 4 * n_list:
+        raise ValueError("Tệp shortlist sai kích thước")
+    offsets = np.frombuffer(data, "<u8", n_off, 48).astype(np.int64)
+    lists = np.frombuffer(data, "<u4", n_list, 48 + 8 * n_off).astype(np.int64)
+    if (
+        offsets[-1] != n_list
+        or np.any(np.diff(offsets) < 0)
+        or (lists.size and lists.max() >= vocab)
+    ):
+        raise ValueError("Tệp shortlist không khớp model")
+    return int(first), offsets, lists
+
+
+def match_case(source: str, out: str) -> str:
+    """Câu gốc mở đầu bằng chữ hoa thì bản dịch cũng vậy. Với shortlist, đôi khi model chọn bản
+    viết thường của từ đầu câu ("tiếng gầm của con rồng...") vì bản viết hoa không nằm trong
+    danh sách từ của câu đó."""
+    src = next((c for c in source if c.isalpha()), "")
+    k = next((i for i, c in enumerate(out) if c.isalpha()), -1)
+    if src.isupper() and k >= 0 and out[k].islower():
+        return out[:k] + out[k].upper() + out[k + 1 :]
+    return out
+
+
 def _softmax(x: np.ndarray) -> np.ndarray:
     x = np.exp(x - x.max(axis=-1, keepdims=True))
     return x / x.sum(axis=-1, keepdims=True)
@@ -211,6 +274,15 @@ class MarianModel:
         self._out_t = self._tgt.T.copy()
         self._out_b = w["decoder_ff_logit_out_b"].reshape(-1).copy()
         self._out_b[1] = -np.inf  # không cho ra <unk>
+        self._shortlist: tuple[int, np.ndarray, np.ndarray] | None = None
+        lex = next(root.glob("lex.*.s2t.bin"), None)
+        if lex is not None:
+            try:
+                self._shortlist = _read_shortlist(lex, self._out_t.shape[1])
+            except (OSError, ValueError) as e:
+                log.warning("Bỏ qua shortlist %s: %s", lex.name, e)
+        if self._shortlist is not None:
+            self._always, self._case_pair = self._shortlist_extras()
         half = self._dim // 2
         self._freq = 1e-4 ** (np.arange(half, dtype=np.float32) / (half - 1))
 
@@ -265,6 +337,10 @@ class MarianModel:
             x = self._ffn(x, p + "_ffn")
         layers = range(1, self._dec + 1)
         memory = [self._keys(x, f"decoder_l{i}_context") for i in layers]
+        out_t, out_b, words = self._out_t, self._out_b, None
+        if self._shortlist is not None:
+            words = self._candidates(ids)
+            out_t, out_b = self._out_t[:, words], self._out_b[words]
         cells = [np.zeros((len(batch), 1, self._dim), np.float32) for _ in layers]
         y = np.zeros((len(batch), 1, self._dim), np.float32)
         out: list[list[int]] = [[] for _ in batch]
@@ -279,7 +355,9 @@ class MarianModel:
                 x = self._norm(np.maximum(cell, 0.0) + x, p + "_rnn_ffn_ln")
                 x = self._attend(x, p + "_context", *memory[i - 1], mask)
                 x = self._ffn(x, p + "_ffn")
-            tokens = (x[:, 0] @ self._out_t + self._out_b).argmax(axis=1)
+            tokens = (x[:, 0] @ out_t + out_b).argmax(axis=1)
+            if words is not None:
+                tokens = words[tokens]
             alive = tokens != self._eos
             for row, token in zip(rows[alive], tokens[alive], strict=True):
                 out[row].append(int(token))
@@ -292,18 +370,60 @@ class MarianModel:
             y = self._tgt[tokens][:, None]
         return out
 
+    def _shortlist_extras(self) -> tuple[np.ndarray, np.ndarray]:
+        """Bổ sung cho shortlist: (các từ luôn xét, bản đối hoa/thường của mỗi từ).
+
+        Thử 24/12: chỉ có "▁tiếng" trong danh sách mà không có "▁Tiếng", câu đầu đoạn ra
+        "tiếng gầm..."; trong lô có từ "▁Tiến" thì ra "Tiếno". Nên luôn xét cả bản viết hoa/viết
+        thường của mỗi từ được chọn, và mọi mẩu một ký tự (để còn ghép được chữ)."""
+        assert self._shortlist is not None
+        n = self._out_t.shape[1]
+        first = self._shortlist[0]
+        pieces = [self._sp.id_to_piece(i) for i in range(min(n, self._sp.get_piece_size()))]
+        index = {piece: i for i, piece in enumerate(pieces)}
+        pair = np.full(n, -1, dtype=np.int64)
+        single = []
+        for i, piece in enumerate(pieces):
+            body = piece[1:] if piece.startswith("▁") else piece
+            if len(body) == 1:
+                single.append(i)
+            if body and body[0].isalpha():
+                head = body[0].lower() if body[0].isupper() else body[0].upper()
+                other = index.get(piece[: len(piece) - len(body)] + head + body[1:])
+                if other is not None:
+                    pair[i] = other
+        always = np.unique(
+            np.concatenate([np.arange(min(first, n)), np.array([self._eos]), np.array(single)])
+        ).astype(np.int64)
+        return always, pair
+
+    def _candidates(self, ids: np.ndarray) -> np.ndarray:
+        """Các từ đích được xét cho cả lô: firstNum từ đầu bảng, mọi mẩu một ký tự, dấu hết câu,
+        các từ shortlist của từng từ nguồn, và bản đối hoa/thường của chúng."""
+        assert self._shortlist is not None
+        _, offsets, lists = self._shortlist
+        src = np.unique(ids)
+        src = src[src < offsets.size - 1]
+        words = np.unique(
+            np.concatenate([self._always, *(lists[offsets[s] : offsets[s + 1]] for s in src)])
+        )
+        partners = self._case_pair[words]
+        return np.unique(np.concatenate([words, partners[partners >= 0]]))
+
     def translate(self, texts: Sequence[str], batch_size: int = 16) -> list[str]:
         """Dịch từng đoạn. Đoạn nhiều câu được tách câu rồi ghép lại."""
         jobs: list[tuple[int, list[int]]] = []
+        sentences: list[str] = []
         for i, text in enumerate(texts):
             for sentence in split_sentences(" ".join(text.split())):
                 jobs.append((i, self._sp.encode(sentence)[:255] + [self._eos]))
+                sentences.append(sentence)
         done: list[str] = [""] * len(jobs)
         order = sorted(range(len(jobs)), key=lambda j: len(jobs[j][1]))
         for a in range(0, len(order), batch_size):
             part = order[a : a + batch_size]
             for j, ids in zip(part, self._greedy([jobs[j][1] for j in part]), strict=True):
-                done[j] = self._sp.decode(ids).strip()
+                done[j] = match_case(sentences[j], self._sp.decode(ids).strip())
         parts: list[list[str]] = [[] for _ in texts]
         for (i, _), sentence in zip(jobs, done, strict=True):
             parts[i].append(sentence)
@@ -327,6 +447,7 @@ class FirefoxDraftTranslator:
         source: str = "en",
         pivot_root: Path | None = None,
         pivot_installer: Callable[[Path], None] | None = None,
+        shortlist_fetch: Callable[[str, Path], None] | None = _download_gz,
     ) -> None:
         if source != "en" and source not in PIVOTS:
             raise ValueError(f"Chưa có model dịch nhanh cho tiếng '{source}'")
@@ -338,6 +459,7 @@ class FirefoxDraftTranslator:
         self._pivot_model: MarianModel | None = None
         self._pivot_root: Path | None = None
         self._pivot_installer = pivot_installer
+        self._shortlist_fetch = shortlist_fetch
         if source != "en":
             self._pivot_root = pivot_root or model_dir(pivot_name(source))
             url, files = PIVOTS[source]
@@ -357,22 +479,44 @@ class FirefoxDraftTranslator:
             return True
         return all((self._pivot_root / n).is_file() for n in PIVOTS[self._source][1])
 
-    def _ensure(self, root: Path, files: dict[str, str], installer, label: str) -> MarianModel:  # noqa: ANN001
+    def _ensure(
+        self, root: Path, files: dict[str, str], installer, label: str, lang: str
+    ) -> MarianModel:  # noqa: ANN001, E501
         if not all((root / name).is_file() for name in files):
             if not self._download:
                 raise TranslationError("Chưa tải model dịch nhanh", fatal=True)
             log.info("Tải model dịch nhanh (Firefox, %s) lần đầu", label)
             installer(root)
+        ready = all((root / name).is_file() for name in files)
+        if ready and self._download and lang in SHORTLISTS:
+            self._ensure_shortlist(root, *SHORTLISTS[lang])
         try:
             return MarianModel(root)
-        except (OSError, ValueError, KeyError, StopIteration) as e:
+        except (OSError, ValueError, KeyError, StopIteration, struct.error) as e:
             raise TranslationError(f"Không nạp được model dịch nhanh: {e}", fatal=True) from e
+
+    def _ensure_shortlist(self, root: Path, url: str, name: str, digest: str) -> None:
+        """Tải shortlist (vài MB) nếu thư mục model chưa có, kể cả model đã tải từ trước khi có
+        shortlist. Lỗi thì chỉ ghi log: dịch vẫn chạy, chậm hơn."""
+        target = root / name
+        if target.is_file() or self._shortlist_fetch is None:
+            return
+        work = root / (name + ".tai-ve")
+        try:
+            self._shortlist_fetch(url + name + ".gz", work)
+            if _sha256(work) != digest:
+                raise OSError("sai mã kiểm tra")
+            work.replace(target)
+        except (OSError, EOFError, gzip.BadGzipFile) as e:
+            log.warning("Không tải được shortlist %s (%s): dịch nháp chậm hơn", name, e)
+        finally:
+            work.unlink(missing_ok=True)
 
     def load(self) -> MarianModel:
         with self._lock:
             if self._model is None:
                 self._model = self._ensure(
-                    self._root, FILES, self._installer, "Anh sang Việt, ~32 MB"
+                    self._root, FILES, self._installer, "Anh sang Việt, ~32 MB", "en"
                 )
                 log.info("Đã nạp model dịch nhanh %s", MODEL_NAME)
             return self._model
@@ -388,6 +532,7 @@ class FirefoxDraftTranslator:
                     PIVOTS[self._source][1],
                     self._pivot_installer,
                     f"{self._source} sang Anh, ~44 MB",
+                    self._source,
                 )
                 log.info("Đã nạp model dịch nhanh %s", pivot_name(self._source))
             return self._pivot_model

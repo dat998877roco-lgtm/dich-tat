@@ -155,7 +155,93 @@ def test_pivot_draft_goes_through_english_and_downloads_each_model_once(tmp_path
     assert FirefoxDraftTranslator(root=tmp_path / "x").load_pivot() is None
 
 
+def _shortlist_bytes(first, lists, vocab_src, magic=0xF11A48D5013417F5):
+    import struct
+
+    offsets, flat = [0], []
+    for s in range(vocab_src):
+        flat += lists.get(s, [])
+        offsets.append(len(flat))
+    head = struct.pack("<6Q", magic, 0, first, 50, len(offsets), len(flat))
+    return head + struct.pack(f"<{len(offsets)}Q", *offsets) + struct.pack(f"<{len(flat)}I", *flat)
+
+
+def test_shortlist_file_is_read_and_checked(tmp_path):
+    f = tmp_path / "lex.50.50.envi.s2t.bin"
+    f.write_bytes(_shortlist_bytes(3, {1: [10, 11], 4: [12]}, 6))
+    first, offsets, lists = firefox_mt._read_shortlist(f, 20)
+    assert first == 3 and list(offsets) == [0, 0, 2, 2, 2, 3, 3] and list(lists) == [10, 11, 12]
+    with pytest.raises(ValueError, match="không khớp"):  # từ đích vượt cỡ từ vựng của model
+        firefox_mt._read_shortlist(f, 12)
+    f.write_bytes(_shortlist_bytes(3, {1: [10]}, 6, magic=1))
+    with pytest.raises(ValueError, match="định dạng"):
+        firefox_mt._read_shortlist(f, 20)
+    f.write_bytes(_shortlist_bytes(3, {1: [10]}, 6)[:-2])
+    with pytest.raises(ValueError, match="kích thước"):
+        firefox_mt._read_shortlist(f, 20)
+
+
+def test_shortlist_candidates_add_case_partners():
+    """Shortlist chỉ có "▁tiếng" thì vẫn xét "▁Tiếng" (câu đầu đoạn từng ra "tiếng gầm...")."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    pair = np.full(20, -1)
+    pair[10], pair[15] = 15, 10  # 10 = "▁tiếng", 15 = "▁Tiếng"
+    model = SimpleNamespace(
+        _shortlist=(2, np.array([0, 0, 2, 2]), np.array([10, 11])),
+        _always=np.array([0, 1, 5]),
+        _case_pair=pair,
+    )
+    words = firefox_mt.MarianModel._candidates(model, np.array([[1, 2, 99]]))
+    assert list(words) == [0, 1, 5, 10, 11, 15]
+
+
+def test_match_case_keeps_sentence_initial_capital():
+    assert firefox_mt.match_case("The dragon roared.", "tiếng gầm.") == "Tiếng gầm."
+    assert firefox_mt.match_case('"Get out!"', '"tránh ra!"') == '"Tránh ra!"'
+    assert firefox_mt.match_case("iPhone sales", "doanh số") == "doanh số"
+    assert firefox_mt.match_case("123", "") == ""
+
+
+def test_shortlist_downloaded_next_to_existing_model_only(monkeypatch, tmp_path):
+    import hashlib
+
+    data = b"shortlist"
+    monkeypatch.setitem(
+        firefox_mt.SHORTLISTS,
+        "en",
+        ("https://x/", "lex.t.s2t.bin", hashlib.sha256(data).hexdigest()),
+    )
+    calls = []
+
+    def fetch(url, dest):
+        calls.append(url)
+        dest.write_bytes(data)
+
+    root = tmp_path / "envi"
+    tr = FirefoxDraftTranslator(root=root, installer=lambda r: None, shortlist_fetch=fetch)
+    with pytest.raises(TranslationError):  # chưa có model: không tải shortlist
+        tr.load()
+    assert calls == []
+    root.mkdir()
+    for name in firefox_mt.FILES:
+        (root / name).write_bytes(b"x")
+    with pytest.raises(TranslationError):  # model giả nạp lỗi, nhưng shortlist đã được tải
+        tr.load()
+    assert calls == ["https://x/lex.t.s2t.bin.gz"] and (root / "lex.t.s2t.bin").read_bytes() == data
+    (root / "lex.t.s2t.bin").unlink()
+    bad = FirefoxDraftTranslator(
+        root=root, installer=lambda r: None, shortlist_fetch=lambda u, d: d.write_bytes(b"sai")
+    )
+    with pytest.raises(TranslationError):
+        bad.load()
+    assert not (root / "lex.t.s2t.bin").exists() and not list(root.glob("*.tai-ve"))
+
+
 def test_pivot_model_files_are_pinned():
+    assert set(firefox_mt.SHORTLISTS) == set(firefox_mt.SOURCE_LANGS)
     for source, (url, files) in firefox_mt.PIVOTS.items():
         assert url.startswith(firefox_mt._STORE) and f"/{source}-en/" in url
         assert len(files) == 2 and all(len(h) == 64 for h in files.values())
