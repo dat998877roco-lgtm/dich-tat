@@ -69,6 +69,24 @@ def ocr_key(text: str) -> str:
     return loose_key(text).translate(_CONFUSABLE)
 
 
+# Biểu tượng cạnh nhãn (nút Solo có hình người) lúc OCR đọc thành một ký tự lạ, lúc không: vết
+# Master Duel 24/12, 'I SOLO' <-> 'SOLO' làm khung đổi qua lại 3 lần. Khung hai cách đọc trùng nhau
+# từ mức này trở lên thì coi là cùng nhãn.
+ICON_FLIP_IOU = 0.5
+
+
+def icon_affix(longer: str, shorter: str) -> bool:
+    """`longer` là `shorter` cộng thêm một ký tự lẻ (không phải chữ số) ở đầu hoặc cuối, cách bởi
+    khoảng trắng: thường là biểu tượng OCR đọc nhầm thành chữ. Phần chung phải có từ 3 chữ cái."""
+    a, b = longer.split(), shorter.split()
+    if len(a) != len(b) + 1 or sum(ch.isalpha() for ch in shorter) < 3:
+        return False
+    for extra, rest in ((a[0], a[1:]), (a[-1], a[:-1])):
+        if len(extra) == 1 and not extra.isdigit() and ocr_key(" ".join(rest)) == ocr_key(shorter):
+            return True
+    return False
+
+
 def is_minor_change(old: str, new: str) -> bool:
     """Chữ mới chỉ khác chữ cũ chút ít: OCR đọc lệch vài ký tự, hoặc thêm/bớt một phần
     (OCR lúc gộp lúc tách hai dòng gần nhau, chữ đang hiện dần từng ký tự)."""
@@ -413,6 +431,15 @@ class RegionTracker:
             region.pending_text, region.pending_count = None, 0
             if rect_moved(region.rect, block.rect, tight=tight):
                 region.rect = block.rect
+            return False
+        if (
+            icon_affix(block.text, region.source_text)
+            and region.rect.iou(block.rect) >= ICON_FLIP_IOU
+        ):
+            # Lần này OCR đọc cả biểu tượng cạnh nhãn thành chữ: giữ nguyên chữ, khung, bản dịch.
+            # (Chiều ngược lại, vùng đang mang ký tự lạ mà nay đọc sạch, đi đường "đổi chút ít"
+            # bên dưới: thấy hai lần thì đổi sang chữ sạch, từ đó cách đọc kèm ký tự lạ bị bỏ qua.)
+            region.pending_text, region.pending_count = None, 0
             return False
         if is_minor_change(region.source_text, block.text):
             if region.pending_text is not None and loose_key(region.pending_text) == loose_key(

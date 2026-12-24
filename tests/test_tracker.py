@@ -374,3 +374,30 @@ def test_coverage_counts_height_of_lines_inside_the_region():
         presence=lambda r: Presence.SAME,
     )
     assert oid in res.removed
+
+
+def test_icon_read_as_letter_does_not_flip_label_or_box():
+    """Master Duel 24/12: biểu tượng cạnh nút đọc lúc thành 'I' lúc không ('I SOLO' <-> 'SOLO'):
+    khung đổi qua lại. Giờ chuyển một lần sang chữ sạch rồi đứng yên."""
+    from dichtat.core.tracker import icon_affix
+
+    assert icon_affix("I SOLO", "SOLO") and icon_affix("Duel Pass ©", "Duel Pass")
+    assert not icon_affix("5 Cards", "Cards")  # chữ số: số lượng thật
+    assert not icon_affix("Cannot Dismantle", "Dismantle")  # thêm cả một từ
+    assert not icon_affix("I GO", "GO")  # nhãn quá ngắn, không đoán
+
+    t = RegionTracker()
+    noisy, clean = Rect(1700, 300, 120, 30), Rect(1718, 300, 102, 30)
+    rid = t.update([block("I SOLO", noisy)]).changed[0].region_id
+    t.accept(Translation(rid, 1, "TÔI CHƠI ĐƠN"))
+    for _ in range(2):  # đọc sạch hai lần liền: đổi sang 'SOLO'
+        up = t.update([block("SOLO", clean)])
+    assert [r.region_id for r in up.changed] == [rid] and t.get(rid).source_text == "SOLO"
+    t.accept(Translation(rid, t.get(rid).version, "CHƠI ĐƠN"))
+    version = t.get(rid).version
+    for text, rect in [("I SOLO", noisy), ("SOLO", clean)] * 3:
+        up = t.update([block(text, rect)])
+        assert up.changed == () and up.removed == ()
+    region = t.get(rid)
+    assert (region.source_text, region.rect, region.version) == ("SOLO", clean, version)
+    assert region.translated_text == "CHƠI ĐƠN"
