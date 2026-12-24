@@ -16,6 +16,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from dichtat.core.models import OcrLine, Rect, TextBlock
+from dichtat.core.page_layout import LeadingMemory, PageLayout
 
 # Ngôn ngữ viết liền không có dấu cách giữa các dòng.
 _NO_SPACE_LANGS = ("zh", "ja")
@@ -119,20 +120,22 @@ READING_SPLIT_LINES = 4
 READING_MAX_LINES = 10  # câu quá dài thì cắt hẳn ở đây
 
 
-def _new_paragraph(block: _OpenBlock, line: OcrLine) -> bool:
+def _new_paragraph(block: _OpenBlock, line: OcrLine, page: PageLayout) -> bool:
     """Chế độ đọc trang: dòng `line` mở đoạn mới dù nằm sát khối (trang web thường không chừa
     khoảng trống giữa các đoạn, chỉ thụt đầu dòng hoặc dòng cuối đoạn ngắn)."""
     n = len(block.lines)
     if n >= READING_MAX_LINES:
         return True
     prev = block.last
-    if not _SENTENCE_END.search(prev.text.rstrip()):
-        return False  # dòng trước chưa hết câu: vẫn là một đoạn
-    if n >= READING_SPLIT_LINES:
-        return True
     ref_h = max(1, min(prev.rect.h, line.rect.h))
     centers = [ln.rect.x + ln.rect.w / 2 for ln in (*block.lines, line)]
-    if max(centers) - min(centers) <= 0.6 * ref_h:
+    centred = max(centers) - min(centers) <= 0.6 * ref_h
+    if not _SENTENCE_END.search(prev.text.rstrip()):
+        # Dòng trước chưa hết câu: vẫn là một đoạn, trừ khi nó là tiêu đề, mục lục, tên người viết.
+        return not centred and page.starts_paragraph(prev, line)
+    if n >= READING_SPLIT_LINES:
+        return True
+    if centred:
         # Chữ canh giữa (bong bóng thoại truyện tranh, tiêu đề): lề trái lệch và dòng ngắn dài
         # là do canh giữa, không phải đoạn mới (thread nghiên cứu 24/12: bong bóng bị tách vụn).
         return False
@@ -148,18 +151,22 @@ def _belongs(
     line: OcrLine,
     max_gap_ratio: float,
     left_tol_ratio: float,
-    reading: bool = False,
+    page: PageLayout | None = None,
 ) -> bool:
     prev = block.last.rect
     cur = line.rect
     ref_h = max(1, min(prev.h, cur.h))
     gap = cur.y - prev.bottom
-    if gap > max_gap_ratio * ref_h or gap < -ref_h:
+    if gap < -ref_h:
+        return False
+    # Trang để đọc: so với độ giãn dòng của chính trang đó, không đo được mới dùng mức chung.
+    fits = page.step_ok(block.last, line) if page is not None else None
+    if not (gap <= max_gap_ratio * ref_h if fits is None else fits):
         return False
     # Chiều cao chữ chênh quá 2 lần thường là tiêu đề với nội dung: tách khối.
     if max(prev.h, cur.h) > 2.0 * ref_h:
         return False
-    if reading and _new_paragraph(block, line):
+    if page is not None and _new_paragraph(block, line, page):
         return False
     overlap = min(prev.right, cur.right) - max(prev.x, cur.x)
     if overlap > 0:
@@ -250,10 +257,12 @@ def group_lines(
     left_tol_ratio: float = 1.0,
     lang: str | None = None,
     reading: bool = False,
+    leading: LeadingMemory | None = None,
 ) -> list[TextBlock]:
     """Gom dòng thành khối, trả về theo thứ tự đọc (trên xuống, trái sang phải).
 
     reading: trang để đọc (web, truyện): tách thêm theo đoạn và theo câu, khối ngắn để dịch nhanh.
+    leading: độ giãn dòng nhớ từ các lần quét trước của cùng cửa sổ (chỉ dùng khi reading).
     """
     lines = [ln for ln in lines if ln.text.strip()]
     # Cột chữ dọc gom riêng: gộp theo hàng sẽ nối các cột cạnh nhau từ trái sang (sai thứ tự).
@@ -261,12 +270,13 @@ def group_lines(
     if vertical:
         lines = [ln for ln in lines if not _is_vertical(ln)]
     sorted_lines = sorted(merge_row_fragments(lines), key=lambda ln: (ln.rect.y, ln.rect.x))
+    page = PageLayout(sorted_lines, _SENTENCE_END, leading) if reading else None
     blocks: list[_OpenBlock] = []
     for line in sorted_lines:
         target: _OpenBlock | None = None
         best_gap: int | None = None
         for block in blocks:
-            if _belongs(block, line, max_gap_ratio, left_tol_ratio, reading):
+            if _belongs(block, line, max_gap_ratio, left_tol_ratio, page):
                 gap = line.rect.y - block.last.rect.bottom
                 if best_gap is None or gap < best_gap:
                     target, best_gap = block, gap

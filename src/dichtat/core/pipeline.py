@@ -32,6 +32,7 @@ from dichtat.core.models import (
     Translation,
     TranslationContext,
 )
+from dichtat.core.page_layout import LeadingMemory
 from dichtat.core.presence import (
     InkSignature,
     ink_light,
@@ -233,6 +234,7 @@ class ScreenPipeline:
         # Dời bản dịch theo khi trang cuộn (đọc web): khung xám thu nhỏ lần trước, các dải mới
         # lộ ra phải OCR ở lần quét tới, id vùng vừa dời ở lần gọi gần nhất.
         self.follow_scroll = follow_scroll
+        self._leading = LeadingMemory()
         self._scroll_gray: np.ndarray | None = None
         self._scroll_origin: Rect | None = None
         self._force: list[Rect] = []
@@ -264,6 +266,7 @@ class ScreenPipeline:
         self._force = []
         self._doubt.clear()
         self._comic_dirty = True
+        self._leading = LeadingMemory()
         self.last_moved = []
         return self.tracker.clear()
 
@@ -597,7 +600,9 @@ class ScreenPipeline:
             local = [ln.rect.offset(-origin.x, -origin.y) for ln in lines]
             subs.feed(subtitle_boxes(local, w, h), self.clock())
             lines = [ln for ln, r in zip(lines, local, strict=True) if subs.contains(r, w, h)]
-        blocks = group_lines(lines, lang=self._ocr_lang, reading=self.follow_scroll)
+        blocks = group_lines(
+            lines, lang=self._ocr_lang, reading=self.follow_scroll, leading=self._leading
+        )
         if hidden:
             blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
         screen_areas = [a.offset(origin.x, origin.y) for a in areas]
