@@ -89,6 +89,23 @@ def test_box_moves_only_when_text_really_shifts():
     assert t.get(rid).rect == Rect(200, 485, 136, 33)
 
 
+def test_paragraph_cut_by_frame_edge_grows_when_rest_is_read():
+    """Mô phỏng đọc web 24/12: đoạn văn dài lộ ra ở mép dưới chỉ được đọc mấy dòng đầu. Lần sau
+    OCR đọc cả đoạn (đổi chút ít: chữ cũ nằm trong chữ mới) thì lần xác nhận phải đọc cả khung
+    mới; trước đây chỉ đọc khung cũ, thấy lại đúng mấy dòng đầu nên phần sau không bao giờ dịch."""
+    t = RegionTracker()
+    head = "It was a bright cold day in April, and the clocks were striking"
+    full = head + " thirteen. Winston Smith slipped quickly through the glass doors."
+    cut, whole = Rect(20, 700, 760, 50), Rect(20, 700, 760, 100)
+    rid = t.update([block(head, cut)]).changed[0].region_id
+    t.accept(Translation(rid, 1, "Một ngày tháng Tư"))
+    assert t.update([block(full, whole)]).changed == ()  # chờ xác nhận
+    assert t.pending_rects() == [whole]  # đọc lại cả phần mới lộ ra, không chỉ khung cũ
+    changed = t.update([block(full, whole)]).changed
+    assert [c.region_id for c in changed] == [rid]
+    assert t.get(rid).source_text == full and t.get(rid).rect == whole
+
+
 def test_small_real_change_keeps_old_translation_until_new_one():
     t = RegionTracker()
     r = Rect(0, 0, 200, 20)

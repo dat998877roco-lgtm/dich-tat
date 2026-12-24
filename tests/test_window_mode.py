@@ -1013,6 +1013,37 @@ def test_low_confidence_lines_are_read_again_zoomed():
     assert eng.shapes == [(200, 400), ((24 + 16) * 2, (120 + 16) * 2)]
 
 
+def test_draft_queue_skips_text_about_to_scroll_out_while_scrolling(qapp):
+    """Mô phỏng đọc web 24/12, cuộn liên tục 240 px/s: nháp từ trên xuống thì luồng nháp lo cho
+    đoạn sắp trôi khỏi mép trên, đoạn mới vào phải đợi (28 đoạn không kịp có bản dịch nào). Đang
+    cuộn thì đoạn ở dải trên cùng nháp sau; trang đứng yên thì lại từ trên xuống."""
+    import numpy as np
+
+    from dichtat.core.models import TextBlock
+
+    clock = [100.0]
+    scanner, _ = make_scanner(Scene(), MockTranslator(), draft_factory=lambda lang: None)
+    scanner._clock = lambda: clock[0]
+    scanner.follow_scroll = True
+    scanner._frame, scanner._origin = np.zeros((800, 1000), np.uint8), Rect(0, 100, 1000, 800)
+    tracker = scanner._tracker
+    top = tracker.update(
+        [TextBlock((), Rect(20, 110, 700, 50), "Mr. Bennet made no answer to his wife.")]
+    ).changed[0]
+    mid = tracker.update(
+        [
+            TextBlock((), Rect(20, 110, 700, 50), "Mr. Bennet made no answer to his wife."),
+            TextBlock((), Rect(20, 500, 700, 50), "Do you not want to know who has taken it?"),
+        ]
+    ).changed[0]
+    scanner._saw_scroll(clock[0], -120)  # chữ trôi lên: đang đọc tiếp xuống dưới
+    assert [s.region_id for s in scanner.draft_pick().batch] == [mid.region_id]
+    clock[0] += 2.0  # trang đứng yên: từ trên xuống như người đọc
+    assert [s.region_id for s in scanner.draft_pick().batch] == [top.region_id]
+    scanner._saw_scroll(clock[0], 120)  # cuộn ngược lên: đoạn ở dải dưới cùng sắp ra
+    assert [s.region_id for s in scanner.draft_pick().batch] == [top.region_id]
+
+
 def test_draft_queue_serves_text_showing_nothing_before_ocr_churn(qapp):
     """Màn hình nhiều chữ (laptop 24/12, 1920x1080 tỉ lệ 100%): vùng chỉ đổi chút ít do OCR đọc
     lệch vẫn đang hiện bản dịch cũ, nên bản nháp lo trước cho đoạn mới lộ ra chưa có gì."""

@@ -215,11 +215,22 @@ class RegionTracker:
         lần quét sau phải đọc lại kể cả khi ảnh chỗ đó không đổi. Nếu không, chữ đổi thật sẽ
         không bao giờ được nhận, và bản dịch của chữ đã mất nằm lại mãi khi màn hình đứng yên."""
         with self._lock:
-            return [
-                r.rect
-                for r in self._regions.values()
-                if r.pending_text is not None or r.missed_frames > 0 or r.fresh
-            ]
+            out = []
+            for r in self._regions.values():
+                if r.pending_text is None and r.missed_frames <= 0 and not r.fresh:
+                    continue
+                rect = r.rect
+                if r.pending_text is not None and r.pending_rect is not None:
+                    # Đọc cả chỗ khối chờ xác nhận nằm: đoạn văn đang lộ dần ở mép dưới (mô phỏng
+                    # đọc web 24/12) được đọc thêm dòng, mà lần xác nhận chỉ đọc khung cũ nên
+                    # thấy lại đúng chữ cũ, xoá chờ: phần sau của đoạn không bao giờ được dịch.
+                    p = r.pending_rect
+                    x0, y0 = min(rect.x, p.x), min(rect.y, p.y)
+                    rect = Rect(
+                        x0, y0, max(rect.right, p.right) - x0, max(rect.bottom, p.bottom) - y0
+                    )
+                out.append(rect)
+            return out
 
     def clear(self) -> list[int]:
         """Xóa toàn bộ vùng (khi tắt Game Translator). Trả về id đã xóa."""
@@ -448,6 +459,7 @@ class RegionTracker:
                 region.pending_count += 1
             else:
                 region.pending_text, region.pending_count = block.text, 1
+            region.pending_rect = block.rect
             if region.pending_count < self._confirm_minor:
                 return False
             # Đổi chút ít thật: giữ bản dịch cũ trên màn hình tới khi có bản dịch mới.

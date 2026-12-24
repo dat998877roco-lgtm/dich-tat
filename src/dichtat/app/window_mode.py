@@ -69,6 +69,11 @@ READING_BUSY_IDLE_S = 4.0
 READING_BUSY_SCROLLS = 3
 READING_BUSY_WINDOW_S = 10.0
 SCROLL_GESTURE_GAP_S = 0.6
+# Đang cuộn (lần cuộn cuối trong khoảng này): vùng sắp trôi ra khỏi khung (dải EXIT_BAND phía chữ
+# đang đi ra) nháp sau cùng. Mô phỏng đọc web 24/12, cuộn liên tục 240 px/s: luồng nháp làm từ
+# trên xuống nên dồn sức cho đoạn sắp mất, đoạn mới vào phải đợi tới khi chính nó trôi lên.
+SCROLL_DRAFT_WINDOW_S = 1.0
+EXIT_BAND = 0.25
 
 
 @dataclass(frozen=True)
@@ -605,6 +610,7 @@ class WindowScanner(QObject):
         self._drafting = False  # luồng nháp đang chạy và đã dịch được (đọc trang)
         self._last_scroll_t = -math.inf  # lần cuối thấy trang cuộn (đồng hồ self._clock)
         self._scroll_starts: list[float] = []  # lúc bắt đầu các lần cuộn gần đây
+        self._scroll_dir = 0  # chiều chữ trôi lần cuộn cuối: -1 lên (đọc tiếp), +1 xuống
         self._frame: np.ndarray | None = None
         self._origin: Rect | None = None
         self._settle: dict[int, tuple[int, float]] = {}
@@ -673,6 +679,7 @@ class WindowScanner(QObject):
         self._drafting = False
         self._last_scroll_t = -math.inf
         self._scroll_starts = []
+        self._scroll_dir = 0
         self.recent.clear()
         self.gate.reset()
         with self._lock:
@@ -883,7 +890,7 @@ class WindowScanner(QObject):
         removed = pipeline.quick_check(frame, origin, hidden=covered)
         moved = list(pipeline.last_moved)
         if moved or pipeline.last_dy:
-            self._saw_scroll(self._clock())
+            self._saw_scroll(self._clock(), pipeline.last_dy)
         if not removed and not moved:
             return False
         with self._lock:
@@ -917,7 +924,7 @@ class WindowScanner(QObject):
         res = pipeline.scan(frame, origin, hidden=covered)
         now = self._clock()
         if pipeline.last_moved or pipeline.last_dy:
-            self._saw_scroll(now)
+            self._saw_scroll(now, pipeline.last_dy)
         with self._lock:
             self._frame, self._origin = frame, origin
             for rid in dropped:
@@ -978,8 +985,10 @@ class WindowScanner(QObject):
                 self.notice.emit(f"Lỗi dịch: {e}", False)
                 timeout = 5.0
 
-    def _saw_scroll(self, now: float) -> None:
+    def _saw_scroll(self, now: float, dy: int = 0) -> None:
         """Trang vừa cuộn (luồng quét). Một lần cuộn kéo dài vài lần quét chỉ tính một lần."""
+        if dy:
+            self._scroll_dir = -1 if dy < 0 else 1
         if now - self._last_scroll_t > SCROLL_GESTURE_GAP_S:
             starts = [s for s in self._scroll_starts if now - s <= READING_BUSY_WINDOW_S]
             starts.append(now)
@@ -1361,7 +1370,9 @@ class WindowScanner(QObject):
         Laptop 24/12, màn hình ngoài 1920x1080 tỉ lệ 100%: 19 vùng mỗi khung, có vùng đổi version
         4 lần, luồng nháp bận 82/92 s mà chữ mới lộ ra phải đợi nháp tới 11-19 s."""
         later: list[Segment] = []
+        leaving: list[Segment] = []
         out: list[Segment] = []
+        exit_line = self._exit_line()
         for r in self._tracker.regions():  # đã xếp theo (y, x)
             if not r.needs_final:
                 continue
@@ -1374,10 +1385,30 @@ class WindowScanner(QObject):
             if r.needs_translation and r.stale_text is not None:
                 later.append(seg)
                 continue
+            if exit_line is not None and (
+                r.rect.bottom <= exit_line if self._scroll_dir < 0 else r.rect.y >= exit_line
+            ):
+                leaving.append(seg)
+                continue
             out.append(seg)
             if len(out) >= DRAFT_BATCH:
                 return out
-        return (out + later)[:DRAFT_BATCH]
+        return (out + later + leaving)[:DRAFT_BATCH]
+
+    def _exit_line(self) -> int | None:
+        """Đang cuộn: toạ độ màn hình của mép dải sắp trôi ra (vùng nằm hẳn bên kia mép thì nháp
+        sau cùng). None khi trang đứng yên hoặc không theo cuộn: nháp từ trên xuống như cũ."""
+        if not self.follow_scroll or not self._scroll_dir:
+            return None
+        if self._clock() - self._last_scroll_t > SCROLL_DRAFT_WINDOW_S:
+            return None
+        with self._lock:
+            frame, origin = self._frame, self._origin
+        if frame is None or origin is None:
+            return None
+        h = frame.shape[0]
+        band = round(EXIT_BAND * h)
+        return origin.y + band if self._scroll_dir < 0 else origin.y + h - band
 
     def _is_current(self, seg: Segment) -> bool:
         region = self._tracker.get(seg.region_id)

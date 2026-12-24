@@ -120,6 +120,9 @@ class TextRegion:
     # lần quét sau mới tính là chữ đổi. Lưu chữ đang chờ và số lần đã thấy liên tiếp.
     pending_text: str | None = None
     pending_count: int = 0
+    # Khung của khối mang pending_text (đoạn văn đang lộ dần thì lớn hơn khung cũ): lần đọc xác
+    # nhận phải đọc cả khung này, không chỉ khung cũ.
+    pending_rect: Rect | None = None
     # Bản dịch của version trước, vẫn hiện trong lúc chờ bản dịch mới khi chữ chỉ đổi chút ít
     # (không để chữ gốc lộ ra rồi bản dịch hiện lại, nhìn như chớp).
     stale_text: str | None = None

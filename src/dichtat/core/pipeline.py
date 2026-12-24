@@ -252,6 +252,8 @@ class ScreenPipeline:
             )
             if d_move < SAME_DIFF * 1.5 and d_move <= d_stay:
                 region.rect = region.rect.offset(0, dy)
+                if region.pending_rect is not None:
+                    region.pending_rect = region.pending_rect.offset(0, dy)
                 self._sigs[region.region_id] = here
                 self._set_ink(region.region_id, frame, target)
                 moved.append(region.region_id)
