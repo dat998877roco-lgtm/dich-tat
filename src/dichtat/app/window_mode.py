@@ -33,6 +33,7 @@ from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
 from dichtat.core.chunks import LONG_TEXT_CHARS, split_chunks
+from dichtat.core.comic import BoxReader
 from dichtat.core.models import (
     OcrLine,
     Rect,
@@ -614,14 +615,18 @@ class WindowScanner(QObject):
         clock: Callable[[], float] = time.monotonic,
         draft_factory: Callable[[str], Translator | None] | None = None,
         comic_provider: Callable[[], ComicDetector | None] | None = None,
+        box_reader_provider: Callable[[str | None], BoxReader | None] | None = None,
     ) -> None:
         """draft_factory(lang): bộ dịch nhanh cho bản nháp khi đọc trang (None: không có/tắt).
-        comic_provider(): bộ dò bong bóng thoại khi đọc trang (None: tắt hoặc model đang tải)."""
+        comic_provider(): bộ dò bong bóng thoại khi đọc trang (None: tắt hoặc model đang tải).
+        box_reader_provider(lang): bộ đọc cả một lời thoại khi đang dò bong bóng (truyện Nhật);
+        None: đọc bằng OCR thường."""
         super().__init__()
         self._ocr_factory = ocr_factory
         self._translator_factory = translator_factory
         self._draft_factory = draft_factory
         self._comic_provider = comic_provider
+        self._box_reader_provider = box_reader_provider
         self._db_factory = db_factory
         self._grab_factory = grab_factory
         self._api_given = window_api
@@ -870,6 +875,7 @@ class WindowScanner(QObject):
                         if self.follow_scroll and self._comic_provider is not None:
                             pipeline.comic = self._comic_detector()
                             self._comic_on = pipeline.comic is not None
+                            pipeline.box_reader = self._box_reader(lang) if self._comic_on else None
                         self._scan_once(pipeline, grabber, hwnd, rect, last_rect, wake)
                         last_full = t0
                     last_rect = rect
@@ -890,6 +896,15 @@ class WindowScanner(QObject):
             return self._comic_provider() if self._comic_provider is not None else None
         except Exception:  # noqa: BLE001 - bộ dò lỗi thì đọc như trang thường
             log.exception("Không lấy được bộ dò bong bóng thoại")
+            return None
+
+    def _box_reader(self, lang: str | None) -> BoxReader | None:
+        if self._box_reader_provider is None:
+            return None
+        try:
+            return self._box_reader_provider(lang or None)
+        except Exception:  # noqa: BLE001 - bộ đọc lỗi thì đọc bằng OCR thường
+            log.exception("Không lấy được bộ đọc lời thoại truyện tranh")
             return None
 
     def _covered(self, hwnd: int, rect: Rect) -> list[Rect]:

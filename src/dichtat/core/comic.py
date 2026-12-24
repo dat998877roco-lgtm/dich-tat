@@ -23,6 +23,10 @@ MARGIN = 8  # dòng có tâm nằm trong vùng nới chừng này điểm ảnh 
 CROP_PAD = 10
 NO_SPACE_LANGS = ("zh", "ja")
 
+# Bộ đọc cả một lời thoại: (ảnh, vùng) -> (chữ đúng thứ tự, các dòng theo toạ độ ảnh), None khi
+# không đọc được (engines/ocr/manga_ocr.py read_box cho truyện Nhật).
+BoxReader = Callable[[np.ndarray, Rect], tuple[str, Sequence[OcrLine]] | None]
+
 
 @dataclass(frozen=True, slots=True)
 class ComicBox:
@@ -114,19 +118,29 @@ def read_comic(
     lang: str | None,
     zoom: float = ZOOM,
     min_confidence: float = MIN_CONFIDENCE,
+    read_box: BoxReader | None = None,
 ) -> list[TextBlock]:
     """Đọc các lời thoại trên `image` (toạ độ ảnh). `recognize(ảnh)` trả các dòng theo toạ độ
-    của ảnh đưa vào. Chữ nằm ngoài mọi vùng (thanh trang web, menu) không có trong kết quả."""
+    của ảnh đưa vào. Chữ nằm ngoài mọi vùng (thanh trang web, menu) không có trong kết quả.
+
+    `read_box(ảnh, vùng)`: bộ đọc thẳng cả một lời thoại (engines/ocr/manga_ocr.py cho truyện
+    Nhật), trả chữ đã đúng thứ tự và các dòng theo toạ độ `image`, None khi không đọc được. Có bộ
+    này thì không OCR cả màn hình nữa: `recognize` chỉ đọc lại những vùng nó trả None."""
     if not boxes:
         return []
     h, w = image.shape[:2]
-    everything = list(recognize(image))
+    everything = [] if read_box is not None else list(recognize(image))
     taken: set[int] = set()
     sep = "" if (lang or "").split("-")[0].lower() in NO_SPACE_LANGS else " "
     out: list[TextBlock] = []
     # Vùng nhỏ trước: dòng nằm ở chỗ hai vùng chồng nhau thuộc về vùng sát nó hơn.
     for box in sorted(boxes, key=lambda b: b.rect.area):
         rect = box.rect
+        whole = read_box(image, rect) if read_box is not None else None
+        if whole is not None and whole[0].strip() and whole[1]:
+            text, lines = whole
+            out.append(TextBlock(tuple(lines), drawing_room(box), text, lines[0].lang))
+            continue
         mine = []
         for i, ln in enumerate(everything):
             if i not in taken and _inside(ln, rect, MARGIN):

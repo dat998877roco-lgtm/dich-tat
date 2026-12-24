@@ -20,7 +20,7 @@ from typing import Protocol
 
 import numpy as np
 
-from dichtat.core.comic import ComicBox, read_comic
+from dichtat.core.comic import BoxReader, ComicBox, read_comic
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines
 from dichtat.core.models import (
@@ -245,6 +245,8 @@ class ScreenPipeline:
         self.scrolls = 0
         # Chế độ truyện tranh: dò vùng lời thoại rồi gom chữ theo vùng, chỉ khi trang đứng yên.
         self.comic: ComicDetector | None = None
+        # Bộ đọc cả một lời thoại (truyện Nhật: engines/ocr/manga_ocr.py), None: OCR cả màn hình.
+        self.box_reader: BoxReader | None = None
         self._comic_dirty = True
         # "Chỉ dịch phụ đề" (game, video): tự tìm vùng phụ đề, chỉ theo dõi chữ trong vùng đó.
         self.subtitles: SubtitleLocator | None = None
@@ -711,7 +713,13 @@ class ScreenPipeline:
         t2 = time.perf_counter()
         # Bộ đọc có cách đọc riêng cho truyện (RapidOCR: chữ Hàn viết tay) thì dùng cách đó.
         read = getattr(self._ocr, "recognize_comic", None) or self._ocr.recognize
-        local = read_comic(frame, boxes, lambda img: read(img, self._ocr_lang), self._ocr_lang)
+        local = read_comic(
+            frame,
+            boxes,
+            lambda img: read(img, self._ocr_lang),
+            self._ocr_lang,
+            read_box=self.box_reader,
+        )
         blocks = [
             TextBlock(
                 tuple(

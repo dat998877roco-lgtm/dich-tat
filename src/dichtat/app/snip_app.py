@@ -22,6 +22,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from logging.handlers import RotatingFileHandler
 
 import numpy as np
@@ -352,6 +353,7 @@ class SnipController(QObject):
             min_call_s=settings.window_min_call_ms / 1000,
             draft_factory=draft_factory or self._draft_translator,
             comic_provider=self._comic_detector,
+            box_reader_provider=self._manga_reader,
         )
         ws = self.window_scanner
         ws.regions_changed.connect(self._render_window)
@@ -373,6 +375,7 @@ class SnipController(QObject):
         # bộ dịch nháp khi đọc web theo tiếng nguồn (nạp model một lần mỗi tiếng)
         self._drafts: dict[str, Translator] = {}
         self._comic = None  # bộ cấp model dò bong bóng thoại (tạo khi bật lần đầu)
+        self._manga = None  # bộ cấp model đọc chữ truyện Nhật (tạo khi đọc truyện Nhật lần đầu)
         self.voice = voice or VoiceTranslator(
             source_factory=default_audio_source,
             engine_factory=self._voice_engine,
@@ -948,6 +951,21 @@ class SnipController(QObject):
                 on_status=lambda text, _serious: self.status.emit(text)
             )
         return self._comic.get()
+
+    def _manga_reader(self, lang: str | None):  # noqa: ANN202 - gọi từ luồng quét
+        """Bộ đọc cả lời thoại truyện Nhật (manga-ocr-charspot) khi đang dò bong bóng và nguồn là
+        tiếng Nhật; nguồn tự nhận thì không (chưa thử với chữ Hàn, Trung). None khi model đang tải
+        (tải ở luồng riêng, trong lúc đó đọc bằng OCR thường)."""
+        if not self.settings.comic_mode or (lang or "").lower() != "ja":
+            return None
+        from dichtat.engines.ocr import manga_ocr
+
+        if self._manga is None:
+            self._manga = manga_ocr.MangaOcrProvider(
+                on_status=lambda text, _serious: self.status.emit(text)
+            )
+        ocr = self._manga.get()
+        return None if ocr is None else partial(manga_ocr.read_box, ocr)
 
     def _voice_engine(self):  # noqa: ANN202 - gọi từ luồng nhận giọng
         from dichtat.engines.stt.factory import make_stt_engine

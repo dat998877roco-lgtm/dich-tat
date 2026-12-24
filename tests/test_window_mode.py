@@ -1198,3 +1198,44 @@ def test_comic_mode_translates_japanese_sound_effects_by_table(qapp):
         assert "おはよう" in sent and "シーン…" not in sent
     finally:
         scanner.stop()
+
+
+def test_japanese_comic_bubbles_use_the_box_reader_and_fall_back_to_ocr(qapp):
+    """Truyện Nhật: bộ đọc cả lời thoại (manga-ocr-charspot) thay OCR thường trong bong bóng; chỉ
+    khi đang dò bong bóng; bộ đọc lỗi hay chưa có thì đọc như cũ."""
+    from dichtat.core.comic import ComicBox
+
+    class OneBubble:
+        def detect(self, image):
+            return [ComicBox(Rect(10, 190, 440, 50), 0.9, True)]
+
+    asked: list[str | None] = []
+
+    def provider(lang):
+        asked.append(lang)
+        return lambda image, rect: ("待って", [OcrLine("待って", rect, 0.9, "ja")])
+
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    det = OneBubble()
+    scanner, _ = make_scanner(
+        scene, MockTranslator(), comic_provider=lambda: det, box_reader_provider=provider
+    )
+    scanner.start(42, "ja", "mock", follow_scroll=True)
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {"[vi] 待って"})
+        assert asked and set(asked) == {"ja"}
+    finally:
+        scanner.stop()
+
+    def broken(lang):
+        raise RuntimeError("onnxruntime hỏng")
+
+    scanner, _ = make_scanner(
+        scene, MockTranslator(), comic_provider=lambda: det, box_reader_provider=broken
+    )
+    scanner.start(42, "ja", "mock", follow_scroll=True)
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
+    finally:
+        scanner.stop()
