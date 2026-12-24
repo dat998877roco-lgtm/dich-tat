@@ -1,11 +1,12 @@
-"""Đọc chữ trong bong bóng truyện Nhật bằng manga-ocr-charspot-small, chạy trên CPU.
+"""Đọc chữ trong bong bóng truyện Nhật bằng manga-ocr-charspot-base, chạy trên CPU.
 
 Khác với RapidOCR (dò từng dòng rồi đọc), model này nhận cả ô chữ, tìm từng chữ, tự bỏ furigana và
 tự xếp thứ tự đọc dọc hay ngang. Đo trong container 25/12/2026 trên JMangaBench_Read (ô chữ cắt từ
-manga thật): 400 ô thoại đúng cả ô 92,8%, cách đọc RapidOCR của app 56,8%; 120 ô chữ tượng thanh
-78,3% so với 8,3%. Chữ nhỏ còn khoảng 15 điểm ảnh vẫn đúng 89,5%.
+manga thật): 400 ô thoại đúng cả ô 95,5%, cách đọc RapidOCR của app 56,8%; 120 ô chữ tượng thanh
+92,5% so với 8,3%. Chữ nhỏ còn khoảng 15 điểm ảnh vẫn đúng 93,0%. Bản small (44 MB) nhanh gấp ba
+(20 thay vì 60 ms mỗi ô, 2 luồng) nhưng kém hơn: 92,8% và 78,3%, chữ vẽ tay 81,6% so với 92,0%.
 
-- Model: muscgab/manga-ocr-charspot, thư mục small, giấy phép Apache-2.0, 44 MB. Tác giả ghi rõ nhãn
+- Model: muscgab/manga-ocr-charspot, thư mục base, giấy phép Apache-2.0, 177 MB. Tác giả ghi rõ nhãn
   chữ dùng để học lấy từ bộ animetext-ocr (CC BY-NC-SA 4.0); trọng số thì phát hành Apache-2.0.
 - Tiền xử lý, lọc khung trùng và nối thứ tự đọc viết lại theo manga_ocr_charspot/core.py và
   backends/onnx.py của cùng kho (Apache-2.0).
@@ -33,14 +34,14 @@ from dichtat.core.models import OcrLine, Rect
 
 log = logging.getLogger(__name__)
 
-MODEL_NAME = "manga-ocr-charspot-small"
+MODEL_NAME = "manga-ocr-charspot-base"
 BASE_URL = (
     "https://huggingface.co/muscgab/manga-ocr-charspot/resolve/"
-    "2727722459d7878ea17440ca8e47612179ba47cc/small/"
+    "2727722459d7878ea17440ca8e47612179ba47cc/base/"
 )
 # Mã SHA256 trùng với tệp SHA256SUMS của kho. Khác là tệp hỏng hoặc bị thay: xoá, không chạy.
 FILES = {
-    "model_fast.onnx": "8cf3b3e08209f372b188f9e641d740c67b2c1da70653e7bcbc23928454816d9b",
+    "model_fast.onnx": "b5c0f3a20efe42569be2ea21d2a1cc4a976665736d772f01ac543f3ef74d7c2c",
     "vocab.json": "9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5",
 }
 CELL = 16
@@ -52,7 +53,7 @@ _COMBOS = [a + b for a in "!?" for b in "!?"] + [
 ]
 MAX_LATIN = 0.15  # tỉ lệ chữ Latin cao hơn: để bộ đọc khác làm
 MIN_SCORE = 0.45  # điểm trung bình các chữ thấp hơn: coi như không đọc được
-MODEL_SIZE_MB = 44
+MODEL_SIZE_MB = 177
 RETRY_S = 120.0  # tải lỗi: thử lại sau chừng này giây (không tải dồn dập khi mất mạng)
 _CHUNK = 1 << 20
 
