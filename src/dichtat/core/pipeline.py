@@ -32,6 +32,7 @@ from dichtat.core.models import (
     Translation,
     TranslationContext,
 )
+from dichtat.core.presence import InkSignature, ink_signature, ink_verdict, worth_tracking
 from dichtat.core.scroll import STEP as SCROLL_STEP
 from dichtat.core.scroll import estimate_scroll, gray_small
 from dichtat.core.service import TranslationService
@@ -96,6 +97,14 @@ def default_priority(region: TextRegion) -> tuple[int, int]:
 COMIC_STILL_AREA = 0.015
 
 
+_VERDICT = {
+    "same": Presence.SAME,
+    "changed": Presence.CHANGED,
+    "gone": Presence.GONE,
+    "unsure": Presence.UNSURE,
+}
+
+
 class ComicDetector(Protocol):
     def detect(self, image: np.ndarray) -> list[ComicBox]: ...
 
@@ -122,6 +131,9 @@ class ScreenPipeline:
         self._prev: np.ndarray | None = None
         # Ảnh thu nhỏ từng vùng chữ ở lần cuối thấy chữ đó (toạ độ trong khung hình)
         self._sigs: dict[int, np.ndarray] = {}
+        # Nét chữ từng vùng ở lần cuối thấy chữ đó: xét chữ còn hay mất (core/presence.py). Ảnh thu
+        # nhỏ (_sigs) chỉ còn dùng để dời vùng theo trang cuộn.
+        self._inks: dict[int, InkSignature] = {}
         # Dời bản dịch theo khi trang cuộn (đọc web): khung xám thu nhỏ lần trước, các dải mới
         # lộ ra phải OCR ở lần quét tới, id vùng vừa dời ở lần gọi gần nhất.
         self.follow_scroll = follow_scroll
@@ -143,6 +155,7 @@ class ScreenPipeline:
         """Quên khung trước và mọi vùng (khi đổi cửa sổ hoặc tắt chế độ)."""
         self._prev = None
         self._sigs.clear()
+        self._inks.clear()
         self._scroll_gray = None
         self._force = []
         self._doubt.clear()
@@ -212,6 +225,7 @@ class ScreenPipeline:
             if d_move < SAME_DIFF * 1.5 and d_move <= d_stay:
                 region.rect = region.rect.offset(0, dy)
                 self._sigs[region.region_id] = here
+                self._set_ink(region.region_id, frame, target)
                 moved.append(region.region_id)
             elif d_stay >= GONE_DIFF:
                 out.append(region.region_id)  # chỗ cũ giờ là thứ khác hẳn: chữ đã trôi đi
@@ -221,8 +235,7 @@ class ScreenPipeline:
                 recheck.append(local)
                 doubt.add(region.region_id)
         gone = self.tracker.remove(out)
-        for rid in gone:
-            self._sigs.pop(rid, None)
+        self._forget(gone)
         if moved:
             self.scrolls += 1
             # Khung so sánh của lần quét đầy đủ cũng dời theo: lần quét tới chỉ OCR dải mới lộ
@@ -246,9 +259,17 @@ class ScreenPipeline:
         return gone
 
     def _presence(self, frame: np.ndarray, origin: Rect):  # noqa: ANN202
+        """Xét chữ của một vùng còn ở chỗ đó không, bằng nét chữ (không bằng độ sáng: màn tối đi
+        lúc mở hộp thoại không phải chữ mất, chữ thay bằng chữ khác cùng màu thì là mất)."""
+
         def check(region: TextRegion) -> Presence:
+            local = region.rect.offset(-origin.x, -origin.y)
+            ink = self._inks.get(region.region_id)
+            if ink is not None:
+                return _VERDICT[ink_verdict(ink, frame, local)]
+            # Vùng không có nét để so (khối màu phẳng, chữ quá mờ): so độ sáng như trước.
             old = self._sigs.get(region.region_id)
-            cur = region_signature(frame, region.rect.offset(-origin.x, -origin.y))
+            cur = region_signature(frame, local)
             if old is None or cur is None or old.shape != cur.shape:
                 return Presence.UNSURE
             diff = float(np.abs(cur - old).mean())
@@ -259,6 +280,18 @@ class ScreenPipeline:
             return Presence.CHANGED
 
         return check
+
+    def _set_ink(self, rid: int, frame: np.ndarray, local: Rect) -> None:
+        sig = ink_signature(frame, local)
+        if sig is None:
+            self._inks.pop(rid, None)
+        else:
+            self._inks[rid] = sig
+
+    def _forget(self, region_ids) -> None:  # noqa: ANN001
+        for rid in region_ids:
+            self._sigs.pop(rid, None)
+            self._inks.pop(rid, None)
 
     def quick_check(
         self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()
@@ -276,8 +309,7 @@ class ScreenPipeline:
             if touches_hidden(r.rect, hidden) or check(r) is Presence.GONE
         ]
         removed = self.tracker.remove(gone)
-        for rid in removed:
-            self._sigs.pop(rid, None)
+        self._forget(removed)
         return [*scrolled_out, *removed]
 
     def scan(self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()) -> ScanResult:
@@ -291,8 +323,7 @@ class ScreenPipeline:
             covered = self.tracker.remove(
                 [r.region_id for r in self.tracker.regions() if touches_hidden(r.rect, hidden)]
             )
-            for rid in covered:
-                self._sigs.pop(rid, None)
+            self._forget(covered)
             hidden_gone += covered
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
@@ -328,6 +359,7 @@ class ScreenPipeline:
                 lines.append(OcrLine(line.text, screen_rect, line.confidence, line.lang))
         t2 = time.perf_counter()
 
+        lines = [ln for ln in lines if worth_tracking(ln.text, self._ocr_lang)]
         blocks = group_lines(lines, lang=self._ocr_lang, reading=self.follow_scroll)
         if hidden:
             blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
@@ -351,17 +383,18 @@ class ScreenPipeline:
         return doubt
 
     def _after_update(self, update, frame: np.ndarray, origin: Rect) -> list[Segment]:  # noqa: ANN001
-        for rid in update.removed:
-            self._sigs.pop(rid, None)
+        self._forget(update.removed)
         for rid in update.seen:
             region = self.tracker.get(rid)
             if region is None:
                 continue
-            sig = region_signature(frame, region.rect.offset(-origin.x, -origin.y))
+            local = region.rect.offset(-origin.x, -origin.y)
+            sig = region_signature(frame, local)
             if sig is None:
                 self._sigs.pop(rid, None)
             else:
                 self._sigs[rid] = sig
+            self._set_ink(rid, frame, local)
         changed = sorted(update.changed, key=self._priority)
         return [Segment(r.region_id, r.version, r.source_text, r.kind) for r in changed]
 
