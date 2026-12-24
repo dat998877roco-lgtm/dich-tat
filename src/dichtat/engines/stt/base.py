@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import numpy as np
+
+from dichtat.context.repetition import collapse_repeats
 
 
 class SttError(Exception):
@@ -123,3 +125,25 @@ def is_hallucination(
     if any(norm.startswith(p) for p in _FAKE_PREFIXES):
         return True
     return _repetitive(norm)
+
+
+# Whisper lặp một cụm từ chừng này lần liền trở lên là vòng lặp của model, không phải lời nói.
+STT_REPEAT_RUN = 4
+# Cắt lặp xong mà chỉ còn ít chữ cái hơn chừng này ("la", "haha") thì là nhạc/tiếng động: bỏ.
+MIN_LETTERS_AFTER_TRIM = 6
+
+
+def clean_transcript(t: Transcript) -> Transcript | None:
+    """Câu đem dịch được, hoặc None nếu nên bỏ.
+
+    Whisper đôi khi nghe đúng câu đầu rồi lặp mãi ("Thank you. Thank you. Thank you. ...").
+    Trước đây cả câu bị bỏ vì lặp; giờ cắt phần lặp về một lần rồi mới lọc câu bịa, để câu
+    thật không bị mất.
+    """
+    text = collapse_repeats(t.text, min_run=STT_REPEAT_RUN)
+    if text != t.text:
+        letters = sum(ch.isalpha() for ch in normalize(text))
+        if letters < MIN_LETTERS_AFTER_TRIM:
+            return None
+        t = replace(t, text=text)
+    return None if is_hallucination(t) else t

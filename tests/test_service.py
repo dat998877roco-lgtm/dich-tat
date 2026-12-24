@@ -86,3 +86,14 @@ def test_ocr_variants_reuse_translation_memory(db):
     svc.translate([Segment(4, 1, "OK")], ctx)
     assert svc.lookup([Segment(5, 1, "O.K")], ctx)[1]
     assert len(tr.calls) == 2
+
+
+def test_model_loop_trimmed_before_showing(db):
+    class LoopTranslator(MockTranslator):
+        def translate(self, segments, ctx):
+            self.calls.append(list(segments))
+            return {s.region_id: "Tôi không biết. " * 12 for s in segments}
+
+    svc = TranslationService(LoopTranslator(), db)
+    out = svc.translate([Segment(1, 1, "I don't know.")], TranslationContext())
+    assert out[0].text == "Tôi không biết."

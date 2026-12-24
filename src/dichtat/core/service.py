@@ -22,6 +22,7 @@ from dichtat.context.normalize import (
     normalize_text,
 )
 from dichtat.context.prompt import PROMPT_VERSION
+from dichtat.context.repetition import trim_repetition
 from dichtat.core.models import Segment, Translation, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
@@ -35,7 +36,8 @@ def _display(source: str, raw: str) -> str | None:
     None khi bản dịch rỗng mà chữ gốc có chữ cái (model làm rơi dòng, hoặc bộ nhớ dịch cũ còn
     lưu bản rỗng): coi như chưa dịch. Chữ gốc chỉ có ký hiệu/số thì bản rỗng vẫn hợp lệ.
     """
-    text = fix_sentence_case(source, fix_vi_spelling(clean_display_text(raw)))
+    text = trim_repetition(source, clean_display_text(raw))
+    text = fix_sentence_case(source, fix_vi_spelling(text))
     if not text and sum(ch.isalpha() for ch in source) >= 2:
         return None
     return text

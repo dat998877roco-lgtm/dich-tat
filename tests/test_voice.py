@@ -988,3 +988,51 @@ def test_live_min_call_spacing_depends_on_translator():
     assert live_min_call_s(replace(s, translator="gemini", window_min_call_ms=4000)) == 2.0
     assert live_min_call_s(replace(s, translator="ollama", window_min_call_ms=4000)) == 0.3
     assert live_min_call_s(replace(s, translator="gemini", window_min_call_ms=1000)) == 1.0
+
+
+def test_clean_transcript_trims_whisper_loops_instead_of_dropping():
+    from dichtat.engines.stt.base import clean_transcript
+
+    loop = Transcript(
+        "We have to leave now. Thank you. Thank you. Thank you. Thank you. Thank you.",
+        avg_logprob=-0.3,
+    )
+    got = clean_transcript(loop)
+    assert got is not None and got.text == "We have to leave now. Thank you."
+    # lặp mà cắt xong chỉ còn "la" là nhạc: bỏ như trước
+    assert clean_transcript(Transcript("la la la la la la la la", avg_logprob=-0.2)) is None
+    real = Transcript("Get to the bridge before the guards arrive!", avg_logprob=-0.2)
+    assert clean_transcript(real) is real
+    assert clean_transcript(Transcript("Thanks for watching!", avg_logprob=-0.2)) is None
+
+
+def test_translate_context_skips_lines_heard_long_ago():
+    from dichtat.app.voice_mode import CONTEXT_MAX_AGE_S, VoiceLine
+    from dichtat.core.models import TranslationContext
+    from dichtat.core.service import TranslationService
+    from dichtat.engines.translate.mock import MockTranslator
+
+    class CtxTranslator(MockTranslator):
+        def __init__(self):
+            super().__init__()
+            self.contexts = []
+
+        def translate(self, segments, ctx):
+            self.contexts.append(ctx)
+            return super().translate(segments, ctx)
+
+    now = [1000.0]
+    voice, _ = make_voice(
+        FakeSource([]), FakeEngine([]), min_call_s=0.0, stale_s=600.0, clock=lambda: now[0]
+    )
+    voice.ctx = TranslationContext()
+    tr = CtxTranslator()
+    service = TranslationService(tr, Database(":memory:"))
+    stop = threading.Event()
+    old_t = now[0] - CONTEXT_MAX_AGE_S - 5
+    voice._recent.extend([(1, "Old scene line", old_t), (2, "Just said this", now[0] - 3)])
+    voice._recent_vi = {2: "Vừa nói câu này"}
+    voice._recent.append((3, "What now?", now[0]))
+    voice._pending = [VoiceLine(3, "What now?", "en", now[0])]
+    voice.translate_step(service, stop)
+    assert [c.recent_lines for c in tr.contexts] == [["Just said this => Vừa nói câu này"]]

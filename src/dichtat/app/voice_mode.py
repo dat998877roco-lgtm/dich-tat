@@ -40,7 +40,7 @@ from dichtat.engines.stt.base import (
     SttEngine,
     SttError,
     Transcript,
-    is_hallucination,
+    clean_transcript,
     transcribe_batch,
 )
 from dichtat.engines.translate.base import TranslationError, Translator
@@ -55,6 +55,9 @@ SOUND_FLOOR = 1e-4  # mẫu nhỏ hơn mức này coi là im lặng (loa vẫn g
 REOPEN_AFTER_S = (4.0, 8.0, 16.0, 30.0)  # im lặng bấy lâu thì mở lại loa mặc định, lùi dần
 LANG_VOTES = 5  # tự nhận ngôn ngữ: xét chừng ấy lượt gần nhất
 LANG_LOCK_HITS = 3  # ... cùng một tiếng từ chừng ấy lượt thì khóa luôn tiếng đó
+# Câu nghe trước câu đang dịch quá chừng này giây thì không gửi kèm làm ngữ cảnh nữa: thường
+# đã sang cảnh khác, video khác, người nói khác (ý tưởng từ TA-LiveSub, MIT).
+CONTEXT_MAX_AGE_S = 45.0
 
 
 class CaptionReader(Protocol):
@@ -134,7 +137,7 @@ class VoiceTranslator(QObject):
         self._threads: list[threading.Thread] = []
         self._next_id = 1
         # Vài câu vừa nghe (chữ gốc), gửi kèm khi dịch để giữ xưng hô và mạch hội thoại.
-        self._recent: deque[tuple[int, str]] = deque(maxlen=6)
+        self._recent: deque[tuple[int, str, float]] = deque(maxlen=6)  # (id, chữ, lúc nghe)
         # Bản dịch của các câu đó: gửi kèm để model giữ đúng xưng hô, tên riêng đã dùng.
         self._recent_vi: dict[int, str] = {}
         self.ctx = TranslationContext()
@@ -439,17 +442,20 @@ class VoiceTranslator(QObject):
                     ms,
                 )
             voted = False
-            for tr in results:
-                if is_hallucination(tr):
+            for raw in results:
+                tr = clean_transcript(raw)
+                if tr is None:
                     self.stats["filtered"] += 1
                     log.info(
                         "Bỏ câu nghi bịa: %r (%.1f s, no_speech %.2f, logprob %.2f)",
-                        tr.text,
-                        tr.duration_s,
-                        tr.no_speech_prob,
-                        tr.avg_logprob,
+                        raw.text[:120],
+                        raw.duration_s,
+                        raw.no_speech_prob,
+                        raw.avg_logprob,
                     )
                     continue
+                if tr.text != raw.text:
+                    log.info("Cắt đoạn lặp: %r -> %r", raw.text[:120], tr.text)
                 log.info("Nghe %.1f s -> %r (%s, %.0f ms)", tr.duration_s, tr.text, tr.language, ms)
                 if not voted:  # cả lượt chỉ nhận ngôn ngữ một lần: một phiếu
                     voted = True
@@ -479,7 +485,7 @@ class VoiceTranslator(QObject):
         line = VoiceLine(self._next_id, text.strip(), language, self._clock())
         self._next_id += 1
         with self._pending_lock:
-            self._recent.append((line.line_id, line.text))
+            self._recent.append((line.line_id, line.text, line.heard_at))
         self.stats["lines"] += 1
         self.line_heard.emit(line.line_id, line.text)
         if language == "vi":  # đã là tiếng Việt thì không cần dịch
@@ -539,7 +545,7 @@ class VoiceTranslator(QObject):
 
     def _remember(self, translations) -> None:  # noqa: ANN001
         with self._pending_lock:
-            keep = {i for i, _ in self._recent}
+            keep = {i for i, _, _ in self._recent}
             for t in translations:
                 if t.region_id in keep:
                     self._recent_vi[t.region_id] = t.text
@@ -565,11 +571,14 @@ class VoiceTranslator(QObject):
             return 0.5
         segments = [Segment(ln.line_id, 1, ln.text, ContentKind.DIALOGUE) for ln in lines]
         first = min(ln.line_id for ln in lines)
+        oldest = min(ln.heard_at for ln in lines)
         with self._pending_lock:
             recent = list(self._recent)
             recent_vi = dict(self._recent_vi)
         before = [
-            f"{t} => {recent_vi[i]}" if i in recent_vi else t for i, t in recent if i < first
+            f"{t} => {recent_vi[i]}" if i in recent_vi else t
+            for i, t, heard in recent
+            if i < first and oldest - heard <= CONTEXT_MAX_AGE_S
         ][-4:]
         ctx = replace(self.ctx, recent_lines=before) if before else self.ctx
         cached, misses = service.lookup(segments, ctx)
