@@ -191,6 +191,51 @@ def test_text_under_translucent_panel_is_hidden_then_shown_again(db):
     assert not region.needs_translation
 
 
+def _sparse_text_frame(bg=70, ink=235):
+    """Chữ thưa như chữ thật (nét ~25% khung), để trung vị khung là màu nền."""
+    rng = np.random.default_rng(7)
+    frame = np.full((200, 320, 4), bg, np.uint8)
+    strokes = rng.random((-(-RECT.h // 3), -(-RECT.w // 3))) < 0.25
+    strokes = strokes.repeat(3, 0).repeat(3, 1)[: RECT.h, : RECT.w]
+    frame[RECT.y : RECT.bottom, RECT.x : RECT.right, :3][strokes] = ink
+    return frame
+
+
+def test_whole_screen_dimmed_for_dialog_keeps_translation_but_fading_text_hides_it(db):
+    """Master Duel mở hộp thoại làm cả màn tối còn ~0,2 (vết thật B 25/12): bản dịch nền giữ
+    nguyên, không chớp. Chữ mờ dần trên nền giữ nguyên độ sáng thì ẩn; tối gần đen thì cũng ẩn."""
+    frame = _sparse_text_frame()
+    ocr = FakeOcr([("Daily", RECT)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = frame
+    segs = pipe.scan(frame, ORIGIN).segments
+    rid = segs[0].region_id
+    from dichtat.core.models import TranslationContext
+
+    assert pipe.translate(segs, TranslationContext())
+
+    def faded_after(img):
+        pipe.quick_check(img, ORIGIN)
+        region = pipe.tracker.get(rid)
+        assert region is not None and region.translated_text == "[vi] Daily"
+        return region.faded
+
+    def dim(k):
+        out = frame.copy()
+        out[:, :, :3] = (out[:, :, :3] * k).astype(np.uint8)
+        return out
+
+    assert not faded_after(dim(0.2))
+    assert not faded_after(frame)
+    fading = frame.copy()  # nét pha về màu nền còn 15%, nền y nguyên
+    fading[:, :, :3] = (70 + (frame[:, :, :3].astype(np.float32) - 70) * 0.15).astype(np.uint8)
+    assert faded_after(fading)
+    assert not faded_after(frame)
+    assert faded_after(dim(0.08))
+    assert faded_after(_under_panel(frame))
+    assert not faded_after(frame)
+
+
 def test_faint_line_under_panel_is_not_grouped_with_panel_text(db):
     frame = text_frame(1)
     ocr = FakeOcr([("Watch a replay", RECT)])

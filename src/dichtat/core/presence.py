@@ -82,6 +82,14 @@ def ink_rms(sig: InkSignature, frame: np.ndarray, rect: Rect) -> float | None:
     return float(np.sqrt((detail * detail * sig.mask).sum() / max(1.0, float(sig.mask.sum()))))
 
 
+def ink_light(frame: np.ndarray, rect: Rect) -> float | None:
+    """Độ sáng nền của vùng chữ (trung vị mức xám: nét chữ chiếm ít hơn nửa khung nên trung vị là
+    nền). Cả màn tối đi (hộp thoại) thì nó tụt theo đúng tỉ lệ nét; chữ mờ dần hay bị bảng màu
+    trong mờ đè lên thì nét tụt còn nền gần như giữ nguyên."""
+    gray = _gray(frame, rect)
+    return None if gray is None else float(np.median(gray))
+
+
 def ink_similarity(sig: InkSignature, frame: np.ndarray, rect: Rect) -> float | None:
     """0 (không còn nét nào giống) đến 1 (y nguyên). Dò lệch tối đa 1 điểm ảnh, chịu được đảo màu
     (nút được chọn). None khi vùng không so được (đổi cỡ, ra ngoài khung)."""

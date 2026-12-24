@@ -34,6 +34,7 @@ from dichtat.core.models import (
 )
 from dichtat.core.presence import (
     InkSignature,
+    ink_light,
     ink_rms,
     ink_signature,
     ink_verdict,
@@ -68,8 +69,23 @@ NCC_MIN_STD = 6.0  # ảnh lúc đọc phẳng hơn mức này thì NCC không �
 NCC_FLAT_STD = 2.0  # bây giờ phẳng hẳn (chữ mất, còn nền trơn) thì coi như không còn tương quan
 LOW_NCC_CONFIRM = 2  # kiểm tra nhanh (không OCR): cần chừng này lần thấp liền nhau mới xoá
 # Nét chữ chỉ còn chừng này phần độ đậm lúc rõ nhất: chữ bị che mờ (bảng lá bài trong mờ 90% trượt
-# đè lên: ~0,10), ẩn bản dịch. Màn tối đi khi mở hộp thoại (~0,35) và chữ nhấp nháy (~0,4) vẫn hiện.
+# đè lên: ~0,10) hoặc mờ dần, ẩn bản dịch. Chữ nhấp nháy (~0,4) vẫn hiện.
 FADED_INK = 0.22
+# Trừ khi cả nền cũng tối đi gần đúng tỉ lệ đó: màn tối lại khi game mở hộp thoại. Master Duel tối
+# còn 0,19-0,27 (vết thật B 25/12: hộp 'Item Obtained', 'Deck Reset'); ẩn ở đó làm bản dịch của cả
+# màn nền chớp mỗi lần mở/đóng hộp (chớp 11 -> 34). Dưới DIM_FLOOR thì chữ gần như không còn thấy:
+# vẫn ẩn. Nền quá tối (dưới DIM_MIN_LIGHT mức xám) thì tỉ lệ độ sáng không tin được: theo nét.
+DIM_FLOOR = 0.12
+DIM_LIGHT_RATIO = 2.0  # nền tụt không ít hơn nét quá chừng này lần: coi là màn tối đi
+DIM_MIN_LIGHT = 12.0
+
+
+def _dimmed(ratio: float, light: float | None, peak_light: float | None) -> bool:
+    """Nét chìm còn `ratio` lần lúc rõ nhất vì cả màn tối đi (nền tụt gần đúng tỉ lệ đó), không
+    phải vì chữ bị bảng trong mờ đè hay đang mờ dần (nền gần như giữ nguyên)."""
+    if light is None or peak_light is None or peak_light < DIM_MIN_LIGHT or ratio < DIM_FLOOR:
+        return False
+    return light / peak_light <= DIM_LIGHT_RATIO * ratio
 
 
 def signature_ncc(old: np.ndarray, cur: np.ndarray) -> float | None:
@@ -179,7 +195,8 @@ class ScreenPipeline:
         # nhỏ (_sigs) chỉ còn dùng để dời vùng theo trang cuộn.
         self._inks: dict[int, InkSignature] = {}
         self._low_ncc: dict[int, int] = {}  # vùng -> số lần liền tương quan ảnh thu nhỏ thấp
-        self._peak: dict[int, float] = {}  # vùng -> độ đậm nét lớn nhất từng thấy (ink rms)
+        # vùng -> (độ đậm nét lớn nhất từng thấy (ink rms), độ sáng nền lúc đó)
+        self._peak: dict[int, tuple[float, float | None]] = {}
         self.fade_changed = False  # có vùng vừa chìm hẳn hoặc rõ lại (cần vẽ lại lớp dịch)
         # Dời bản dịch theo khi trang cuộn (đọc web): khung xám thu nhỏ lần trước, các dải mới
         # lộ ra phải OCR ở lần quét tới, id vùng vừa dời ở lần gọi gần nhất.
@@ -346,7 +363,7 @@ class ScreenPipeline:
             if ink is not None and verdict is not Presence.GONE:
                 rms = ink_rms(ink, frame, local)
                 if rms is not None:
-                    self._fade(region, rms)
+                    self._fade(region, rms, ink_light(frame, local))
             if verdict is Presence.SAME or verdict is Presence.GONE:
                 self._low_ncc.pop(region.region_id, None)
                 return verdict
@@ -377,17 +394,21 @@ class ScreenPipeline:
             # đậm nhất trong khung, dễ là nét chữ của bảng vừa trượt sát vào (cảnh game giả 24/12:
             # 'Fusion Festival' dưới bảng lá bài, nét 'Dark Magician' lấn vào mép trên khung).
             level = ink_rms(old, frame, local) if same_shape else sig.rms
-            self._fade(region, sig.rms if level is None else level)
+            self._fade(region, sig.rms if level is None else level, ink_light(frame, local))
         if region is not None and region.faded and same_shape:
             return  # giữ nét lúc còn rõ để so: nét chìm thì mask lẫn cả nền
         self._inks[rid] = sig
 
-    def _fade(self, region: TextRegion, rms: float) -> None:
+    def _fade(self, region: TextRegion, rms: float, light: float | None = None) -> None:
         """Ghi độ đậm nét hiện tại của vùng: chìm dưới FADED_INK lần lúc rõ nhất thì ẩn bản dịch,
-        rõ lại thì hiện lại (bản dịch vẫn giữ, không phải dịch lại)."""
-        peak = max(self._peak.get(region.region_id, 0.0), rms)
-        self._peak[region.region_id] = peak
-        faded = rms < FADED_INK * peak
+        rõ lại thì hiện lại (bản dịch vẫn giữ, không phải dịch lại). Cả nền tối đi theo (màn tối
+        khi mở hộp thoại) thì không ẩn, xem DIM_FLOOR."""
+        peak, peak_light = self._peak.get(region.region_id, (0.0, None))
+        if rms >= peak:
+            peak, peak_light = rms, light
+            self._peak[region.region_id] = (peak, peak_light)
+        ratio = rms / peak if peak > 0 else 1.0
+        faded = ratio < FADED_INK and not _dimmed(ratio, light, peak_light)
         if faded != region.faded:
             region.faded = faded
             self.fade_changed = True
@@ -534,7 +555,7 @@ class ScreenPipeline:
             level = ink_rms(ink, frame, local)
             if level is None:
                 continue
-            self._fade(region, level)
+            self._fade(region, level, ink_light(frame, local))
             if region.faded:
                 faded.append(region.rect)
         if not faded:
