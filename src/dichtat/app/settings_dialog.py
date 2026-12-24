@@ -146,6 +146,12 @@ class SettingsDialog(QDialog):
             "tên giống hệt. Tên trong Từ điển của hồ sơ luôn được ưu tiên."
         )
         self.learn_names.setChecked(s.learn_names)
+        self.fast_draft = QCheckBox("Đọc web tiếng Anh: hiện ngay bản dịch nháp khi cuộn trang")
+        self.fast_draft.setToolTip(
+            "Dùng model dịch của Firefox chạy trên máy (tải ~32 MB lần đầu, không gửi chữ đi đâu). "
+            "Bản nháp dịch sát chữ; bản dịch của bộ dịch chính thay vào khi trang đứng yên."
+        )
+        self.fast_draft.setChecked(s.fast_draft)
         self.watch_after_select = QCheckBox("Chọn vùng xong thì tự dịch lại khi chữ trong vùng đổi")
         self.watch_after_select.setToolTip(
             "Như bật tự đọc lại (theo dõi vùng): chuyển cảnh, câu thoại mới là dịch lại; chữ "
@@ -180,6 +186,7 @@ class SettingsDialog(QDialog):
         tr_form.addRow(self.local_fallback)
         tr_form.addRow(self.hint_from_title)
         tr_form.addRow(self.learn_names)
+        tr_form.addRow(self.fast_draft)
         tr_form.addRow(self.watch_after_select)
         tr_form.addRow("Model trên máy:", model_row)
         tr_form.addRow("", self.model_note)
@@ -334,6 +341,7 @@ class SettingsDialog(QDialog):
             local_fallback=self.local_fallback.isChecked(),
             hint_from_title=self.hint_from_title.isChecked(),
             learn_names=self.learn_names.isChecked(),
+            fast_draft=self.fast_draft.isChecked(),
             watch_after_select=self.watch_after_select.isChecked(),
             ollama_model=self.ollama_model.currentText().strip() or self._orig.ollama_model,
             window_min_call_ms=self.min_call.value() * 1000,

@@ -52,6 +52,8 @@ READING_BATCH = 12  # số đoạn mỗi lượt dịch khi đọc trang (web, v
 # dịch từng ít một để đoạn đang nhìn có bản dịch sau 2-3 giây thay vì 10-17 giây cho cả lô.
 READING_BATCH_CHARS = {"ollama": 320}
 READING_BATCH_CHARS_DEFAULT = 1600
+DRAFT_BATCH = 8  # số đoạn mỗi lượt dịch nháp (model nhanh ~30-230 ms mỗi câu)
+DRAFT_POLL_S = 0.15  # luồng dịch nháp xem có chữ mới chưa dịch sau mỗi chừng này giây
 
 
 def take_batch(segments: list[Segment], max_segments: int, max_chars: int) -> list[Segment]:
@@ -437,10 +439,13 @@ class WindowScanner(QObject):
         batch_max: int = 40,
         max_attempts: int = 2,
         clock: Callable[[], float] = time.monotonic,
+        draft_factory: Callable[[str], Translator | None] | None = None,
     ) -> None:
+        """draft_factory(lang): bộ dịch nhanh cho bản nháp khi đọc trang (None: không có/tắt)."""
         super().__init__()
         self._ocr_factory = ocr_factory
         self._translator_factory = translator_factory
+        self._draft_factory = draft_factory
         self._db_factory = db_factory
         self._grab_factory = grab_factory
         self._api_given = window_api
@@ -451,7 +456,13 @@ class WindowScanner(QObject):
         self._max_attempts = max_attempts
         self._clock = clock
         self.gate = RateGate(min_interval_s=min_call_s)
-        self.stats = {"scans": 0, "model_calls": 0, "model_segments": 0, "cache_hits": 0}
+        self.stats = {
+            "scans": 0,
+            "model_calls": 0,
+            "model_segments": 0,
+            "cache_hits": 0,
+            "drafts": 0,
+        }
 
         self._tracker = RegionTracker()
         self._lock = threading.Lock()
@@ -535,6 +546,15 @@ class WindowScanner(QObject):
                 daemon=True,
             ),
         ]
+        if follow_scroll and self._draft_factory is not None:
+            self._threads.append(
+                threading.Thread(
+                    target=self._draft_loop,
+                    args=(self.ctx, lang, stop),
+                    name="win-draft",
+                    daemon=True,
+                )
+            )
         for t in self._threads:
             t.start()
 
@@ -892,7 +912,7 @@ class WindowScanner(QObject):
 
         found = []
         for r in self._tracker.regions():
-            if r.region_id in ids or r.needs_translation or not r.translated_text:
+            if r.region_id in ids or r.needs_final or not r.translated_text:
                 continue
             src = strip_footnotes(r.source_text).strip()
             vi = r.translated_text.strip()
@@ -914,7 +934,7 @@ class WindowScanner(QObject):
         with self._lock:
             settle = dict(self._settle)
         for r in self._tracker.regions():
-            if not r.needs_translation:
+            if not r.needs_final:
                 continue
             if self._attempts.get((r.region_id, r.version), 0) >= self._max_attempts:
                 continue
@@ -936,6 +956,62 @@ class WindowScanner(QObject):
             # Game: đoạn dài (hội thoại, nhiệm vụ) trước, chữ HUD ngắn sau.
             out.sort(key=lambda s: -len(s.text))
         return out, settled, next_due
+
+    # ----- bản nháp khi đọc trang -----
+    def _draft_loop(self, ctx: TranslationContext, lang: str, stop: threading.Event) -> None:
+        """Chữ vừa hiện ra (trang vừa cuộn) có bản nháp của bộ dịch nhanh ngay, không đợi trang
+        đứng yên hay lượt gọi model chính đang chạy. Model chính dịch lại sau và thay vào đúng
+        khung đó (vùng có bản nháp vẫn `needs_final`). Bộ dịch nhanh lỗi thì chỉ tắt bản nháp."""
+        try:
+            drafter = self._draft_factory(lang) if self._draft_factory is not None else None
+        except Exception:  # noqa: BLE001
+            log.exception("Không tạo được bộ dịch nhanh, bỏ bản nháp")
+            return
+        if drafter is None:
+            return
+        service = TranslationService(drafter, self._db_factory(), batch_size=DRAFT_BATCH)
+        while not stop.wait(DRAFT_POLL_S):
+            batch = self._draft_candidates()
+            if not batch:
+                continue
+            t0 = time.perf_counter()
+            try:
+                results = service.translate(batch, ctx)
+            except Exception as e:  # noqa: BLE001 - lỗi model nháp không được làm hỏng dịch chính
+                log.warning("Bộ dịch nhanh lỗi, tắt bản nháp lượt này: %s", e)
+                return
+            if stop.is_set():
+                return
+            ok = [t for t in results if self._tracker.accept(t, draft=True)]
+            ms = (time.perf_counter() - t0) * 1000
+            self.stats["drafts"] += len(ok)
+            log.debug("Bản nháp: %d/%d đoạn, %.0f ms", len(ok), len(batch), ms)
+            trace = self.trace
+            if trace is not None:
+                trace.write(
+                    {
+                        "ev": "draft",
+                        "ids": [s.region_id for s in batch],
+                        "ok": [t.region_id for t in ok],
+                        "ms": round(ms, 1),
+                    }
+                )
+            if ok:
+                self.regions_changed.emit()
+
+    def _draft_candidates(self) -> list[Segment]:
+        """Vùng chưa có bản dịch nào cho chữ hiện tại, từ trên xuống như người đọc."""
+        out = []
+        for r in self._tracker.regions():  # đã xếp theo (y, x)
+            if not r.needs_translation:
+                continue
+            text = strip_footnotes(r.source_text)
+            if not worth_translating(text):
+                continue
+            out.append(Segment(r.region_id, r.version, text, r.kind))
+            if len(out) >= DRAFT_BATCH:
+                break
+        return out
 
     def _is_current(self, seg: Segment) -> bool:
         region = self._tracker.get(seg.region_id)

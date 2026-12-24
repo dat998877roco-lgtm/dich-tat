@@ -351,6 +351,7 @@ class RegionTracker:
         region.rect = block.rect
         region.version += 1
         region.translated_text = None
+        region.draft = False
         region.pending_text, region.pending_count = None, 0
         return True
 
@@ -368,13 +369,18 @@ class RegionTracker:
         return best
 
     # ----- stale guard -----
-    def accept(self, result: Translation) -> bool:
-        """Ghi bản dịch nếu còn hợp lệ. Trả về False khi kết quả đã lỗi thời."""
+    def accept(self, result: Translation, draft: bool = False) -> bool:
+        """Ghi bản dịch nếu còn hợp lệ. Trả về False khi kết quả đã lỗi thời.
+
+        draft: bản nháp của bộ dịch nhanh; không ghi đè bản dịch thật đã có của cùng chữ."""
         with self._lock:
             region = self._regions.get(result.region_id)
             if region is None or region.version != result.version:
                 return False
+            if draft and not region.needs_translation:
+                return False  # đã có bản dịch (thật hoặc nháp) cho chữ này
             region.translated_text = result.text
             region.translated_version = result.version
+            region.draft = draft
             region.stale_text = None
             return True

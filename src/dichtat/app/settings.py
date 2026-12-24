@@ -57,6 +57,9 @@ class Settings:
     voice_lang: str = "auto"  # ngôn ngữ nói: "auto" (tự nhận) hoặc mã Whisper: en, ja, zh, ko...
     # tự nhớ tên riêng (người, nơi, chiêu thức) model đã dịch, giữ cách viết thống nhất
     learn_names: bool = True
+    # Đọc web tiếng Anh: hiện ngay bản nháp của model dịch Firefox (chạy trên máy, tải ~32 MB lần
+    # đầu), bản dịch của bộ dịch chính thay vào khi trang đứng yên.
+    fast_draft: bool = True
     voice_show_original: bool = True  # phụ đề hiện cả câu gốc (nhỏ, mờ) phía trên bản dịch
     voice_font_px: int = 26
     subtitle_position: str = "bottom"  # "bottom" | "top"

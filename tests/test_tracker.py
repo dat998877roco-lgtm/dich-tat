@@ -254,3 +254,19 @@ def test_partial_read_replaced_when_full_text_appears():
     b = t2.update([block("Gold Pass", Rect(100, 150, 190, 36))]).changed[0].region_id
     up = t2.update([block("Normal Pass Gold Pass", Rect(100, 100, 190, 86))])
     assert up.changed == () and {r.region_id for r in t2.regions()} >= {a, b}
+
+
+def test_draft_translation_never_overwrites_real_one():
+    """Bản nháp (bộ dịch nhanh) chỉ lấp chỗ trống; bản dịch thật luôn thay được bản nháp."""
+    t = RegionTracker()
+    upd = t.update([block("Hello there, traveler.", Rect(10, 10, 200, 20))])
+    rid = next(iter(upd.changed)).region_id
+    r = t.get(rid)
+    assert r.needs_final and not r.draft
+    assert t.accept(Translation(rid, r.version, "nháp"), draft=True)
+    assert t.get(rid).draft and t.get(rid).needs_final and not t.get(rid).needs_translation
+    assert not t.accept(Translation(rid, r.version, "nháp 2"), draft=True)
+    assert t.accept(Translation(rid, r.version, "thật"))
+    r = t.get(rid)
+    assert (r.translated_text, r.draft, r.needs_final) == ("thật", False, False)
+    assert not t.accept(Translation(rid, r.version, "nháp 3"), draft=True)

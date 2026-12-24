@@ -699,3 +699,28 @@ def test_test_commands_log_to_their_own_file(monkeypatch, tmp_path):
     snip_app._setup_logging(test_run=True)
     snip_app._setup_logging()
     assert seen == [["dichtat-test.log"], ["dichtat.log"]]
+
+
+def test_draft_translator_only_for_english_with_a_real_translator(qapp):
+    from dichtat.app.snip_app import SnipController
+
+    m = screen_map(qapp)
+    c = SnipController(
+        qapp,
+        Settings(translator="ollama"),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: StaticOcr(),
+        screen_maps=lambda: [m],
+        save=lambda _s: None,
+        db_factory=lambda: Database(":memory:"),
+    )
+    try:
+        d = c._draft_translator("en")
+        assert d is not None and c._draft_translator("en-US") is d  # nạp model một lần
+        assert c._draft_translator("ja") is None
+        c.settings.fast_draft = False
+        assert c._draft_translator("en") is None
+        c.settings.fast_draft, c.settings.translator = True, "mock"
+        assert c._draft_translator("en") is None  # bài thử, chạy mẫu: không tải model
+    finally:
+        c.stop()

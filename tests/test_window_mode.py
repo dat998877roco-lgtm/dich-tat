@@ -709,3 +709,77 @@ def test_browser_window_scans_only_the_page_area():
     FakeWin32.exe = "masterduel.exe"
     FakeWin32.page = Rect(0, 130, 1600, 870)
     assert api.rect(2) == Rect(0, 0, 1600, 1000)  # game: cả vùng nội dung như cũ
+
+
+class DraftTranslator:
+    """Bộ dịch nháp giả: dịch tức thì, đánh dấu [nháp]; không ghi bộ nhớ như bản thật."""
+
+    last_cacheable = False
+
+    def __init__(self):
+        self.calls = []
+
+    @property
+    def model_id(self):
+        return "nhap-gia"
+
+    def translate(self, segments, ctx):
+        self.calls.append([s.text for s in segments])
+        return {s.region_id: f"[nháp] {s.text}" for s in segments}
+
+
+class SlowTranslator(MockTranslator):
+    def __init__(self, delay):
+        super().__init__()
+        self.delay = delay
+
+    def translate(self, segments, ctx):
+        time.sleep(self.delay)
+        return super().translate(segments, ctx)
+
+
+def test_reading_shows_draft_at_once_then_main_translation_replaces_it(qapp):
+    """Đọc web: bộ dịch chính chậm (Ollama trên laptop ~100-140 ký tự/giây) thì chữ vừa hiện có
+    bản nháp ngay, bản dịch chính thay vào đúng khung đó sau; bản nháp không vào bộ nhớ dịch."""
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    drafter = DraftTranslator()
+    langs = []
+    scanner, db = make_scanner(
+        scene,
+        SlowTranslator(1.0),
+        draft_factory=lambda lang: langs.append(lang) or drafter,
+    )
+    scanner.start(42, "en", "ollama", follow_scroll=True)
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[nháp] {DIALOG}"}, 1.5)
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"}, 4.0)
+        assert langs == ["en"] and scanner.stats["drafts"] == 1
+        assert drafter.calls == [[DIALOG]]
+        rows = db._conn().execute("SELECT translated FROM translation_cache").fetchall()
+        assert rows and all(not r[0].startswith("[nháp]") for r in rows)
+    finally:
+        scanner.stop()
+
+
+def test_game_mode_and_missing_draft_model_keep_old_behaviour(qapp):
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    drafter = DraftTranslator()
+    scanner, _ = make_scanner(scene, MockTranslator(), draft_factory=lambda lang: drafter)
+    scanner.start(42, "en", "mock")  # game: không dời theo cuộn, không có bản nháp
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
+        assert drafter.calls == []
+    finally:
+        scanner.stop()
+
+    def broken(lang):
+        raise RuntimeError("không có sentencepiece")
+
+    scanner, _ = make_scanner(scene, MockTranslator(), draft_factory=broken)
+    scanner.start(42, "en", "mock", follow_scroll=True)
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
+    finally:
+        scanner.stop()

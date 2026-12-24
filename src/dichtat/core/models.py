@@ -129,10 +129,17 @@ class TextRegion:
     fresh: bool = True
     # Vừa dời chỗ (menu đang trượt): lần đọc lại đó khớp khung với sai số nhỏ.
     sliding: bool = False
+    # Bản dịch đang hiện là bản nháp của bộ dịch nhanh (đọc web): vẫn cần bản dịch có ngữ cảnh.
+    draft: bool = False
 
     @property
     def needs_translation(self) -> bool:
         return self.translated_version != self.version
+
+    @property
+    def needs_final(self) -> bool:
+        """Chưa có bản dịch của model chính cho chữ hiện tại (chưa dịch, hoặc mới có bản nháp)."""
+        return self.needs_translation or self.draft
 
     @property
     def display_text(self) -> str | None:

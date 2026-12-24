@@ -199,6 +199,9 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [whisper_streaming](https://github.com/ufal/whisper_streaming) | MIT | Tham khảo cho hướng phụ đề hiện dần từng chữ (chưa làm) |
 | [Textractor](https://github.com/Artikash/Textractor) | GPL-3.0 | Chỉ tham khảo ý tưởng (không lấy code): tiện ích "Copy to Clipboard" để nối với app, cách gỡ ký tự/câu lặp trong `app/clipboard_mode.py` |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), Silero VAD | MIT | Thư viện dùng trực tiếp |
+| [Firefox Translations](https://github.com/mozilla/translations) (model Anh sang Việt của Mozilla) | MPL-2.0 | Bản dịch nháp tức thì khi đọc web `engines/translate/firefox_mt.py`; model tải về lần đầu dùng (~32 MB) |
+| [MTranServer](https://github.com/xxnuo/MTranServer) | Apache-2.0 | Cách đọc tệp model Marian và thứ tự phép tính (src/converter/release.ts, graph.ts), viết lại bằng numpy trong `firefox_mt.py` |
+| [sentencepiece](https://github.com/google/sentencepiece) | Apache-2.0 | Thư viện dùng trực tiếp (tách từ cho model dịch nháp) |
 | [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) (model SenseVoiceSmall của FunAudioLLM/FunASR, Alibaba), bản ONNX int8 của [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Mã MIT; trọng số theo [FunASR Model License 1.1](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE) (ghi nguồn, giữ tên model) | Bộ nhận giọng nhanh `engines/stt/sensevoice.py`; model tải về lần đầu dùng, không kèm trong bộ cài. Cách tính đặc trưng âm thanh viết lại bằng numpy theo sherpa-onnx (Apache-2.0) |
 | [MangaTranslator](https://github.com/meangrinch/MangaTranslator) | Apache-2.0 | Ý tưởng tự nhớ tên riêng theo từng bộ truyện: model đề nghị tên mới, app chỉ nhận tên có trong chữ gốc (`core/service.py`, bảng `learned_names`); mã viết lại |
 | OverSub | Giữ mọi quyền (chỉ học ý tưởng, không lấy mã) | Câu chỉ đổi con số dùng lại bản dịch theo mẫu (`context/numbers.py`) |

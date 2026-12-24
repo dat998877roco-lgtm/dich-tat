@@ -297,6 +297,7 @@ class SnipController(QObject):
         profile_store: ProfileStore | None = None,
         voice: VoiceTranslator | None = None,
         clip: VoiceTranslator | None = None,
+        draft_factory: Callable[[str], Translator | None] | None = None,
     ) -> None:
         super().__init__()
         self._app = app
@@ -345,6 +346,7 @@ class SnipController(QObject):
             window_api=window_api,
             interval_ms=settings.window_interval_ms,
             min_call_s=settings.window_min_call_ms / 1000,
+            draft_factory=draft_factory or self._draft_translator,
         )
         ws = self.window_scanner
         ws.regions_changed.connect(self._render_window)
@@ -361,6 +363,7 @@ class SnipController(QObject):
         self._db_factory = db_factory
         self._history_db: Database | None = None
         self._stt = None  # bộ nhận giọng, giữ lại giữa các lần bật để khỏi nạp model lại
+        self._draft: Translator | None = None  # bộ dịch nháp khi đọc web (nạp model một lần)
         self.voice = voice or VoiceTranslator(
             source_factory=default_audio_source,
             engine_factory=self._voice_engine,
@@ -877,6 +880,20 @@ class SnipController(QObject):
     # ----- dịch giọng nói -----
     def voice_mode(self) -> bool:
         return self._voice_on
+
+    def _draft_translator(self, lang: str) -> Translator | None:
+        """Bộ dịch nháp khi đọc trang (gọi từ luồng dịch nháp của bộ quét). None khi tắt trong
+        Cài đặt, chữ không phải tiếng Anh, hoặc bộ dịch giả (bài thử, chạy mẫu)."""
+        from dichtat.engines.translate.firefox_mt import SOURCE_LANGS, FirefoxDraftTranslator
+
+        s = self.settings
+        if not s.fast_draft or s.translator == "mock":
+            return None
+        if (lang or "").split("-")[0].lower() not in SOURCE_LANGS:
+            return None
+        if self._draft is None:
+            self._draft = FirefoxDraftTranslator()
+        return self._draft
 
     def _voice_engine(self):  # noqa: ANN202 - gọi từ luồng nhận giọng
         from dichtat.engines.stt.factory import make_stt_engine
