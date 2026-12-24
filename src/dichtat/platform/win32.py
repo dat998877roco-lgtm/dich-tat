@@ -302,6 +302,84 @@ def window_exe_name(hwnd: int) -> str:
     return found[0] if found else exe
 
 
+_GWL_EXSTYLE = -20
+_WS_EX_TRANSPARENT = 0x00000020
+_WS_EX_LAYERED = 0x00080000
+_LWA_ALPHA = 0x2
+# DWMWA_CLOAKED: cửa sổ "ẩn" kiểu UWP (desktop ảo khác, app nền) dù IsWindowVisible vẫn True
+_DWMWA_CLOAKED = 14
+
+
+def _ex_style(user32, hwnd) -> int:  # noqa: ANN001
+    get = getattr(user32, "GetWindowLongPtrW", None) or user32.GetWindowLongW
+    get.restype = ctypes.c_ssize_t
+    get.argtypes = [wintypes.HWND, ctypes.c_int]
+    return int(get(hwnd, _GWL_EXSTYLE)) & 0xFFFFFFFF
+
+
+def _cloaked(hwnd) -> bool:  # noqa: ANN001
+    value = wintypes.DWORD(0)
+    hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+        hwnd, wintypes.DWORD(_DWMWA_CLOAKED), ctypes.byref(value), ctypes.sizeof(value)
+    )
+    return hr == 0 and value.value != 0
+
+
+def _see_through(user32, hwnd, ex_style: int) -> bool:  # noqa: ANN001
+    """Cửa sổ trong suốt bấm xuyên qua được (lớp phủ FPS, overlay của card màn hình...) hoặc
+    đặt độ mờ 0: không che thứ bên dưới."""
+    if ex_style & _WS_EX_TRANSPARENT:
+        return True
+    if ex_style & _WS_EX_LAYERED:
+        key, alpha, flags = wintypes.DWORD(0), ctypes.c_ubyte(255), wintypes.DWORD(0)
+        user32.GetLayeredWindowAttributes.argtypes = [
+            wintypes.HWND,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.POINTER(ctypes.c_ubyte),
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        ok = user32.GetLayeredWindowAttributes(
+            hwnd, ctypes.byref(key), ctypes.byref(alpha), ctypes.byref(flags)
+        )
+        if ok and flags.value & _LWA_ALPHA and alpha.value == 0:
+            return True
+    return False
+
+
+def windows_above(hwnd: int, limit: int = 512) -> list[tuple[int, Rect]]:
+    """Cửa sổ gốc đang thật sự hiện trên màn hình và nằm trên `hwnd` (theo thứ tự chồng),
+    kèm vị trí theo pixel vật lý. Dùng để biết phần nào của cửa sổ game đang bị che.
+
+    EnumWindows duyệt từ trên xuống: dừng khi gặp `hwnd`. Bỏ cửa sổ ẩn, thu nhỏ, bị "cloak",
+    trong suốt bấm xuyên qua.
+    """
+    user32 = _user32()
+    found: list[tuple[int, Rect]] = []
+    reached = [False]
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _cb(h, _lparam):  # noqa: ANN001
+        if int(h or 0) == hwnd:
+            reached[0] = True
+            return False
+        if len(found) >= limit:
+            return False
+        if not user32.IsWindowVisible(h) or user32.IsIconic(h) or _cloaked(h):
+            return True
+        if _see_through(user32, h, _ex_style(user32, h)):
+            return True
+        try:
+            rect = window_rect(int(h))
+        except OSError:
+            return True
+        if rect.w > 0 and rect.h > 0:
+            found.append((int(h), rect))
+        return True
+
+    user32.EnumWindows(_cb, 0)
+    return found if reached[0] else []
+
+
 def client_rect(hwnd: int) -> Rect:
     """Vùng nội dung của cửa sổ (bỏ thanh tiêu đề, viền) theo pixel vật lý trên màn hình."""
     user32 = _user32()

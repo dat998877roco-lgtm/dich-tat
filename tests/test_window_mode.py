@@ -516,3 +516,73 @@ def test_drop_overlapping_translations():
     edge = v(5, Rect(285, 100, 40, 30))  # chỉ chạm mép
     out = drop_overlapping([a, b, merged, other, edge])
     assert [x.region_id for x in out] == [1, 5, 4]
+
+
+class CoveredApi(FakeApi):
+    """Có cửa sổ chương trình khác (khung chat ghim trên cùng) nằm đè lên game."""
+
+    def __init__(self):
+        super().__init__()
+        self.covers: list[Rect] = []
+
+    def occluders(self, hwnd):
+        return list(self.covers)
+
+
+def test_scanner_ignores_text_of_windows_covering_the_game(qapp):
+    """Khung chat của app khác đè lên game: không đọc, không dịch, không vẽ chữ dịch lên đó;
+    dòng game bị che mất một nửa cũng không dịch. Cửa sổ dời đi thì chữ game hiện lại."""
+    chat = "Claude is working 12 seconds"
+    half = "Half hidden line"
+    scene = Scene()
+    scene.set(
+        {
+            QUEST: Rect(20, 20, 220, 30),
+            DIALOG: Rect(20, 200, 420, 30),
+            chat: Rect(330, 60, 140, 24),
+            half: Rect(120, 130, 220, 20),
+        }
+    )
+    api = CoveredApi()
+    api.covers = [Rect(ORIGIN.x + 290, ORIGIN.y - 30, 400, 195)]  # che x 290.., y ..165
+    tr = MockTranslator()
+    scanner, _ = make_scanner(scene, tr, api=api, quick_ms=100)
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}", f"[vi] {DIALOG}"})
+        time.sleep(0.5)
+        sent = {s.text for call in tr.calls for s in call}
+        assert chat not in sent and half not in sent
+        assert all(
+            v.rect.intersection(api.covers[0]) is None for v in scanner.snapshot()
+        )  # không vẽ lên cửa sổ khác
+        frame, origin = scanner.latest_frame()
+        assert not frame[70, 350, :3].any()  # phần bị che đã tô đen, vết không chụp lại
+
+        # Khung chat kéo xuống che hộp thoại: bản dịch hộp thoại mất ngay
+        t0 = time.perf_counter()
+        api.covers = [Rect(ORIGIN.x, ORIGIN.y + 190, ORIGIN.w, 60)]
+        assert wait(qapp, lambda: f"[vi] {DIALOG}" not in texts(scanner))
+        assert time.perf_counter() - t0 < 1.0
+        # Dời hẳn đi: hộp thoại hiện lại từ bộ nhớ dịch, chữ game vừa lộ ra được dịch
+        api.covers = []
+        ok = wait(qapp, lambda: {f"[vi] {DIALOG}", f"[vi] {half}"} <= texts(scanner))
+        assert ok, texts(scanner)
+    finally:
+        scanner.stop()
+
+
+def test_covered_parts_and_mask():
+    from dichtat.app.window_mode import covered_parts, mask_covered
+    from dichtat.core.pipeline import touches_hidden
+
+    win = Rect(100, 50, 200, 100)
+    parts = covered_parts([Rect(250, 0, 500, 500), Rect(0, 0, 50, 50), Rect(120, 60, 10, 10)], win)
+    assert parts == [Rect(250, 50, 50, 100), Rect(120, 60, 10, 10)]
+    frame = np.full((100, 200, 4), 200, dtype=np.uint8)
+    mask_covered(frame, win, parts)
+    assert not frame[0, 150:, :3].any() and frame[0, 149, 0] == 200
+    assert frame[15, 25, 0] == 0 and frame[0, 0, 0] == 200
+    assert (frame[:, :, 3] == 200).all()  # kênh alpha giữ nguyên
+    assert touches_hidden(Rect(200, 60, 47, 10), parts)  # sát mép 3 px
+    assert not touches_hidden(Rect(200, 60, 40, 10), parts)

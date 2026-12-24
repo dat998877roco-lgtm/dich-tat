@@ -190,11 +190,45 @@ class Win32WindowApi:
         """Thanh tác vụ, màn hình nền: lúc người dùng bấm qua chúng để chuyển sang game."""
         return self._w.window_class(hwnd) in SHELL_CLASSES
 
+    def occluders(self, hwnd: int) -> list[Rect]:
+        """Vị trí các cửa sổ chương trình khác đang nằm đè lên game (vd. khung chat ghim trên
+        cùng). Bỏ cửa sổ của chính game (hộp thoại riêng của game vẫn được dịch) và của Dịch Tất."""
+        game_pid = self._w.window_pid(hwnd)
+        own_pid = os.getpid()
+        out: list[Rect] = []
+        for h, rect in self._w.windows_above(hwnd):
+            pid = self._w.window_pid(h)
+            if pid in (game_pid, own_pid) or self._w.window_class(h) in SHELL_CLASSES:
+                continue
+            out.append(rect)
+        return out
+
 
 # Cửa sổ của Windows hay được chọn thoáng qua khi chuyển cửa sổ: không phải game.
 SHELL_CLASSES = frozenset(
     {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "MultitaskingViewFrame"}
 )
+
+
+def covered_parts(occluders: list[Rect], rect: Rect) -> list[Rect]:
+    """Phần của `rect` (cửa sổ game) bị các cửa sổ khác che."""
+    out = []
+    for o in occluders:
+        part = o.intersection(rect)
+        if part is not None and part.w > 0 and part.h > 0:
+            out.append(part)
+    return out
+
+
+def mask_covered(frame: np.ndarray, origin: Rect, covered: list[Rect]) -> None:
+    """Tô đen phần bị cửa sổ khác che trong ảnh chụp, để không đọc, không dịch chữ của cửa sổ
+    đó (ảnh chụp lấy cả màn hình nên có cả cửa sổ nằm đè lên game)."""
+    h, w = frame.shape[:2]
+    for r in covered:
+        x0, y0 = max(0, r.x - origin.x), max(0, r.y - origin.y)
+        x1, y1 = min(w, r.right - origin.x), min(h, r.bottom - origin.y)
+        if x1 > x0 and y1 > y0:
+            frame[y0:y1, x0:x1, :3] = 0
 
 
 class FrameGrabber(Protocol):
@@ -295,6 +329,7 @@ class WindowScanner(QObject):
         # màu nền, màu chữ, ảnh nền đã lấy cho từng vùng (chỉ luồng giao diện dùng)
         self._looks: dict[int, tuple] = {}
         self._attempts: dict[tuple[int, int], int] = {}
+        self._last_covered: list[Rect] = []  # phần game bị cửa sổ khác che (luồng quét)
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -329,6 +364,7 @@ class WindowScanner(QObject):
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._tracker.clear()
+        self._last_covered = []
         self.recent.clear()
         self.gate.reset()
         with self._lock:
@@ -434,10 +470,10 @@ class WindowScanner(QObject):
                     self.active_changed.emit(active)
                 if rect is not None:
                     full = rect != last_rect or t0 - last_full >= self._interval - 0.01
-                    if not full and self._quick_once(pipeline, grabber, rect, wake):
+                    if not full and self._quick_once(pipeline, grabber, hwnd, rect, wake):
                         full = True
                     if full:
-                        self._scan_once(pipeline, grabber, rect, last_rect, wake)
+                        self._scan_once(pipeline, grabber, hwnd, rect, last_rect, wake)
                         last_full = t0
                     last_rect = rect
                 stop.wait(max(0.02, tick - (self._clock() - t0)))
@@ -452,18 +488,54 @@ class WindowScanner(QObject):
                     except Exception:  # noqa: BLE001
                         log.exception("Đóng tài nguyên quét lỗi")
 
-    def _quick_once(
-        self, pipeline: ScreenPipeline, grabber: FrameGrabber, rect: Rect, wake: threading.Event
-    ) -> bool:
-        """Xem nhanh, không OCR. True nếu có chữ đã biến mất (nên quét đầy đủ ngay)."""
-        if not self._tracker.regions():
-            return False
+    def _covered(self, hwnd: int, rect: Rect) -> list[Rect]:
+        """Phần cửa sổ game đang bị cửa sổ khác che. Lỗi khi hỏi Windows thì coi như không che."""
+        fn = getattr(self.api, "occluders", None)
+        if fn is None:
+            return []
+        try:
+            return covered_parts(fn(hwnd), rect)
+        except OSError as e:
+            log.debug("Không đọc được cửa sổ che game: %s", e)
+            return []
+
+    def _grab(
+        self, grabber: FrameGrabber, hwnd: int, rect: Rect
+    ) -> tuple[np.ndarray, Rect, list[Rect]] | None:
         try:
             frame, origin = grabber.grab(rect)
         except (ValueError, OSError) as e:
             log.warning("Không chụp được cửa sổ game: %s", e)
+            return None
+        covered = self._covered(hwnd, origin)
+        if covered:
+            mask_covered(frame, origin, covered)
+        if covered != self._last_covered:
+            self._last_covered = covered
+            if covered:
+                log.info("Có cửa sổ khác che game, bỏ qua phần bị che: %s", covered)
+            if self.trace is not None:
+                self.trace.write(
+                    {"ev": "covered", "rects": [[r.x, r.y, r.w, r.h] for r in covered]}
+                )
+        return frame, origin, covered
+
+    def _quick_once(
+        self,
+        pipeline: ScreenPipeline,
+        grabber: FrameGrabber,
+        hwnd: int,
+        rect: Rect,
+        wake: threading.Event,
+    ) -> bool:
+        """Xem nhanh, không OCR. True nếu có chữ đã biến mất (nên quét đầy đủ ngay)."""
+        if not self._tracker.regions():
             return False
-        removed = pipeline.quick_check(frame, origin)
+        grabbed = self._grab(grabber, hwnd, rect)
+        if grabbed is None:
+            return False
+        frame, origin, covered = grabbed
+        removed = pipeline.quick_check(frame, origin, hidden=covered)
         if not removed:
             return False
         with self._lock:
@@ -480,21 +552,21 @@ class WindowScanner(QObject):
         self,
         pipeline: ScreenPipeline,
         grabber: FrameGrabber,
+        hwnd: int,
         rect: Rect,
         last_rect: Rect | None,
         wake: threading.Event,
     ) -> None:
-        try:
-            frame, origin = grabber.grab(rect)
-        except (ValueError, OSError) as e:
-            log.warning("Không chụp được cửa sổ game: %s", e)
+        grabbed = self._grab(grabber, hwnd, rect)
+        if grabbed is None:
             return
+        frame, origin, covered = grabbed
         moved = rect != last_rect
         dropped: list[int] = []
         if moved:
             # Cửa sổ di chuyển/đổi cỡ: toạ độ cũ sai hết, đọc lại từ đầu (câu cũ có trong cache).
             dropped = pipeline.reset()
-        res = pipeline.scan(frame, origin)
+        res = pipeline.scan(frame, origin, hidden=covered)
         now = self._clock()
         with self._lock:
             self._frame, self._origin = frame, origin

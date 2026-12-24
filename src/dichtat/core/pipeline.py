@@ -41,6 +41,15 @@ GONE_DIFF = 40.0
 PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại
 
 
+HIDDEN_EDGE = 4  # chữ cách mép phần bị che dưới mức này coi như bị che một phần
+
+
+def touches_hidden(rect: Rect, hidden: Sequence[Rect], edge: int = HIDDEN_EDGE) -> bool:
+    """`rect` chạm (hoặc sát mép) phần bị cửa sổ khác che."""
+    grown = Rect(rect.x - edge, rect.y - edge, rect.w + 2 * edge, rect.h + 2 * edge)
+    return any(grown.intersection(h) is not None for h in hidden)
+
+
 def region_signature(frame: np.ndarray, rect: Rect) -> np.ndarray | None:
     """Ảnh xám thu nhỏ của vùng chữ (mỗi ô khoảng 1/6 chiều cao chữ) để so giữa các lần quét."""
     h, w = frame.shape[:2]
@@ -110,20 +119,38 @@ class ScreenPipeline:
 
         return check
 
-    def quick_check(self, frame: np.ndarray, origin: Rect) -> list[int]:
+    def quick_check(
+        self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()
+    ) -> list[int]:
         """Kiểm tra nhanh giữa hai lần quét (không OCR): xoá ngay vùng mà ảnh chỗ đó đã đổi
         hẳn (chữ biến mất khi chuyển cảnh, đóng menu), để bản dịch cũ không nằm lại. Trả về
-        id đã xoá. Chỉ so ảnh thu nhỏ của từng vùng nên chạy được vài lần mỗi giây."""
+        id đã xoá. Chỉ so ảnh thu nhỏ của từng vùng nên chạy được vài lần mỗi giây.
+
+        `hidden`: phần bị cửa sổ khác che (toạ độ màn hình): vùng chữ chạm vào bị xoá luôn."""
         check = self._presence(frame, origin)
-        gone = [r.region_id for r in self.tracker.regions() if check(r) is Presence.GONE]
+        gone = [
+            r.region_id
+            for r in self.tracker.regions()
+            if touches_hidden(r.rect, hidden) or check(r) is Presence.GONE
+        ]
         removed = self.tracker.remove(gone)
         for rid in removed:
             self._sigs.pop(rid, None)
         return removed
 
-    def scan(self, frame: np.ndarray, origin: Rect) -> ScanResult:
-        """`origin`: vị trí khung hình trên màn hình (pixel vật lý)."""
+    def scan(self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()) -> ScanResult:
+        """`origin`: vị trí khung hình trên màn hình (pixel vật lý).
+
+        `hidden`: phần khung hình bị cửa sổ khác che (toạ độ màn hình, đã tô đen trong `frame`).
+        Chữ chạm vào phần đó bị bỏ: dòng bị che mất một nửa dịch ra sẽ sai nghĩa."""
         t0 = time.perf_counter()
+        hidden_gone: list[int] = []
+        if hidden:
+            hidden_gone = self.tracker.remove(
+                [r.region_id for r in self.tracker.regions() if touches_hidden(r.rect, hidden)]
+            )
+            for rid in hidden_gone:
+                self._sigs.pop(rid, None)
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
         )
@@ -138,7 +165,7 @@ class ScreenPipeline:
                 areas.append(Rect(x0, y0, x1 - x0, y1 - y0))
         t1 = time.perf_counter()
         if not areas:
-            return ScanResult([], (), [], {"diff": (t1 - t0) * 1000})
+            return ScanResult([], tuple(hidden_gone), [], {"diff": (t1 - t0) * 1000})
 
         areas = self._expand_to_known_regions(areas, origin, w, h)
 
@@ -154,6 +181,8 @@ class ScreenPipeline:
         t2 = time.perf_counter()
 
         blocks = group_lines(lines, lang=self._ocr_lang)
+        if hidden:
+            blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
         screen_areas = [a.offset(origin.x, origin.y) for a in areas]
         update = self.tracker.update(
             blocks, scanned_areas=screen_areas, presence=self._presence(frame, origin)
@@ -174,7 +203,7 @@ class ScreenPipeline:
         t3 = time.perf_counter()
         return ScanResult(
             segments,
-            update.removed,
+            (*hidden_gone, *update.removed),
             areas,
             {"diff": (t1 - t0) * 1000, "ocr": (t2 - t1) * 1000, "track": (t3 - t2) * 1000},
         )
