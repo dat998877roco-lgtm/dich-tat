@@ -111,6 +111,11 @@ SHORTLISTS: dict[str, tuple[str, str, str]] = {
     ),
 }
 _SHORTLIST_MAGIC = 0xF11A48D5013417F5
+# Luôn xét chừng này mẩu đầu bảng từ vựng (mẩu hay gặp), thay vì 50 của tệp shortlist. Laptop
+# 24/12, 60 đoạn: với 50 chỉ 45/60 bản nháp giống hệt khi không dùng shortlist ("Dine out" ra "Đi ốt
+# ra ngoài"); container, 60 đoạn: 50 -> 58/60 giống, 66 ms/đoạn; 2000 -> 60/60, 82 ms (không
+# shortlist 146 ms).
+SHORTLIST_TOP = 2000
 _CHUNK = 1 << 20
 MAX_TOKENS = 255  # câu dài hơn bị cắt (model học trên câu tới chừng đó)
 
@@ -378,7 +383,7 @@ class MarianModel:
         thường của mỗi từ được chọn, và mọi mẩu một ký tự (để còn ghép được chữ)."""
         assert self._shortlist is not None
         n = self._out_t.shape[1]
-        first = self._shortlist[0]
+        first = max(self._shortlist[0], SHORTLIST_TOP)
         pieces = [self._sp.id_to_piece(i) for i in range(min(n, self._sp.get_piece_size()))]
         index = {piece: i for i, piece in enumerate(pieces)}
         pair = np.full(n, -1, dtype=np.int64)
@@ -398,8 +403,8 @@ class MarianModel:
         return always, pair
 
     def _candidates(self, ids: np.ndarray) -> np.ndarray:
-        """Các từ đích được xét cho cả lô: firstNum từ đầu bảng, mọi mẩu một ký tự, dấu hết câu,
-        các từ shortlist của từng từ nguồn, và bản đối hoa/thường của chúng."""
+        """Các từ đích được xét cho cả lô: SHORTLIST_TOP từ đầu bảng, mọi mẩu một ký tự, dấu hết
+        câu, các từ shortlist của từng từ nguồn, và bản đối hoa/thường của chúng."""
         assert self._shortlist is not None
         _, offsets, lists = self._shortlist
         src = np.unique(ids)
