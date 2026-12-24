@@ -185,3 +185,30 @@ def test_scroll_follow_off_for_games_by_default(db):
     ocr.lines, ocr.frame = vis2, f2
     pipe.quick_check(f2, ORIGIN)
     assert pipe.last_moved == []
+
+
+def test_scroll_rechecks_text_that_cannot_follow_instead_of_leaving_it(db):
+    """Laptop 24/12: một đoạn văn không dời theo được lúc cuộn nằm lại 9 giây: chỗ đó trông
+    "không đổi" so với khung đã dời theo trang nên không bao giờ được đọc lại. Giờ vùng nào không
+    dời theo được (kể cả chưa có ảnh mẫu để so) thì lần quét sau OCR lại đúng chỗ đó."""
+    page, lines = _story_page()
+    f1, vis1 = _story_view(page, lines, 300)
+    ocr = FakeOcr(vis1)
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db), follow_scroll=True)
+    ocr.frame = f1
+    pipe.scan(f1, ORIGIN)
+    ocr.frame = f1b = f1.copy()
+    pipe.scan(f1b, ORIGIN)
+    before = {r.source_text: r.region_id for r in pipe.tracker.regions()}
+    stuck_text, stuck_rect = vis1[2]
+    pipe._sigs.pop(before[stuck_text])  # không khớp được khi cuộn
+
+    f2, vis2 = _story_view(page, lines, 360)
+    ocr.lines, ocr.frame = vis2, f2
+    pipe.quick_check(f2, ORIGIN)
+    assert pipe.last_moved and before[stuck_text] not in pipe.last_moved
+    res = pipe.scan(f2, ORIGIN)
+    assert any(a.intersection(stuck_rect) is not None for a in res.scanned)  # đọc lại chỗ cũ
+    region = pipe.tracker.get(before[stuck_text])
+    # chỗ cũ giờ là dòng khác: vùng cũ không còn giữ chữ cũ ở đó
+    assert region is None or region.source_text != stuck_text or region.rect != stuck_rect

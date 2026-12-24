@@ -141,16 +141,25 @@ class ScreenPipeline:
         h, w = frame.shape[:2]
         moved: list[int] = []
         out: list[int] = []
+        # Vùng không dời theo được: lần quét tới phải OCR lại đúng chỗ đó. Khung so sánh bị dời
+        # theo trang (bên dưới) nên chỗ đó trông "không đổi" và không bao giờ được đọc lại:
+        # laptop 24/12, một đoạn văn nằm đè lên tranh minh hoạ 9 giây trong lúc trang trôi đi.
+        recheck: list[Rect] = []
+        frame_rect = Rect(0, 0, w, h)
         for region in self.tracker.regions():
             old = self._sigs.get(region.region_id)
-            if old is None:
-                continue
             local = region.rect.offset(-origin.x, -origin.y)
+            if old is None:
+                if (part := local.intersection(frame_rect)) is not None:
+                    recheck.append(part)
+                continue
             target = local.offset(0, dy)
             if target.y < 0 or target.bottom > h:
                 if local.y + dy + local.h <= 0 or local.y + dy >= h:
                     out.append(region.region_id)  # cuộn ra khỏi khung hẳn
-                continue  # còn một phần trong khung: để kiểm tra thường xử lý
+                elif (part := local.intersection(frame_rect)) is not None:
+                    recheck.append(part)  # còn một phần trong khung: đọc lại chỗ đó
+                continue
             here = region_signature(frame, target)
             stay = region_signature(frame, local)
             d_move = (
@@ -167,6 +176,12 @@ class ScreenPipeline:
                 region.rect = region.rect.offset(0, dy)
                 self._sigs[region.region_id] = here
                 moved.append(region.region_id)
+            elif d_stay >= GONE_DIFF:
+                out.append(region.region_id)  # chỗ cũ giờ là thứ khác hẳn: chữ đã trôi đi
+            else:
+                # Đứng yên thật (thanh đầu trang) hay không khớp vì ảnh thu nhỏ của đoạn văn nhiều
+                # dòng trông giống dòng bên cạnh: đọc lại cho chắc, chữ đứng yên thì OCR ra y cũ.
+                recheck.append(local)
         gone = self.tracker.remove(out)
         for rid in gone:
             self._sigs.pop(rid, None)
@@ -187,6 +202,7 @@ class ScreenPipeline:
                     shifted[k:] = self._prev[: h - k]
                     self._force.append(Rect(0, 0, w, m))
                 self._prev = shifted
+        self._force.extend(recheck)
         self.last_moved = moved
         return gone
 

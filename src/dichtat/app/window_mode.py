@@ -52,8 +52,10 @@ READING_BATCH = 12  # số đoạn mỗi lượt dịch khi đọc trang (web, v
 # dịch từng ít một để đoạn đang nhìn có bản dịch sau 2-3 giây thay vì 10-17 giây cho cả lô.
 READING_BATCH_CHARS = {"ollama": 320}
 READING_BATCH_CHARS_DEFAULT = 1600
-DRAFT_BATCH = 8  # số đoạn mỗi lượt dịch nháp (model nhanh ~30-230 ms mỗi câu)
-DRAFT_POLL_S = 0.15  # luồng dịch nháp xem có chữ mới chưa dịch sau mỗi chừng này giây
+# Dịch nháp từng đoạn một rồi hiện ngay (laptop 24/12: lô 8 đoạn mất 2,5-5 s, xong thì phần lớn đã
+# cuộn qua; một câu chỉ ~70-80 ms). Mỗi đoạn xong lại chọn đoạn tiếp theo trong số đang hiện.
+DRAFT_BATCH = 1
+DRAFT_POLL_S = 0.15  # không có gì để dịch nháp: xem lại sau chừng này giây
 
 
 def take_batch(segments: list[Segment], max_segments: int, max_chars: int) -> list[Segment]:
@@ -978,8 +980,10 @@ class WindowScanner(QObject):
         if drafter is None:
             return
         service = TranslationService(drafter, self._db_factory(), batch_size=DRAFT_BATCH)
-        while not stop.wait(DRAFT_POLL_S):
+        busy = False
+        while not stop.wait(0.0 if busy else DRAFT_POLL_S):
             batch = self._draft_candidates()
+            busy = bool(batch)
             if not batch:
                 continue
             t0 = time.perf_counter()
