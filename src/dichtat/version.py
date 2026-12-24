@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 __version__ = "0.2.0"
@@ -11,13 +12,17 @@ def build_commit() -> str | None:
     """Mã commit của bản đang chạy (7 ký tự), để nhật ký app cho biết đúng bản nào đã cài.
 
     Bản đóng gói: tools/build_windows.ps1 ghi dichtat/_build.py lúc dựng (không đưa lên git).
-    Chạy từ mã nguồn: đọc thẳng thư mục .git cạnh src (không gọi lệnh git). Không biết thì None."""
+    Chạy từ mã nguồn: đọc thẳng thư mục .git cạnh src (không gọi lệnh git), vì _build.py còn lại
+    sau lần dựng trước có thể đã cũ. Không biết thì None."""
+    if not getattr(sys, "frozen", False):
+        commit = _git_commit(Path(__file__).resolve().parents[2] / ".git")
+        if commit:
+            return commit
     try:
         from dichtat import _build  # type: ignore[attr-defined]  # noqa: PLC0415
     except ImportError:
-        return _git_commit(Path(__file__).resolve().parents[2] / ".git")
-    commit = getattr(_build, "COMMIT", None)
-    return commit or None
+        return None
+    return getattr(_build, "COMMIT", None) or None
 
 
 def _git_commit(git: Path) -> str | None:

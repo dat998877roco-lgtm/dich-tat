@@ -45,14 +45,23 @@ if (-not $Version) { throw "Could not read version from src\dichtat\version.py" 
 Write-Host "Dich Tat version $Version"
 
 # Commit of this build, logged by the app at start (dichtat/_build.py is git-ignored).
-$Commit = (& git -C $Root rev-parse --short=7 HEAD 2>$null)
-if ($LASTEXITCODE -ne 0 -or -not $Commit) { $Commit = "" }
-$Dirty = (& git -C $Root status --porcelain --untracked-files=no 2>$null)
-if ($Commit -and $Dirty) { $Commit = "$Commit+" }
-Set-Content -Path (Join-Path $Root "src\dichtat\_build.py") -Encoding UTF8 -Value @(
-    '"""Ghi lúc dựng bản Windows (tools/build_windows.ps1), không đưa lên git."""',
+# No git or not a git folder: build anyway, the app then logs only the version.
+$Commit = ""
+try {
+    $ErrorActionPreference = "Continue"
+    $Commit = "$(& git -C $Root rev-parse --short=7 HEAD 2>$null)".Trim()
+    if ($LASTEXITCODE -ne 0) { $Commit = "" }
+    $Dirty = "$(& git -C $Root status --porcelain --untracked-files=no 2>$null)".Trim()
+    if ($Commit -and $Dirty) { $Commit = "$Commit+" }
+} catch {
+    $Commit = ""
+} finally {
+    $ErrorActionPreference = "Stop"
+}
+Set-Content -Path (Join-Path $Root "src\dichtat\_build.py") -Encoding ASCII -Value @(
+    '"""Written by tools/build_windows.ps1 at build time; not in git."""',
     "",
-    "COMMIT = `"$($Commit.Trim())`""
+    "COMMIT = `"$Commit`""
 )
 Write-Host "Commit: $Commit"
 
