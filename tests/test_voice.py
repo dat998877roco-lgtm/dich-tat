@@ -1041,3 +1041,33 @@ def test_translate_context_skips_lines_heard_long_ago():
     voice._pending = [VoiceLine(3, "What now?", "en", now[0])]
     voice.translate_step(service, stop)
     assert [c.recent_lines for c in tr.contexts] == [["Just said this => Vừa nói câu này"]]
+
+
+def test_listening_status_names_sensevoice_languages(qapp):
+    """SenseVoice đoán sai mọi tiếng ngoài 5 thứ tiếng nó biết: lúc bắt đầu nghe phải nói rõ."""
+    from dichtat.app.settings import Settings
+    from dichtat.app.snip_app import SnipController
+    from tests.test_snip_app import FakeGrabber, StaticOcr, screen_map
+
+    m = screen_map(qapp)
+    c = SnipController(
+        qapp,
+        Settings(translator="mock", voice_model="sensevoice"),
+        FakeGrabber(m.physical),
+        ocr_factory=lambda lang: StaticOcr(),
+        screen_maps=lambda: [m],
+        save=lambda s: None,
+        db_factory=lambda: Database(":memory:"),
+    )
+    got = []
+    c.status.connect(got.append)
+    try:
+        c._voice_on = True
+        c._on_voice_state("listening")
+        assert "chỉ nghe Anh, Trung, Nhật, Hàn" in got[-1]
+        c.settings.voice_model = "small"
+        c._on_voice_state("listening")
+        assert "SenseVoice" not in got[-1]
+    finally:
+        c._voice_on = False
+        c.stop()

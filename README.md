@@ -69,7 +69,8 @@ chép thư mục `.dichtat` cũ sang đó rồi mở lại app. Bộ cài cho ch
 
 - Game phải chạy ở chế độ cửa sổ hoặc cửa sổ không viền; toàn màn hình độc quyền sẽ che màn chọn.
 - Đổi phím tắt, ngôn ngữ, model: sửa `%USERPROFILE%\.dichtat\settings.json` rồi mở lại app.
-- Nhật ký lỗi: `%USERPROFILE%\.dichtat\dichtat.log`.
+- Nhật ký lỗi: `%USERPROFILE%\.dichtat\dichtat.log`. Các lệnh `--*-test` ghi riêng ra
+  `dichtat-test.log` cùng thư mục.
 - Tự kiểm tra: `python -m dichtat.app.snip_app --self-test` (không cần thao tác tay) và
   `--e2e` (giả lập phím tắt và kéo chuột trên chữ mẫu, không chạm chuột trong lúc chạy).
 

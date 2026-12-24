@@ -999,7 +999,14 @@ class SnipController(QObject):
                 else "Đang nạp model nghe giọng..."
             )
         elif state == "listening":
-            self.status.emit(f"Đang nghe tiếng máy và hiện phụ đề tiếng Việt ({key} để tắt)")
+            note = ""
+            if (
+                self.settings.voice_source != "livecaptions"
+                and self.settings.voice_model == "sensevoice"
+            ):
+                # Tiếng khác bị SenseVoice đoán thành một trong 5 thứ tiếng, ra chữ vô nghĩa.
+                note = ". SenseVoice chỉ nghe Anh, Trung, Nhật, Hàn; tiếng khác chọn Whisper"
+            self.status.emit(f"Đang nghe tiếng máy và hiện phụ đề tiếng Việt ({key} để tắt){note}")
 
     def _on_voice_finished(self, reason: str) -> None:
         self.stop_voice(reason)
@@ -1687,13 +1694,22 @@ def _ensure_std_streams() -> None:
                 pass
 
 
-def _setup_logging() -> None:
+LOG_FILE = "dichtat.log"
+TEST_LOG_FILE = "dichtat-test.log"
+
+
+def _setup_logging(test_run: bool = False) -> None:
+    """test_run: các lệnh --*-test ghi ra tệp riêng, để dichtat.log chỉ phản ánh lúc người dùng
+    thật sự dùng app (trình cài xem nó để biết app có đang được dùng không)."""
     log_dir = data_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
     # Xoay vòng: chơi game nhiều giờ ở chế độ dịch cả cửa sổ thì log không phình mãi.
     handlers: list[logging.Handler] = [
         RotatingFileHandler(
-            log_dir / "dichtat.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
+            log_dir / (TEST_LOG_FILE if test_run else LOG_FILE),
+            maxBytes=2_000_000,
+            backupCount=3,
+            encoding="utf-8",
         )
     ]
     if sys.stderr is not None and getattr(sys.stderr, "name", "") != os.devnull:
@@ -1782,7 +1798,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seconds", type=float, default=180.0, help="thời gian cho --window-test")
     _ensure_std_streams()
     args = ap.parse_args(argv)
-    _setup_logging()
+    test_run = any(
+        (
+            args.self_test,
+            args.e2e,
+            args.voice_test,
+            args.voice_dialogue_test,
+            args.clip_test,
+            args.render_test,
+            args.window_test,
+        )
+    )
+    _setup_logging(test_run)
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Dịch Tất")

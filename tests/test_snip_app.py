@@ -1,6 +1,7 @@
 import os
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -675,3 +676,26 @@ def test_starting_a_mode_shows_hidden_translations_again(qapp):
         assert not c.settings.show_overlay
     finally:
         c.stop()
+
+
+def test_test_commands_log_to_their_own_file(monkeypatch, tmp_path):
+    """Lệnh --*-test không ghi vào dichtat.log: trình cài xem tệp đó để biết người dùng có đang
+    dùng app không, một bài thử vừa chạy làm nó tưởng app đang được dùng."""
+    import logging
+
+    from dichtat.app import snip_app
+
+    monkeypatch.setenv("DICHTAT_HOME", str(tmp_path))
+    seen = []
+
+    def fake_basic_config(**kw):
+        seen.append(
+            [Path(h.baseFilename).name for h in kw["handlers"] if hasattr(h, "baseFilename")]
+        )
+        for h in kw["handlers"]:
+            h.close()
+
+    monkeypatch.setattr(logging, "basicConfig", fake_basic_config)
+    snip_app._setup_logging(test_run=True)
+    snip_app._setup_logging()
+    assert seen == [["dichtat-test.log"], ["dichtat.log"]]
