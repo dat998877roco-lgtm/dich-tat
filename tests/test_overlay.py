@@ -232,7 +232,7 @@ def test_web_paragraphs_in_one_column_get_even_sizes(qapp):
 def test_layout_replace_long_word_shrinks_instead_of_spilling_sideways(qapp):
     """Laptop 24/12, truyện Hàn: "Komona!" cỡ 48 px trong bong bóng rộng 60 px chỉ thấy "Komo"
     (Qt không ngắt giữa từ, chỉ đo chiều cao thì tưởng vừa)."""
-    from PySide6.QtGui import QFont
+    from PySide6.QtGui import QFont, QFontMetricsF
 
     from dichtat.render.overlay import OverlayItem, fit_font, layout_replace
 
@@ -242,7 +242,8 @@ def test_layout_replace_long_word_shrinks_instead_of_spilling_sideways(qapp):
     assert lay.text == "Komona!" and _inside(bubble, lay)
     assert lay.font.pixelSize() >= 12
     font, needed = fit_font(base, "Komona!", 60, 80, 48, 8)
-    assert needed <= 80 and font.pixelSize() < 20
+    # Cả từ nằm gọn trong bề ngang (máy Windows không có DejaVu Sans nên không so cỡ cụ thể).
+    assert needed <= 80 and QFontMetricsF(font).horizontalAdvance("Komona!") <= 60 + 0.5
     mixed = OverlayItem(100, 100, 70, 120, "Komona! Thị trưởng đến rồi kìa!")
     assert _inside(mixed, layout_replace(mixed, mixed.text, base, 48))
     narrow = OverlayItem(100, 100, 30, 60, "Supercalifragilistic tuyệt vời")
@@ -263,12 +264,14 @@ def test_layout_replace_condenses_long_translation_before_shrinking(qapp):
     )
 
     base = QFont("DejaVu Sans")
-    button = OverlayItem(300, 300, 330, 34, "Tên của lá bài này là gì?")
+    # Nút hẹp so với chữ để bề ngang (không phải chiều cao) giới hạn cỡ chữ với mọi phông: máy
+    # Windows không có DejaVu Sans, Qt thay bằng Tahoma hẹp hơn nên nút 330 px không cần nén.
+    button = OverlayItem(300, 300, 240, 34, "Tên của lá bài này là gì?")
     plain = _layout_replace(button, button.text, base, 48)
     lay = layout_replace(button, button.text, base, 48)
     assert lay.font.stretch() == CONDENSE_STRETCH and _inside(button, lay)
     assert lay.font.pixelSize() >= plain.font.pixelSize() * 1.08
-    short = OverlayItem(300, 300, 330, 34, "Xong")
+    short = OverlayItem(300, 300, 240, 34, "Xong")
     assert layout_replace(short, short.text, base, 48).font.stretch() in (0, 100)
     para = OverlayItem(100, 600, 500, 90, "Hãy tìm thanh kiếm bị mất trong hang động phía bắc " * 2)
     lay = layout_replace(para, para.text.strip(), base, 48)
