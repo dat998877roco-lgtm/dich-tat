@@ -35,7 +35,12 @@ def test_static_frame_skips_ocr(db):
     again = frame.copy()
     ocr.frame = again
     res = pipe.scan(again, ORIGIN)
-    assert res.segments == [] and ocr.calls == calls
+    # Chữ mới đọc lần đầu được đọc lại đúng một lần (chữ đọc giữa lúc chuyển màn hay sai)
+    assert res.segments == [] and ocr.calls == calls + 1
+    third = frame.copy()
+    ocr.frame = third
+    res = pipe.scan(third, ORIGIN)
+    assert res.segments == [] and ocr.calls == calls + 1  # sau đó ảnh không đổi: không OCR
 
 
 def test_changed_dialogue_gets_new_version_and_old_result_dropped(db):

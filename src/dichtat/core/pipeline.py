@@ -41,7 +41,8 @@ GONE_DIFF = 40.0
 PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại
 
 
-HIDDEN_EDGE = 4  # chữ cách mép phần bị che dưới mức này coi như bị che một phần
+HIDDEN_EDGE = 6  # chữ cách mép phần bị che dưới mức này coi như bị che một phần (bằng phần
+# nới tối đa của khung che, để khung che không lấn sang cửa sổ khác)
 
 
 def touches_hidden(rect: Rect, hidden: Sequence[Rect], edge: int = HIDDEN_EDGE) -> bool:
@@ -115,7 +116,7 @@ class ScreenPipeline:
                 return Presence.SAME
             if diff >= GONE_DIFF:
                 return Presence.GONE
-            return Presence.UNSURE
+            return Presence.CHANGED
 
         return check
 

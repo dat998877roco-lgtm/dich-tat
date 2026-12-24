@@ -140,7 +140,7 @@ class Replay:
             self.i += 1
             self.now = fr.t
             self.cur = load_bgra(fr.path)
-            self.scanner._scan_once(self.pipeline, self, fr.origin, self.last_rect, self.wake)
+            self.scanner._scan_once(self.pipeline, self, 0, fr.origin, self.last_rect, self.wake)
             self.last_rect = fr.origin
             self.paint(fr.origin)
 

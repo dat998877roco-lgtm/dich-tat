@@ -236,8 +236,8 @@ def layout_replace_all(
 
     Chữ game trong một menu cùng một cỡ; bản dịch dài ngắn khác nhau nên mỗi nhãn co một cỡ,
     nhìn lổn nhổn. Nhãn một dòng cao gần bằng nhau (chênh tối đa 2 px) và thẳng cột (cùng
-    mép trái hoặc cùng tâm) được hạ về cỡ trung vị của nhóm nếu to hơn; nhãn nhỏ hơn giữ cỡ của
-    nó (không phóng to để khỏi tràn).
+    mép trái hoặc cùng tâm) hoặc thẳng hàng (các tab) được hạ về cỡ trung vị của nhóm nếu to
+    hơn; nhãn nhỏ hơn giữ cỡ của nó (không phóng to để khỏi tràn).
     """
     lays: list[ReplaceLayout | None] = [
         layout_replace(it, it.text, base, max_px) if it.text else None for it in items
@@ -245,8 +245,11 @@ def layout_replace_all(
     singles = [i for i, lay in enumerate(lays) if lay is not None and lay.single]
 
     def same_column(a: OverlayItem, b: OverlayItem) -> bool:
+        """Cùng cột (mục menu dọc) hoặc cùng hàng (các tab nằm ngang) và cao gần bằng nhau."""
         if abs(a.h - b.h) > 2:
             return False
+        if abs((a.y + a.h / 2) - (b.y + b.h / 2)) <= 3:
+            return True
         return abs(a.x - b.x) <= 4 or abs((a.x + a.w / 2) - (b.x + b.w / 2)) <= 4
 
     for i in singles:

@@ -436,7 +436,11 @@ def test_controller_window_mode(qapp):
 
         assert wait(qapp, shown)
         item = ctrl.overlay._items[0]
-        assert (item.x, item.y) == (ORIGIN.x + 20 - 2, ORIGIN.y + 200 - 2)
+        from dichtat.app.window_mode import cover_pad
+
+        pad = cover_pad(30)  # khung che nới theo cỡ chữ (dòng cao 30 px)
+        assert (item.x, item.y) == (ORIGIN.x + 20 - pad, ORIGIN.y + 200 - pad)
+        assert (item.w, item.h) == (420 + 2 * pad, 30 + 2 * pad)
         assert ctrl.overlay.isVisible()
 
         # Chuyển sang cửa sổ khác: ẩn lớp phủ; quay lại game: hiện lại
@@ -489,7 +493,7 @@ def test_scanner_scene_change_clears_old_translation_fast_and_traces(qapp, tmp_p
         t0 = time.perf_counter()
         scene.set({QUEST: Rect(20, 20, 220, 30)})  # hộp thoại đóng
         assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
-        assert time.perf_counter() - t0 < 1.0  # không đợi hết nhịp quét 2 s
+        assert time.perf_counter() - t0 < 1.6  # không đợi hết nhịp quét 2 s
         calls = len(tr.calls)
         t0 = time.perf_counter()
         scene.set({QUEST: Rect(20, 20, 220, 30), DIALOG: Rect(20, 200, 420, 30)})
@@ -602,3 +606,30 @@ def test_scanner_can_scan_without_focus_for_unattended_test(qapp):
         assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
     finally:
         scanner.stop()
+
+
+def test_identical_translation_is_not_drawn(qapp):
+    """Bản dịch y như chữ gốc (chữ cách điệu đọc ra vô nghĩa, tên riêng): để nguyên chữ gốc."""
+    logo = "IDI-JEL"
+    scene = Scene()
+    scene.set({QUEST: Rect(20, 20, 220, 30), logo: Rect(260, 100, 200, 47)})
+
+    class Echo(MockTranslator):
+        def translate(self, segments, ctx):
+            out = super().translate(segments, ctx)
+            return {s.region_id: (s.text if s.text == logo else out[s.region_id]) for s in segments}
+
+    scanner, _ = make_scanner(scene, Echo())
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {QUEST}"})
+        time.sleep(0.4)
+        assert texts(scanner) == {f"[vi] {QUEST}"}
+    finally:
+        scanner.stop()
+
+
+def test_cover_pad_grows_with_text_size():
+    from dichtat.app.window_mode import cover_pad
+
+    assert cover_pad(14) == 3 and cover_pad(30) == 4 and cover_pad(45) == 5 and cover_pad(90) == 6

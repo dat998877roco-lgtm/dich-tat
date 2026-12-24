@@ -167,3 +167,22 @@ def test_menu_labels_in_one_column_get_even_sizes(qapp):
     other = OverlayItem(900, 100, 190, 30, "Vé")
     lays = layout_replace_all([*menu, other], base, 48)
     assert lays[-1].font.pixelSize() == layout_replace(other, "Vé", base, 48).font.pixelSize()
+
+
+def test_tabs_in_one_row_get_even_sizes(qapp):
+    """Các tab nằm ngang (Missions: Tất cả nhiệm vụ / Hàng ngày / Đăng nhập / Trọn đời) cùng cỡ
+    chữ (soi ảnh Master Duel 24/12: 'Hàng ngày' nhỏ hơn hẳn tab bên cạnh)."""
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, layout_replace, layout_replace_all
+
+    base = QFont("DejaVu Sans")
+    labels = ["Tất cả", "Hàng ngày", "Đăng nhập", "Trọn đời"]
+    widths = [90, 150, 110, 200]
+    x, tabs = 50, []
+    for t, w in zip(labels, widths, strict=True):
+        tabs.append(OverlayItem(x, 300, w, 28, t))
+        x += w + 20
+    alone = [layout_replace(it, it.text, base, 48).font.pixelSize() for it in tabs]
+    sizes = [lay.font.pixelSize() for lay in layout_replace_all(tabs, base, 48)]
+    assert max(sizes) == sorted(alone)[len(alone) // 2] < max(alone)

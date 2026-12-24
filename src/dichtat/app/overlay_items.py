@@ -63,14 +63,17 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
     for r in regions:
         if not r.text.strip():
             continue
-        x0, y0 = screen.to_logical(r.rect.x, r.rect.y)
-        x1, y1 = screen.to_logical(r.rect.right, r.rect.bottom)
+        # Vùng có `pad` (chế độ cả cửa sổ): nới theo cỡ chữ, khớp ảnh nền đã lấy; không thì PAD.
+        grow = int(getattr(r, "pad", 0) or 0)
+        extra = 0 if grow else PAD
+        x0, y0 = screen.to_logical(r.rect.x - grow, r.rect.y - grow)
+        x1, y1 = screen.to_logical(r.rect.right + grow, r.rect.bottom + grow)
         items.append(
             OverlayItem(
-                x=x0 - screen.logical.x - PAD,
-                y=y0 - screen.logical.y - PAD,
-                w=(x1 - x0) + 2 * PAD,
-                h=(y1 - y0) + 2 * PAD,
+                x=x0 - screen.logical.x - extra,
+                y=y0 - screen.logical.y - extra,
+                w=(x1 - x0) + 2 * extra,
+                h=(y1 - y0) + 2 * extra,
                 text=r.text,
                 bg=r.bg,
                 fg=r.fg,

@@ -101,7 +101,10 @@ def test_small_real_change_keeps_old_translation_until_new_one():
     region = t.get(rid)
     assert region.needs_translation and region.display_text == "Đã qua 3/10 cổng"
     t.accept(Translation(rid, 2, "Đã qua 4/10 cổng"))
-    assert t.get(rid).display_text == "Đã qua 4/10 cổng" and t.pending_rects() == []
+    assert t.get(rid).display_text == "Đã qua 4/10 cổng"
+    assert t.pending_rects() == [r]  # chữ vừa đổi: đọc lại một lần
+    t.update([block("Cleared 4/10 gates", r)])
+    assert t.pending_rects() == []
 
 
 def test_big_change_hides_old_translation_at_once():
@@ -165,3 +168,53 @@ def test_ocr_specks_over_text_do_not_remove_it():
         [block("Complete missions to earn", Rect(0, 0, 300, 30)), block("●", Rect(40, 10, 8, 8))]
     )
     assert res.changed == () and res.removed == () and [r.region_id for r in t.regions()] == [rid]
+
+
+def test_text_read_mid_transition_does_not_linger():
+    """Chữ đọc nhầm lúc màn hình đang chuyển ('JOY ous', 'sparw\\e' trong Master Duel 24/12):
+    màn hình đứng yên ngay sau đó vẫn phải đọc lại một lần và bỏ chữ không còn."""
+    from dichtat.core.tracker import Presence
+
+    t = RegionTracker()
+    junk = Rect(755, 293, 72, 31)
+    rid = t.update([block("JOY ous", junk)]).changed[0].region_id
+    assert t.pending_rects() == [junk]  # màn hình đứng yên cũng đọc lại chỗ này
+    up = t.update([], scanned_areas=[junk], presence=lambda r: Presence.CHANGED)
+    assert up.removed == (rid,)
+
+
+def test_missed_text_rechecked_until_resolved_even_on_still_screen():
+    from dichtat.core.tracker import Presence
+
+    t = RegionTracker()
+    r = Rect(160, 365, 120, 30)
+    rid = t.update([block("DECK", r)]).changed[0].region_id
+    t.update([block("DECK", r)])  # đã đọc lại, chữ thật
+    assert t.pending_rects() == []
+    up = t.update([], scanned_areas=[r], presence=lambda reg: Presence.CHANGED)
+    assert up.removed == () and t.pending_rects() == [r]  # sót một lần: chờ đọc lại
+    up = t.update([], scanned_areas=[r], presence=lambda reg: Presence.CHANGED)
+    assert up.removed == (rid,)
+    # Nền động làm OCR sót một lần rồi thấy lại: giữ nguyên, không dịch lại
+    rid2 = t.update([block("SOLO", r)]).changed[0].region_id
+    t.update([block("SOLO", r)])
+    t.update([], scanned_areas=[r], presence=lambda reg: Presence.CHANGED)
+    assert t.update([block("SOLO", r)]).changed == () and t.get(rid2) is not None
+
+
+def test_sliding_text_moves_its_region_instead_of_duplicating():
+    """Menu trượt vào: chữ đọc lúc đang trượt rồi đọc lại ở chỗ dừng là cùng một vùng (trước
+    đây thành hai bản dịch lệch nhau, 'Duel Pass' trong Help)."""
+    t = RegionTracker()
+    mid = Rect(514, 411, 78, 14)
+    rid = t.update([block("Duel Pass", mid)]).changed[0].region_id
+    t.accept(Translation(rid, 1, "Vé đấu"))
+    end = Rect(477, 396, 87, 15)
+    up = t.update([block("Duel Pass", end)], scanned_areas=[mid.union(end)])
+    assert up.changed == () and up.removed == ()
+    assert [r.region_id for r in t.regions()] == [rid]
+    assert t.get(rid).rect == end and t.get(rid).display_text == "Vé đấu"
+    # Hai nút cùng chữ ở hai chỗ: vẫn là hai vùng
+    other = Rect(100, 600, 87, 15)
+    up = t.update([block("Duel Pass", end), block("Duel Pass", other)])
+    assert len(t.regions()) == 2 and len(up.changed) == 1

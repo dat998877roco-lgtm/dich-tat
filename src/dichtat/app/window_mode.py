@@ -29,7 +29,7 @@ from PySide6.QtCore import QObject, Signal
 
 from dichtat.app.ocr_worker import recognize_adaptive
 from dichtat.app.trace import WindowTrace
-from dichtat.context.normalize import strip_footnotes
+from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
@@ -270,6 +270,13 @@ class RegionView:
     bg: tuple[int, int, int]
     fg: tuple[int, int, int]
     bg_patch: np.ndarray | None = field(default=None, compare=False)
+    pad: int = 0  # nới khung che ra mỗi phía bấy nhiêu pixel vật lý (bg_patch đã tính cả phần nới)
+
+
+def cover_pad(h: int) -> int:
+    """Nới khung che quanh khung OCR: khung OCR ôm sát lõi nét chữ, còn viền, bóng của chữ game
+    thò ra ngoài (soi ảnh Master Duel 24/12 thấy lộ 'L', 'O', 'P' cạnh chữ dịch)."""
+    return min(6, max(3, round(0.12 * h)))
 
 
 def drop_overlapping(views: list[RegionView]) -> list[RegionView]:
@@ -430,6 +437,11 @@ class WindowScanner(QObject):
             text = r.display_text
             if not text:
                 continue
+            if loose_key(text) == loose_key(r.source_text):
+                # Bản dịch y như chữ gốc (tên riêng, chữ cách điệu OCR đọc ra chữ vô nghĩa như
+                # 'IDI-JEL' cho logo DUEL): để nguyên chữ gốc, vẽ đè chỉ làm xấu đi.
+                continue
+            pad = cover_pad(r.rect.h)
             key = (r.version, r.rect, origin)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
@@ -438,9 +450,9 @@ class WindowScanner(QObject):
                 local = r.rect.offset(-origin.x, -origin.y)
                 bg = border_color(frame, local)
                 fg = text_color(frame, local, bg)
-                patch = background_patch(frame, local)
+                patch = background_patch(frame, local, inflate=pad)
             keep[r.region_id] = (key, (bg, fg, patch))
-            out.append(RegionView(r.region_id, r.rect, text, bg, fg, patch))
+            out.append(RegionView(r.region_id, r.rect, text, bg, fg, patch, pad))
         self._looks = keep
         return drop_overlapping(out)
 

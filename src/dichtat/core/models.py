@@ -123,6 +123,10 @@ class TextRegion:
     # Bản dịch của version trước, vẫn hiện trong lúc chờ bản dịch mới khi chữ chỉ đổi chút ít
     # (không để chữ gốc lộ ra rồi bản dịch hiện lại, nhìn như chớp).
     stale_text: str | None = None
+    # Chữ mới đọc lần đầu (hoặc vừa đổi, vừa dời chỗ): lần quét sau đọc lại một lần nữa. Chữ đọc
+    # giữa lúc màn hình đang chuyển (menu trượt, mờ dần) thường sai; màn hình đứng yên ngay sau
+    # đó thì không có gì đổi để quét lại, chữ sai và bản dịch của nó nằm lại mãi.
+    fresh: bool = True
 
     @property
     def needs_translation(self) -> bool:
