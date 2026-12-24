@@ -94,6 +94,13 @@ def touches_hidden(rect: Rect, hidden: Sequence[Rect], edge: int = HIDDEN_EDGE) 
     return any(grown.intersection(h) is not None for h in hidden)
 
 
+def _padded(rect: Rect, w: int, h: int, pad: int = PENDING_PAD) -> Rect | None:
+    """`rect` (toạ độ khung hình) nới `pad` mỗi phía, cắt theo khung w x h. None nếu ra ngoài."""
+    x0, y0 = max(0, rect.x - pad), max(0, rect.y - pad)
+    x1, y1 = min(w, rect.right + pad), min(h, rect.bottom + pad)
+    return Rect(x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
+
+
 def region_signature(frame: np.ndarray, rect: Rect) -> np.ndarray | None:
     """Ảnh xám thu nhỏ của vùng chữ (mỗi ô khoảng 1/6 chiều cao chữ) để so giữa các lần quét."""
     h, w = frame.shape[:2]
@@ -364,13 +371,22 @@ class ScreenPipeline:
         `hidden`: phần bị cửa sổ khác che (toạ độ màn hình): vùng chữ chạm vào bị xoá luôn."""
         scrolled_out = self._follow_scroll(frame, origin)
         check = self._presence(frame, origin, confirm=LOW_NCC_CONFIRM)
-        gone = [
-            r.region_id
-            for r in self.tracker.regions()
-            if touches_hidden(r.rect, hidden) or check(r) is Presence.GONE
-        ]
+        gone = []
+        reread = []
+        for r in self.tracker.regions():
+            if touches_hidden(r.rect, hidden):
+                gone.append(r.region_id)
+            elif check(r) is Presence.GONE:
+                gone.append(r.region_id)
+                reread.append(r.rect.offset(-origin.x, -origin.y))
         removed = self.tracker.remove(gone)
         self._forget(removed)
+        # Chỗ chữ vừa mất có thể đã là chữ khác (nút 'START' thành 'BACK' khi hoà cảnh): lần quét
+        # đầy đủ tới đọc lại chỗ đó. Ảnh so sánh của lần quét trước có thể đã mang chữ mới mà độ
+        # sáng từng ô gần như không đổi, nên vùng thay đổi không chứa chỗ đó: chữ mới không bao
+        # giờ được đọc (cảnh game giả 24/12).
+        h, w = frame.shape[:2]
+        self._force.extend(p for rect in reread if (p := _padded(rect, w, h)) is not None)
         return [*scrolled_out, *removed]
 
     def scan(self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()) -> ScanResult:
@@ -398,11 +414,9 @@ class ScreenPipeline:
             self._force = []
         # Vùng có chữ đổi chút ít đang chờ xác nhận: đọc lại dù ảnh không đổi.
         for rect in self.tracker.pending_rects():
-            r = rect.offset(-origin.x, -origin.y)
-            x0, y0 = max(0, r.x - PENDING_PAD), max(0, r.y - PENDING_PAD)
-            x1, y1 = min(w, r.right + PENDING_PAD), min(h, r.bottom + PENDING_PAD)
-            if x1 > x0 and y1 > y0:
-                areas.append(Rect(x0, y0, x1 - x0, y1 - y0))
+            if (part := _padded(rect.offset(-origin.x, -origin.y), w, h)) is not None:
+                areas.append(part)
+        areas.extend(self._ink_changed(frame, origin, areas))
         subs = self.subtitles
         if subs is not None:  # chỉ đọc phần dưới khung hình, nơi tìm phụ đề
             zone = subs.area(w, h)
@@ -445,6 +459,24 @@ class ScreenPipeline:
             areas,
             {"diff": (t1 - t0) * 1000, "ocr": (t2 - t1) * 1000, "track": (t3 - t2) * 1000},
         )
+
+    def _ink_changed(self, frame: np.ndarray, origin: Rect, areas: Sequence[Rect]) -> list[Rect]:
+        """Chỗ các vùng chữ đã biết nằm ngoài `areas` mà nét chữ đã khác hẳn: phải đọc lại.
+
+        Chữ thay bằng chữ khác cùng cỡ, cùng màu (nút 'START' thành 'BACK' khi hoà cảnh) làm độ
+        sáng trung bình từng ô gần như không đổi, nên không lọt vào vùng thay đổi: cảnh game giả
+        24/12, bản dịch 'START' nằm lại 11 s trên nút 'BACK' và 'BACK' không bao giờ được dịch.
+        Nét còn như cũ (kể cả màn tối đi, vệt sáng quét qua) thì không đọc lại. ~0,3 ms mỗi vùng."""
+        h, w = frame.shape[:2]
+        check = self._presence(frame, origin)
+        out = []
+        for region in self.tracker.regions():
+            local = region.rect.offset(-origin.x, -origin.y)
+            if any(a.intersection(local) is not None for a in areas):
+                continue
+            if check(region) is Presence.GONE and (part := _padded(local, w, h)) is not None:
+                out.append(part)
+        return out
 
     def _take_doubt(self) -> set[int]:
         """Vùng không dời theo được ở lần cuộn vừa rồi (tracker bỏ nếu OCR không thấy lại)."""

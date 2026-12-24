@@ -155,6 +155,60 @@ def test_merged_or_split_ocr_blocks_keep_existing_regions():
     assert res.changed == () and [r.region_id for r in t2.regions()] == [pid]
 
 
+def test_merged_region_dropped_when_one_of_its_lines_changes():
+    t = RegionTracker()
+    whole = "SOLO MODE Learn the story of each archetype and earn rewards by clearing gates."
+    rid = t.update([block(whole, Rect(120, 80, 440, 130))]).changed[0].region_id
+    # Một dòng đổi: OCR đọc tiêu đề riêng (mảnh của vùng cũ) và hai dòng dưới (chữ khác hẳn).
+    res = t.update(
+        [
+            block("SOLO MODE", Rect(120, 80, 260, 40)),
+            block(
+                "Clear gates to earn more rewards and earn rewards by clearing gates.",
+                Rect(120, 146, 430, 64),
+            ),
+        ]
+    )
+    assert rid in res.removed and t.get(rid) is None
+    assert sorted(r.source_text for r in res.changed) == [
+        "Clear gates to earn more rewards and earn rewards by clearing gates.",
+        "SOLO MODE",
+    ]
+    assert len(t.regions()) == 2
+    # Dòng đổi đọc riêng một mình (khối nhỏ hơn nửa vùng) cũng vậy.
+    t2 = RegionTracker()
+    rid2 = t2.update([block(whole, Rect(120, 80, 440, 130))]).changed[0].region_id
+    res = t2.update(
+        [
+            block("SOLO MODE", Rect(120, 80, 260, 40)),
+            block("Clear gates to earn more rewards", Rect(120, 146, 400, 28)),
+            block("and earn rewards by clearing gates.", Rect(120, 180, 430, 28)),
+        ]
+    )
+    assert rid2 in res.removed
+    assert sorted(r.source_text for r in t2.regions()) == [
+        "Clear gates to earn more rewards",
+        "SOLO MODE",
+        "and earn rewards by clearing gates.",
+    ]
+
+
+def test_merged_region_kept_when_lines_are_only_read_apart():
+    t = RegionTracker()
+    whole = "Complete missions to earn Duel Pass points and rewards."
+    rid = t.update([block(whole, Rect(120, 150, 400, 60))]).changed[0].region_id
+    # Cùng chữ, OCR tách hai dòng, dòng dưới đọc lệch vài ký tự; mẩu vụn 2 chữ cái: giữ vùng.
+    res = t.update(
+        [
+            block("Complete missions to earn", Rect(120, 150, 300, 28)),
+            block("Duel Pass p0ints and rewards", Rect(120, 184, 390, 28)),
+            block("ee", Rect(300, 160, 20, 12)),
+        ]
+    )
+    assert res.removed == () and res.changed == ()
+    assert [r.region_id for r in t.regions()] == [rid]
+
+
 def test_new_text_over_old_region_replaces_it_immediately():
     t = RegionTracker(max_missed_frames=5)
     old = t.update([block("Mission List", Rect(100, 300, 200, 40))]).changed[0].region_id

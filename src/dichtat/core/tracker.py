@@ -62,6 +62,10 @@ KNOWN_TEXTS_MAX = 6  # số chữ cũ (và bản dịch) mỗi vùng còn nhớ 
 COVERED_GONE = 0.5
 # Đoạn chữ dài (khóa lỏng từ chừng này ký tự) đọc lại ở chỗ mới khác vài ký tự vẫn là cùng đoạn.
 LONG_KEY = 30
+# Vùng chỉ còn được giữ nhờ một mảnh chữ của nó: khối chữ khác (từ chừng này chữ cái, không phải
+# mảnh của vùng) nằm trong khung vùng từ chừng này phần diện tích của khối thì vùng đã lỗi thời.
+OTHER_TEXT_LETTERS = 3
+OTHER_TEXT_INSIDE = 0.8
 
 
 def ocr_key(text: str) -> str:
@@ -265,13 +269,14 @@ class RegionTracker:
             candidates = list(self._regions.values())
 
             unplaced: list[TextBlock] = []
+            parts: dict[int, list[TextBlock]] = {}  # vùng -> các khối chỉ là mảnh chữ của nó
             for block in blocks:
                 key = normalize_text(block.text)
                 if not key:
                     continue
                 region = self._best_match(block.rect, candidates, matched)
                 if region is None:
-                    kept = self._regroup(block, candidates, removed_now, matched, doubtful)
+                    kept = self._regroup(block, candidates, removed_now, matched, doubtful, parts)
                     if kept is not None:
                         # OCR lúc gộp lúc tách các dòng gần nhau: khối này chỉ là các vùng đã có
                         # gộp lại, hoặc một mảnh của vùng đã có. Giữ nguyên các vùng cũ.
@@ -300,17 +305,26 @@ class RegionTracker:
                     region.pending_text, region.pending_count = None, 0
                     region.fresh = region.sliding = True  # có thể còn trượt: đọc lại chỗ dừng
                 else:
-                    region = TextRegion(
-                        region_id=self._next_id,
-                        rect=block.rect,
-                        source_text=block.text,
-                        lang=block.lang,
-                    )
-                    self._next_id += 1
-                    self._regions[region.region_id] = region
+                    region = self._add(block)
                     changed.append(region)
                 region.missed_frames = 0
                 matched.add(region.region_id)
+
+            for rid, pieces in parts.items():
+                # Vùng chỉ còn được giữ nhờ một mảnh chữ của nó, mà trong khung vùng lại có chữ
+                # khác hẳn: một dòng của đoạn OCR gộp đã đổi (cảnh game giả 24/12: tiêu đề và hai
+                # dòng mô tả gộp một vùng, một dòng đổi thì bản dịch cũ của cả đoạn nằm lại 4,5 s
+                # cạnh bản dịch dòng mới). Bỏ vùng cũ; các mảnh còn đúng thành vùng mới.
+                region = self._regions.get(rid)
+                if region is None or not self._holds_other_text(region, blocks, pieces):
+                    continue
+                del self._regions[rid]
+                removed_now.append(rid)
+                matched.discard(rid)
+                for block in pieces:
+                    fresh = self._add(block)
+                    changed.append(fresh)
+                    matched.add(fresh.region_id)
 
             removed: list[int] = list(removed_now)
             for region in candidates:
@@ -348,6 +362,34 @@ class RegionTracker:
                 changed=tuple(changed), removed=tuple(removed), seen=tuple(sorted(matched))
             )
 
+    def _add(self, block: TextBlock) -> TextRegion:
+        region = TextRegion(
+            region_id=self._next_id, rect=block.rect, source_text=block.text, lang=block.lang
+        )
+        self._next_id += 1
+        self._regions[region.region_id] = region
+        return region
+
+    @staticmethod
+    def _holds_other_text(
+        region: TextRegion, blocks: Sequence[TextBlock], pieces: Sequence[TextBlock]
+    ) -> bool:
+        """Trong khung `region` có khối chữ không thuộc vùng (không phải mảnh của nó, cũng không
+        chứa trọn nó) và đủ dài để không phải mẩu OCR vụn."""
+        own = loose_key(region.source_text)
+        for block in blocks:
+            if any(block is p for p in pieces):
+                continue
+            if sum(ch.isalpha() for ch in block.text) < OTHER_TEXT_LETTERS:
+                continue
+            key = loose_key(block.text)
+            if not key or holds_text(key, own) or fuzzy_contains(key, own):
+                continue
+            inter = region.rect.intersection(block.rect)
+            if inter is not None and inter.area >= OTHER_TEXT_INSIDE * block.rect.area:
+                return True
+        return False
+
     @staticmethod
     def _moved_text(
         block: TextBlock,
@@ -382,6 +424,7 @@ class RegionTracker:
         removed_now: list[int],
         matched: set[int],
         doubtful: Collection[int] = (),
+        parts: dict[int, list[TextBlock]] | None = None,
     ) -> list[TextRegion] | None:
         """Khối mới không ghép được theo độ chồng: xem nó có đè lên các vùng đã có không.
 
@@ -392,6 +435,8 @@ class RegionTracker:
         - Khối là chữ khác đè lên chỗ vùng cũ (chuyển cảnh, mở menu): xoá ngay các vùng cũ bị
           đè (bản dịch cũ biến mất ngay, không nằm lại chờ đếm khung vắng mặt), trả về None.
         - Không đè lên vùng nào: None.
+
+        `parts`: ghi lại khối nào chỉ là một mảnh của vùng nào (để xét vùng đó còn đúng không).
         """
         key = loose_key(block.text)
         hits = [
@@ -416,6 +461,8 @@ class RegionTracker:
                 return real
             part_of = [r for r in real if fuzzy_contains(key, loose_key(r.source_text))]
             if part_of:
+                if parts is not None:
+                    parts.setdefault(part_of[0].region_id, []).append(block)
                 return part_of[:1]
         for r in hits:
             if r.region_id in matched:  # vùng vừa thấy chữ của nó ở lần quét này: giữ

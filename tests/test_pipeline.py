@@ -1,3 +1,5 @@
+import numpy as np
+
 from dichtat.core.models import Rect, TranslationContext
 from dichtat.core.pipeline import ScreenPipeline
 from dichtat.core.service import TranslationService
@@ -292,3 +294,63 @@ def test_scroll_is_reported_even_when_no_region_exists_yet(db):
     ocr.frame = f2
     pipe.quick_check(f2, ORIGIN)
     assert pipe.last_dy == -60 and pipe.last_moved == []
+
+
+def _bars(frame, rect, vertical):
+    """Chữ giả: sọc 2 điểm ảnh sáng, 2 tối. Sọc dọc và sọc ngang có cùng độ sáng trung bình mọi ô
+    (như 'START' và 'BACK' cùng cỡ cùng màu) nhưng nét khác hẳn."""
+    ys, xs = np.mgrid[rect.y : rect.bottom, rect.x : rect.right]
+    on = ((xs if vertical else ys) % 4) < 2
+    frame[rect.y : rect.bottom, rect.x : rect.right, :3] = np.where(on, 230, 20)[..., None]
+    return frame
+
+
+def test_text_swapped_for_text_of_same_brightness_is_reread(db):
+    rect = Rect(32, 64, 96, 32)  # trọn các ô 32 px của bộ so khung
+    pipe, ocr, _ = make(db, [("START", rect)])
+    f1 = _bars(blank(), rect, vertical=True)
+    ocr.frame = f1
+    rid = pipe.scan(f1, ORIGIN).segments[0].region_id
+    ocr.frame = f1b = f1.copy()
+    pipe.scan(f1b, ORIGIN)  # chữ mới đọc lại một lần
+    # Hoà cảnh: nút giữ chỗ, chữ thành chữ khác cùng độ sáng: vùng thay đổi không thấy gì.
+    ocr.lines = [("BACK", rect)]
+    f2 = _bars(blank(), rect, vertical=False)
+    ocr.frame = f2
+    res = pipe.scan(f2, ORIGIN)
+    assert [s.text for s in res.segments] == ["BACK"]
+    assert pipe.tracker.get(rid).source_text == "BACK"
+
+
+def test_spot_removed_by_quick_check_is_reread_by_next_scan(db):
+    rect = Rect(32, 64, 96, 32)
+    pipe, ocr, _ = make(db, [("START", rect)])
+    f1 = _bars(blank(), rect, vertical=True)
+    ocr.frame = f1
+    rid = pipe.scan(f1, ORIGIN).segments[0].region_id
+    ocr.frame = f1b = f1.copy()
+    pipe.scan(f1b, ORIGIN)
+    f2 = _bars(blank(), rect, vertical=False)
+    assert pipe.quick_check(f2, ORIGIN) == [rid]  # nét khác hẳn: xoá bản dịch cũ ngay
+    # Lần quét đầy đủ sau đọc lại đúng chỗ đó dù độ sáng các ô không đổi.
+    ocr.lines = [("BACK", rect)]
+    ocr.frame = f2b = f2.copy()
+    res = pipe.scan(f2b, ORIGIN)
+    assert [s.text for s in res.segments] == ["BACK"]
+
+
+def test_unchanged_text_outside_changed_cells_is_not_reread(db):
+    rect = Rect(32, 64, 96, 32)
+    pipe, ocr, _ = make(db, [("START", rect)])
+    f1 = _bars(blank(), rect, vertical=True)
+    ocr.frame = f1
+    pipe.scan(f1, ORIGIN)
+    ocr.frame = f1b = f1.copy()
+    pipe.scan(f1b, ORIGIN)
+    calls = ocr.calls
+    # Hạt sáng ở chỗ khác: chỉ OCR chỗ đó; chữ nét y cũ thì không đọc lại.
+    f2 = f1.copy()
+    f2[150:190, 250:300, :3] = 255
+    ocr.frame = f2
+    assert pipe.scan(f2, ORIGIN).segments == []
+    assert ocr.calls == calls + 1
