@@ -39,7 +39,7 @@ from dichtat.core.service import TranslationService
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
-from dichtat.render.style import background_patch, border_color, text_color
+from dichtat.render.style import background_patch, border_color, flat_fill, text_color
 from dichtat.storage.db import Database
 
 log = logging.getLogger("dichtat.window")
@@ -625,6 +625,7 @@ class WindowScanner(QObject):
         self._settle: dict[int, tuple[int, float]] = {}
         # màu nền, màu chữ, ảnh nền đã lấy cho từng vùng (chỉ luồng giao diện dùng)
         self._looks: dict[int, tuple] = {}
+        self._comic_on = False  # đang dò bong bóng thoại (chế độ truyện tranh)
         self._attempts: dict[tuple[int, int], int] = {}
         # Đoạn dài đang dịch dần (đọc trang), theo region_id; luồng dịch và luồng nháp cùng dùng.
         self._chunks: dict[int, _Chunked] = {}
@@ -777,9 +778,13 @@ class WindowScanner(QObject):
                 bg, fg, patch = cached[1]
             else:
                 local = rect.offset(-origin.x, -origin.y)
-                bg = border_color(frame, local)
+                fill = flat_fill(frame, local, pad) if self._comic_on else None
+                if fill is not None:  # lòng bong bóng thoại: nền trơn, không dựng từ viền
+                    bg, patch = fill, None
+                else:
+                    bg = border_color(frame, local)
+                    patch = background_patch(frame, local, inflate=pad)
                 fg = text_color(frame, local, bg)
-                patch = background_patch(frame, local, inflate=pad)
             keep[r.region_id] = (key, (bg, fg, patch))
             out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad))
         self._looks = keep
@@ -826,6 +831,7 @@ class WindowScanner(QObject):
                     if full:
                         if self.follow_scroll and self._comic_provider is not None:
                             pipeline.comic = self._comic_detector()
+                            self._comic_on = pipeline.comic is not None
                         self._scan_once(pipeline, grabber, hwnd, rect, last_rect, wake)
                         last_full = t0
                     last_rect = rect

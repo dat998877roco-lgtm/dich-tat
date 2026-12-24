@@ -109,3 +109,21 @@ def test_overlay_draws_blend_background(qapp):
         w.close()
         w.deleteLater()
         qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
+def test_flat_fill_for_speech_bubble_but_not_text_on_art():
+    """Truyện tranh: lòng bong bóng nền trơn thì dùng một màu, không dựng nền từ dải viền (góc
+    khung chạm viền đen và tranh bên ngoài: vệt nhiều màu, laptop 24/12)."""
+    from dichtat.render.style import flat_fill
+
+    frame = np.zeros((120, 200, 4), np.uint8)
+    frame[..., :3] = (40, 90, 160)  # tranh (BGR)
+    frame[20:100, 30:170, :3] = (250, 250, 252)  # lòng bong bóng gần trắng
+    for x in range(50, 150, 12):  # nét chữ đen phủ khoảng 30% khung chữ
+        frame[45:75, x : x + 4, :3] = 10
+    frame[45:50, 50:150, :3] = 10
+    assert flat_fill(frame, Rect(45, 40, 110, 40), inflate=3) == (252, 250, 250)
+    rng = np.random.default_rng(1)
+    art = rng.integers(0, 256, (120, 200, 4), dtype=np.uint8)
+    assert flat_fill(art, Rect(45, 40, 110, 40)) is None
+    assert flat_fill(frame, Rect(500, 500, 10, 10)) is None

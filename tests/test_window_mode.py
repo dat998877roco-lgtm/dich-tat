@@ -1068,3 +1068,24 @@ def test_draft_queue_serves_text_showing_nothing_before_ocr_churn(qapp):
     assert [s.region_id for s in job.batch] == [b.region_id]
     scanner.draft_apply(job, [Translation(b.region_id, b.version, "[nháp] mới")], 1.0)
     assert [s.region_id for s in scanner.draft_pick().batch] == [a.region_id]
+
+
+def test_comic_mode_uses_flat_bubble_fill_instead_of_rebuilt_patch(qapp):
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    scanner, _ = make_scanner(scene, MockTranslator())
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
+        (game,) = scanner.snapshot()
+        assert game.bg_patch is not None  # game, trang web: dựng nền từ dải viền như cũ
+        scanner._comic_on = True
+        scanner._looks.clear()
+        (bubble,) = scanner.snapshot()
+        from dichtat.render.style import flat_fill
+
+        frame, origin = scanner.latest_frame()
+        local = bubble.rect.offset(-origin.x, -origin.y)
+        assert bubble.bg_patch is None and bubble.bg == flat_fill(frame, local, bubble.pad)
+    finally:
+        scanner.stop()

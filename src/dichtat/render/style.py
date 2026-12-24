@@ -134,6 +134,32 @@ def background_patch(
     return np.clip(patch, 0, 255).astype(np.uint8)
 
 
+# Nền trơn của bong bóng thoại: màu trung vị trong khung, nếu ít nhất chừng này phần điểm ảnh gần
+# màu đó (lòng bong bóng; nét chữ chỉ phủ 20-35% khung).
+FLAT_SHARE = 0.55
+FLAT_TOL = 30
+
+
+def flat_fill(frame: np.ndarray, rect: Rect, inflate: int = 0) -> tuple[int, int, int] | None:
+    """Màu (R, G, B) nền trơn của khung nếu khung có nền một màu (lòng bong bóng thoại), None nếu
+    nền nhiều màu (chữ nằm trên tranh: để background_patch dựng lại nền).
+
+    Khung vẽ bản dịch trong bong bóng rộng 72% bong bóng nên góc khung chạm viền đen và tranh bên
+    ngoài; background_patch nội suy từ dải viền đó ra vệt nhiều màu (laptop 24/12, truyện Hàn)."""
+    h, w = frame.shape[:2]
+    x0, y0 = max(0, rect.x - inflate), max(0, rect.y - inflate)
+    x1, y1 = min(w, rect.right + inflate), min(h, rect.bottom + inflate)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    pixels = frame[y0:y1, x0:x1, :3].reshape(-1, 3).astype(np.int16)
+    fill = np.median(pixels, axis=0)
+    near = (np.abs(pixels - fill).max(axis=1) <= FLAT_TOL).mean()
+    if near < FLAT_SHARE:
+        return None
+    b, g, r = (int(v) for v in fill)
+    return r, g, b
+
+
 def mean_rgb(patch: np.ndarray) -> tuple[int, int, int]:
     r, g, b = patch.reshape(-1, 3).mean(axis=0)
     return int(r), int(g), int(b)
