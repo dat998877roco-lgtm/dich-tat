@@ -410,7 +410,10 @@ class WebSim:
                 continue
             for k in under:
                 p = self.paras[k]
-                if inter(rect, k) >= 0.5 * p.w * p.h and len(p.words & words) >= 0.6 * len(p.words):
+                # Khung đoạn trong truth rộng hết cột (760 px) còn chữ tiêu đề, lời thoại ngắn chỉ
+                # chiếm một phần: so với phần nhỏ hơn giữa khung đoạn và khung vẽ.
+                need = 0.5 * min(p.w * p.h, rect.w * rect.h)
+                if inter(rect, k) >= need and len(p.words & words) >= 0.6 * len(p.words):
                     hit.setdefault(k, set()).add(kind)
         for rid in list(self.stale_since):
             if rid not in bad:
