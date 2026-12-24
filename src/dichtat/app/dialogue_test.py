@@ -335,7 +335,8 @@ def run_dialogue_test(
             from dichtat.engines.audio.denoise import ensure_model
 
             denoise_model = ensure_model()
-            if not r.check("Có model lọc nhạc nền", denoise_model is not None, "tải không được"):
+            ok = denoise_model is not None
+            if not r.check("Có model lọc nhạc nền", ok, "" if ok else "tải không được"):
                 modes = [m for m in modes if not m] or [False]
         if light:
             settings = replace(settings, translator="mock")
