@@ -972,3 +972,33 @@ def test_stacked_paragraph_boxes_overlapping_by_a_line_are_separated():
     # Hai cột cạnh nhau không đụng nhau
     left, right = Rect(0, 0, 400, 100), Rect(420, 50, 400, 100)
     assert separate_stacked([left, right]) == [left, right]
+
+
+def test_low_confidence_lines_are_read_again_zoomed():
+    """RapidOCR (Nhật, Trung, Hàn): dòng tin cậy dưới 0,9 cắt riêng, phóng 2 lần, đọc lại."""
+    from dichtat.app.window_mode import AdaptiveOcr
+    from dichtat.core.models import OcrLine
+
+    class Engine:
+        handles_small_text = True
+
+        def __init__(self):
+            self.shapes = []
+
+        def recognize(self, image, lang=None):
+            self.shapes.append(image.shape[:2])
+            if image.shape[:2] == (200, 400):
+                return [
+                    OcrLine("뭐0이건", Rect(20, 40, 120, 24), 0.62),
+                    OcrLine("확실한 줄", Rect(20, 100, 120, 24), 0.98),
+                ]
+            # ảnh cắt dòng đầu (nới 8 điểm ảnh) phóng 2 lần
+            return [OcrLine("뭐야 이건", Rect(16, 16, 240, 48), 0.95)]
+
+    eng = Engine()
+    lines = AdaptiveOcr(eng).recognize(np.zeros((200, 400, 4), np.uint8), "ko")
+    assert [(ln.text, ln.rect) for ln in lines] == [
+        ("뭐야 이건", Rect(20, 40, 120, 24)),
+        ("확실한 줄", Rect(20, 100, 120, 24)),
+    ]
+    assert eng.shapes == [(200, 400), ((24 + 16) * 2, (120 + 16) * 2)]

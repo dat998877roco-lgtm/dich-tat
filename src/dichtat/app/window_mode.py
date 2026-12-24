@@ -197,11 +197,68 @@ def worth_translating(text: str, min_letters: int = 2) -> bool:
     return not ("@" in stripped and not any(ch.isspace() for ch in stripped))
 
 
+# Dòng OCR tin cậy dưới mức này (RapidOCR cho Nhật, Trung, Hàn; Windows OCR không cho điểm) thì cắt
+# riêng dòng đó, phóng 2 lần, đọc lại. Thread nghiên cứu quét game 24/12: 16/825 dòng phải đọc lại;
+# chữ trên nút vàng đúng hẳn 85% -> 97%, chữ 11-14 px 89% -> 95%, font hẹp 79% -> 91%.
+REREAD_CONFIDENCE = 0.9
+REREAD_MAX = 8  # mỗi lần đọc tối đa chừng này dòng, để một màn nhiều chữ mờ không chậm hẳn
+NO_SPACE_LANGS = ("ja", "zh", "zh-tw")
+
+
+def reread_low_confidence(
+    engine: OcrEngine,
+    image: np.ndarray,
+    lines: list[OcrLine],
+    lang: str | None,
+    limit: int = REREAD_MAX,
+) -> list[OcrLine]:
+    """Đọc lại các dòng kém tin cậy ở ảnh phóng 2 lần; giữ lần đọc có điểm x số ký tự cao hơn."""
+    import cv2
+
+    h, w = image.shape[:2]
+    sep = "" if (lang or "").lower() in NO_SPACE_LANGS else " "
+    out: list[OcrLine] = []
+    done = 0
+    for ln in lines:
+        r = ln.rect
+        if ln.confidence >= REREAD_CONFIDENCE or done >= limit or r.h < 4:
+            out.append(ln)
+            continue
+        done += 1
+        pad = max(4, r.h // 3)
+        x0, y0 = max(0, r.x - pad), max(0, r.y - pad)
+        x1, y1 = min(w, r.right + pad), min(h, r.bottom + pad)
+        crop = image[y0:y1, x0:x1]
+        if crop.size == 0:
+            out.append(ln)
+            continue
+        big = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        try:
+            again = engine.recognize(big, lang)
+        except Exception:  # noqa: BLE001 - lần đọc thêm lỗi thì giữ lần đầu
+            log.exception("OCR đọc lại dòng kém tin cậy lỗi")
+            out.append(ln)
+            continue
+        # Chỉ lấy mẩu nằm trên đúng dòng đó (ảnh cắt có thể dính mép dòng trên, dưới).
+        band = [a for a in again if abs((a.rect.center_y / 2 + y0) - r.center_y) <= 0.5 * r.h]
+        if not band:
+            out.append(ln)
+            continue
+        band.sort(key=lambda a: a.rect.x)
+        text = sep.join(a.text.strip() for a in band if a.text.strip())
+        score = min(a.confidence for a in band)
+        if score * len(text) > ln.confidence * len(ln.text.strip()):
+            out.append(OcrLine(text, r, score, ln.lang))
+        else:
+            out.append(ln)
+    return out
+
+
 class AdaptiveOcr:
     """OCR có đọc lại ở ảnh 2x cho chữ nhỏ, nhưng chỉ với vùng không quá lớn.
 
     Vùng lớn (cả cửa sổ lúc mới bật) phóng 2x sẽ chậm và có thể vượt giới hạn
-    kích thước ảnh của Windows OCR, nên đọc một lần.
+    kích thước ảnh của Windows OCR, nên đọc một lần. Dòng kém tin cậy thì đọc lại riêng.
     """
 
     def __init__(self, engine: OcrEngine, max_side_for_upscale: int = 1600) -> None:
@@ -210,8 +267,11 @@ class AdaptiveOcr:
 
     def recognize(self, image: np.ndarray, lang: str | None = None) -> list[OcrLine]:
         if max(image.shape[:2]) > self._max_side:
-            return self._engine.recognize(image, lang)
-        lines, _ = recognize_adaptive(self._engine, image, lang)
+            lines = self._engine.recognize(image, lang)
+        else:
+            lines, _ = recognize_adaptive(self._engine, image, lang)
+        if any(ln.confidence < REREAD_CONFIDENCE for ln in lines):
+            lines = reread_low_confidence(self._engine, image, lines, lang)
         return lines
 
     def close(self) -> None:
