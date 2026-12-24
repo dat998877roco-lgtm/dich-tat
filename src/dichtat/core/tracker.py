@@ -193,19 +193,12 @@ class RegionTracker:
                 region.missed_frames = 0
                 matched.add(region.region_id)
 
-            def left_spot(r: TextRegion) -> bool:
-                """Chỗ cũ của vùng đã đổi (chữ có thể đã đi khỏi đó)."""
-                if scanned_areas is not None and not any(
-                    a.intersection(r.rect) is not None for a in scanned_areas
-                ):
-                    return False  # chỗ cũ không đổi gì: chữ cũ vẫn ở đó
-                return presence is None or presence(r) is not Presence.SAME
-
             for block in unplaced:
                 # Chữ cũ dời chỗ (menu trượt vào, danh sách cuộn): dời luôn vùng cũ cùng chữ,
                 # giữ bản dịch, thay vì tạo vùng mới trong khi bản dịch ở chỗ cũ còn nằm lại.
-                # Chỗ cũ còn nguyên thì đó là hai chữ giống nhau ở hai chỗ (hai nút "OK").
-                region = self._moved_text(block, candidates, matched, removed_now, left_spot)
+                # Chỉ xét vùng lần này không ghép được khối nào: hai nút "OK" cùng hiện thì mỗi
+                # nút đã ghép với khung của nó, không bị dời nhầm.
+                region = self._moved_text(block, candidates, matched, removed_now)
                 if region is not None:
                     region.rect = block.rect
                     region.pending_text, region.pending_count = None, 0
@@ -255,7 +248,6 @@ class RegionTracker:
         candidates: list[TextRegion],
         matched: set[int],
         removed_now: list[int],
-        left_spot: Callable[[TextRegion], bool],
     ) -> TextRegion | None:
         """Vùng cũ chưa ghép được có cùng chữ (so lỏng) với khối mới: chữ đó đã dời chỗ.
         Nhiều vùng cùng chữ thì lấy vùng gần nhất."""
@@ -268,7 +260,7 @@ class RegionTracker:
         for r in candidates:
             if r.region_id in matched or r.region_id in removed_now:
                 continue
-            if loose_key(r.source_text) != key or not left_spot(r):
+            if loose_key(r.source_text) != key:
                 continue
             d = math.hypot(r.rect.x + r.rect.w / 2 - cx, r.rect.center_y - cy)
             if d < best_d:
@@ -285,7 +277,9 @@ class RegionTracker:
         """Khối mới không ghép được theo độ chồng: xem nó có đè lên các vùng đã có không.
 
         - Khối là các vùng cũ gộp lại, hoặc là một mảnh của một vùng cũ: trả về các vùng cũ đó
-          (giữ nguyên, không tạo vùng mới chồng lên làm hai bản dịch đè nhau).
+          (giữ nguyên, không tạo vùng mới chồng lên làm hai bản dịch đè nhau). Khối có thêm
+          nhiều chữ mà vùng cũ không có (nút hai dòng 'Cannot / Dismantle' trước chỉ đọc được
+          'Dismantle') thì không phải gộp: vùng cũ là mảnh đọc thiếu, thay bằng khối mới.
         - Khối là chữ khác đè lên chỗ vùng cũ (chuyển cảnh, mở menu): xoá ngay các vùng cũ bị
           đè (bản dịch cũ biến mất ngay, không nằm lại chờ đếm khung vắng mặt), trả về None.
         - Không đè lên vùng nào: None.
@@ -305,7 +299,10 @@ class RegionTracker:
             # Mẩu OCR vụn (hạt sáng đọc thành "●", "1") trên chữ đã có: bỏ mẩu này, giữ chữ.
             return [] if real else None
         if real:
-            if all(fuzzy_contains(loose_key(r.source_text), key) for r in real):
+            covered = sum(len(loose_key(r.source_text)) for r in real)
+            if covered >= 0.75 * len(key) and all(
+                fuzzy_contains(loose_key(r.source_text), key) for r in real
+            ):
                 return real
             part_of = [r for r in real if fuzzy_contains(key, loose_key(r.source_text))]
             if part_of:

@@ -239,3 +239,18 @@ def test_slid_text_aligns_on_reread_then_stays_steady():
     # Sau đó OCR lệch 9 px: sai số thường, giữ khung
     t.update([block("Missions", Rect(300, 40, 200, 45))])
     assert t.get(rid).rect == Rect(309, 40, 200, 45)
+
+
+def test_partial_read_replaced_when_full_text_appears():
+    """'Dismantle' đọc thiếu dòng trên rồi đọc đủ 'Cannot Dismantle': thay vùng thiếu bằng vùng
+    đủ (trước đây bị coi là gộp vùng cũ, bản dịch thiếu nằm lại 5 phút, chữ 'Cannot' lộ ra)."""
+    t = RegionTracker()
+    old = t.update([block("Dismantle", Rect(264, 879, 89, 14))]).changed[0].region_id
+    up = t.update([block("Cannot Dismantle", Rect(264, 882, 89, 37))])
+    assert old in up.removed and [r.source_text for r in up.changed] == ["Cannot Dismantle"]
+    # Gộp thật (hai nút đọc chung một khối) vẫn giữ vùng cũ
+    t2 = RegionTracker()
+    a = t2.update([block("Normal Pass", Rect(100, 100, 190, 36))]).changed[0].region_id
+    b = t2.update([block("Gold Pass", Rect(100, 150, 190, 36))]).changed[0].region_id
+    up = t2.update([block("Normal Pass Gold Pass", Rect(100, 100, 190, 86))])
+    assert up.changed == () and {r.region_id for r in t2.regions()} >= {a, b}
