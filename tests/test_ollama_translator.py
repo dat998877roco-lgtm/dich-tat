@@ -235,3 +235,91 @@ def test_build_translator_choices(monkeypatch):
     monkeypatch.setattr(gem, "GeminiTranslator", lambda **k: MockTranslator())
     assert isinstance(build_translator("gemini", s), FallbackTranslator)
     assert isinstance(build_translator("gemini", s_off), MockTranslator)
+
+
+class Slow(Failing):
+    """Bộ dịch trả lời sau `delay` giây (máy chủ chậm/treo), có thể kèm lỗi."""
+
+    def __init__(self, delay, error=None, model="gemini:x", prefix="[gemini] "):
+        super().__init__(error, model=model)
+        self._prefix = prefix
+        self.delay = delay
+        self.started = 0
+        self.finished = 0
+
+    def translate(self, segments, ctx):
+        self.started += 1
+        time.sleep(self.delay)
+        try:
+            return super().translate(segments, ctx)
+        finally:
+            self.finished += 1
+
+
+def test_fallback_hedges_slow_primary_with_local():
+    primary = Slow(0.8)
+    local = Slow(0.0, model="ollama:m", prefix="[local] ")
+    tr = FallbackTranslator(primary, local, hedge_s=0.1)
+    t0 = time.perf_counter()
+    assert tr.translate(SEGS[:1], CTX) == {0: "[local] 鍛冶屋"}
+    assert time.perf_counter() - t0 < 0.6  # không đợi bộ dịch chính
+    assert not tr.last_cacheable and tr.last_used == "ollama:m"
+    # Lượt gọi chính còn treo: lượt sau dùng thẳng bộ dịch trên máy, không gọi thêm
+    assert tr.translate(SEGS[1:], CTX) == {1: "[local] 明日また来てください。"}
+    assert primary.started == 1 and primary.finished == 0 and local.started == 2
+    time.sleep(1.0)
+    assert primary.finished == 1  # lượt chậm đã xong, thành công
+    primary.delay = 0.0  # mạng ổn lại
+    assert tr.translate(SEGS[:1], CTX) == {0: "[gemini] 鍛冶屋"}
+    assert tr.last_cacheable
+
+
+def test_fallback_hedge_prefers_primary_when_it_finishes_first():
+    tr = FallbackTranslator(Slow(0.3), Slow(1.5, prefix="[local] "), hedge_s=0.05)
+    t0 = time.perf_counter()
+    assert tr.translate(SEGS[:1], CTX) == {0: "[gemini] 鍛冶屋"}
+    assert time.perf_counter() - t0 < 1.0 and tr.last_cacheable
+    # Bộ dịch trên máy lỗi trong lúc chờ: vẫn đợi bộ dịch chính
+    tr2 = FallbackTranslator(
+        Slow(0.3),
+        Failing(TranslationError("Chưa mở Ollama.", retryable=True), model="ollama:m"),
+        hedge_s=0.05,
+    )
+    assert tr2.translate(SEGS[:1], CTX) == {0: "[gemini] 鍛冶屋"}
+
+
+def test_fallback_late_primary_failure_still_skips():
+    down = TranslationError("Không kết nối được máy chủ Gemini.", retryable=True, server_busy=True)
+    primary = Slow(0.3, error=down)
+    tr = FallbackTranslator(primary, Slow(0.0, prefix="[local] "), hedge_s=0.05)
+    assert tr.translate(SEGS[:1], CTX) == {0: "[local] 鍛冶屋"}
+    time.sleep(0.6)
+    tr.translate(SEGS[:1], CTX)
+    assert primary.started == 1  # lỗi đến muộn vẫn được ghi nhận: không gọi lại ngay
+    # Cả hai cùng lỗi: báo cả hai lý do
+    both = FallbackTranslator(
+        Slow(0.2, error=down),
+        Failing(TranslationError("Chưa mở Ollama.", retryable=True), model="ollama:m"),
+        hedge_s=0.05,
+    )
+    with pytest.raises(TranslationError, match="Gemini.*Chưa mở Ollama"):
+        both.translate(SEGS[:1], CTX)
+
+
+def test_fallback_skip_grows_with_consecutive_failures():
+    now = [0.0]
+    down = TranslationError("mất mạng", retryable=True, server_busy=True)
+    primary = Failing(down)
+    tr = FallbackTranslator(primary, MockTranslator(), clock=lambda: now[0])
+    skips = []
+    for _ in range(6):
+        tr.translate(SEGS[:1], CTX)
+        skips.append(tr._skip_until - now[0])
+        now[0] = tr._skip_until
+    assert skips == [30, 60, 120, 240, 300, 300]
+    primary.error = None
+    tr.translate(SEGS[:1], CTX)  # thành công: đếm lại từ đầu
+    primary.error = down
+    now[0] += 1
+    tr.translate(SEGS[:1], CTX)
+    assert tr._skip_until - now[0] == 30

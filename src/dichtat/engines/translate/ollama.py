@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from dichtat.context.prompt import OUTPUT_SCHEMA, build_system_prompt, build_user_message
 from dichtat.core.models import Segment, TranslationContext
@@ -139,26 +140,77 @@ def _error_text(e: urllib.error.HTTPError) -> str:
         return ""
 
 
+class _Call:
+    """Một lượt dịch chạy ở luồng riêng (luồng nền: thoát app không phải đợi máy chủ treo)."""
+
+    def __init__(
+        self,
+        fn: Callable[[Sequence[Segment], TranslationContext], dict[int, str]],
+        segments: Sequence[Segment],
+        ctx: TranslationContext,
+        signal: threading.Event,
+    ) -> None:
+        self.done = threading.Event()
+        self.out: dict[int, str] | None = None
+        self.err: BaseException | None = None
+        self._signal = signal
+        self._lock = threading.Lock()
+        self._callbacks: list[Callable[[_Call], None]] = []
+        threading.Thread(
+            target=self._run, args=(fn, segments, ctx), daemon=True, name="dichtat-dich"
+        ).start()
+
+    def _run(self, fn, segments, ctx) -> None:  # noqa: ANN001
+        try:
+            self.out = fn(segments, ctx)
+        except BaseException as e:  # noqa: BLE001 - chuyển cho luồng gọi xử lý
+            self.err = e
+        with self._lock:
+            self.done.set()
+            callbacks = list(self._callbacks)
+        self._signal.set()
+        for cb in callbacks:
+            cb(self)
+
+    def then(self, cb: Callable[[_Call], None]) -> None:
+        """Gọi `cb` khi xong (ngay lập tức nếu đã xong)."""
+        with self._lock:
+            if not self.done.is_set():
+                self._callbacks.append(cb)
+                return
+        cb(self)
+
+
 class FallbackTranslator:
     """Gọi bộ dịch chính (Gemini); lỗi tạm thời thì dịch bằng bộ dịch trên máy.
 
     - Hết lượt trong ngày: bỏ qua bộ dịch chính 1 giờ rồi thử lại.
     - Quá giới hạn mỗi phút (429): bỏ qua theo số giây máy chủ đề nghị (tối thiểu 30 s).
-    - Bận hoặc mất mạng: bỏ qua 30 s.
+    - Bận hoặc mất mạng: bỏ qua 30 s, lỗi liên tiếp thì 60, 120... tối đa 5 phút.
+    - Bộ dịch chính chưa trả lời sau `hedge_s` giây (mạng chập chờn, máy chủ treo tới 20 s):
+      dịch song song bằng bộ dịch trên máy, bên nào xong trước thì dùng (cùng xong thì ưu tiên
+      bộ dịch chính). Lượt gọi chính còn treo thì lượt sau dùng thẳng bộ dịch trên máy.
     Lỗi không thử lại được của bộ dịch chính (sai key) vẫn báo lên để người dùng sửa.
     `last_cacheable` = False khi bản dịch vừa rồi do bộ dịch dự phòng làm: không ghi bộ nhớ.
     """
+
+    MAX_SKIP_S = 300.0
 
     def __init__(
         self,
         primary: Translator,
         secondary: Translator,
         clock=time.monotonic,  # noqa: ANN001
+        hedge_s: float | None = 6.0,
     ) -> None:
         self.primary = primary
         self.secondary = secondary
         self._clock = clock
+        self.hedge_s = hedge_s
         self._skip_until = 0.0
+        self._failures = 0
+        self._lock = threading.Lock()
+        self._inflight: _Call | None = None
         self.last_cacheable = True
         self.last_used = primary.model_id
         self.last_reason = ""
@@ -168,37 +220,106 @@ class FallbackTranslator:
         return self.primary.model_id
 
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
-        now = self._clock()
-        if now >= self._skip_until:
-            try:
-                out = self.primary.translate(segments, ctx)
-            except TranslationError as e:
-                if not e.retryable:
-                    raise
-                self._skip_until = now + self._skip_for(e)
-                self.last_reason = str(e)
-                log.warning("Bộ dịch chính lỗi (%s), dùng bộ dịch trên máy", e)
-            else:
-                self.last_cacheable = True
-                self.last_used = self.primary.model_id
-                return out
+        busy = self._inflight is not None and not self._inflight.done.is_set()
+        if self._clock() < self._skip_until or busy:
+            return self._secondary(segments, ctx)
+        signal = threading.Event()
+        call = _Call(self.primary.translate, segments, ctx, signal)
+        self._inflight = call
+        if self.hedge_s is None or call.done.wait(self.hedge_s):
+            out = self._primary_result(call)
+            return out if out is not None else self._secondary(segments, ctx)
+        log.warning(
+            "Bộ dịch chính chưa trả lời sau %.0f s, dịch song song bằng bộ dịch trên máy",
+            self.hedge_s,
+        )
+        local = _Call(self.secondary.translate, segments, ctx, signal)
+        while True:
+            signal.wait()
+            signal.clear()
+            if call.done.is_set():
+                out = self._primary_result(call)
+                if out is not None:
+                    return out
+                local.done.wait()
+                return self._secondary_result(local)
+            if local.done.is_set():
+                if local.err is None:
+                    call.then(self._late_primary)
+                    return self._secondary_result(local)
+                call.done.wait()
+                out = self._primary_result(call)
+                if out is not None:
+                    return out
+                return self._secondary_result(local)
+
+    # ----- kết quả -----
+    def _primary_result(self, call: _Call) -> dict[int, str] | None:
+        """Bản dịch của bộ dịch chính, hoặc None nếu lỗi tạm thời (đã ghi nhận để bỏ qua)."""
+        if call.err is None:
+            with self._lock:
+                self._failures = 0
+            self.last_cacheable = True
+            self.last_used = self.primary.model_id
+            return call.out
+        e = call.err
+        if not isinstance(e, TranslationError) or not e.retryable:
+            raise e
+        self._note_failure(e)
+        return None
+
+    def _late_primary(self, call: _Call) -> None:
+        """Lượt gọi chính xong sau khi đã dùng bản dịch trên máy: lỗi thì vẫn ghi nhận để lượt
+        sau không đợi nó nữa."""
+        e = call.err
+        if e is None:
+            with self._lock:
+                self._failures = 0
+        elif isinstance(e, TranslationError) and e.retryable:
+            self._note_failure(e)
+        else:
+            log.warning("Bộ dịch chính lỗi: %s", e)
+
+    def _note_failure(self, e: TranslationError) -> None:
+        with self._lock:
+            self._failures += 1
+            skip = self._skip_for(e, self._failures)
+            self._skip_until = max(self._skip_until, self._clock() + skip)
+        self.last_reason = str(e)
+        log.warning("Bộ dịch chính lỗi (%s), dùng bộ dịch trên máy trong %.0f s", e, skip)
+
+    def _secondary(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
         try:
             out = self.secondary.translate(segments, ctx)
         except TranslationError as e2:
-            reason = f"{self.last_reason} " if self.last_reason else ""
-            raise TranslationError(
-                f"{reason}Bộ dịch trên máy cũng lỗi: {e2}",
-                retryable=e2.retryable,
-                server_busy=e2.server_busy,
-            ) from e2
+            raise self._both_failed(e2) from e2
+        return self._used_secondary(out)
+
+    def _secondary_result(self, call: _Call) -> dict[int, str]:
+        e2 = call.err
+        if e2 is None:
+            return self._used_secondary(call.out or {})
+        if isinstance(e2, TranslationError):
+            raise self._both_failed(e2) from e2
+        raise e2
+
+    def _used_secondary(self, out: dict[int, str]) -> dict[int, str]:
         self.last_cacheable = False
         self.last_used = self.secondary.model_id
         return out
 
-    @staticmethod
-    def _skip_for(e: TranslationError) -> float:
+    def _both_failed(self, e2: TranslationError) -> TranslationError:
+        reason = f"{self.last_reason} " if self.last_reason else ""
+        return TranslationError(
+            f"{reason}Bộ dịch trên máy cũng lỗi: {e2}",
+            retryable=e2.retryable,
+            server_busy=e2.server_busy,
+        )
+
+    @classmethod
+    def _skip_for(cls, e: TranslationError, failures: int = 1) -> float:
         if e.daily_quota:
             return 3600.0
         if e.retry_after_s:
             return max(30.0, e.retry_after_s)
-        return 30.0
+        return min(cls.MAX_SKIP_S, 30.0 * 2 ** max(0, failures - 1))

@@ -229,6 +229,10 @@ def print_report(rep: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Bảng mã mặc định của PowerShell (cp1252) không in được tiếng Việt.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("trace", type=Path)
     ap.add_argument("--from", dest="t_from", type=float, default=None)
