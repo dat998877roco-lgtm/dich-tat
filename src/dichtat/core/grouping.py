@@ -162,6 +162,83 @@ def _belongs(
     return abs(cur.x - block.rect.x) <= left_tol_ratio * ref_h
 
 
+def _is_vertical(line: OcrLine) -> bool:
+    """Cột chữ dọc (truyện tranh, sách Nhật/Trung): khung cao hẳn và phần lớn là chữ Hán/Kana."""
+    text = line.text.strip()
+    if len(text) < 2 or line.rect.h < 1.5 * line.rect.w:
+        return False
+    return sum(_is_cjk_char(ch) for ch in text) * 2 >= len(text)
+
+
+def _is_furigana(small: Rect, main: Rect) -> bool:
+    """`small` là cột phiên âm nhỏ sát mép phải cột `main` (cách làm theo thread nghiên cứu
+    truyện tranh, 24/12): hẹp hơn, không dài hơn, chồng nhau theo chiều dọc."""
+    gap = small.x - main.right
+    return (
+        main.h > 1.5 * main.w
+        and small.w < 0.72 * main.w
+        and small.h <= main.h
+        and -0.45 * main.w <= gap <= 0.5 * main.w
+        and small.right > main.right
+        and min(small.bottom, main.bottom) > max(small.y, main.y)
+    )
+
+
+def join_vertical(lines: Sequence[OcrLine]) -> str:
+    """Ghép các cột của MỘT lời thoại chữ dọc: cột phải trước, trong cột từ trên xuống, bỏ
+    furigana. Trước đây gom như chữ ngang nên "早く学校に行こう" thành "行こう学校に早く"."""
+    items = [ln for ln in lines if ln.text.strip()]
+    items = [
+        ln for ln in items if not any(_is_furigana(ln.rect, o.rect) for o in items if o is not ln)
+    ]
+    columns: list[list[OcrLine]] = []
+    for ln in sorted(items, key=lambda ln: -(ln.rect.x + ln.rect.right)):
+        center = ln.rect.x + ln.rect.w / 2
+        for col in columns:
+            if any(o.rect.x <= center <= o.rect.right for o in col):
+                col.append(ln)
+                break
+        else:
+            columns.append([ln])
+    return "".join(
+        ln.text.strip() for col in columns for ln in sorted(col, key=lambda ln: ln.rect.y)
+    )
+
+
+def _group_vertical(lines: Sequence[OcrLine], lang: str | None) -> list[TextBlock]:
+    """Gom các cột chữ dọc nằm sát nhau (cùng một lời thoại) thành khối, đọc từ phải sang."""
+    blocks: list[_OpenBlock] = []
+    for line in sorted(lines, key=lambda ln: -ln.rect.right):
+        cur = line.rect
+        target = None
+        for block in blocks:
+            r = block.rect
+            w = max(1, min(cur.w, max(ln.rect.w for ln in block.lines)))  # furigana hẹp: bỏ qua
+            gap = r.x - cur.right  # khoảng trống giữa cột mới (bên trái) và khối
+            v_overlap = min(r.bottom, cur.bottom) - max(r.y, cur.y)
+            if -0.5 * w <= gap <= 0.8 * w and v_overlap >= 0.3 * min(r.h, cur.h):
+                target = block
+                break
+            same_col = min(r.right, cur.right) - max(r.x, cur.x) >= 0.5 * w
+            if same_col and -w <= cur.y - r.bottom <= w:  # cột bị OCR cắt làm hai đoạn
+                target = block
+                break
+        if target is None:
+            blocks.append(_OpenBlock(lines=[line], rect=cur))
+        else:
+            target.lines.append(line)
+            target.rect = target.rect.union(cur)
+    out = []
+    for block in blocks:
+        block_lang = lang or next((ln.lang for ln in block.lines if ln.lang), None)
+        text = join_vertical(block.lines)
+        if text:
+            out.append(
+                TextBlock(lines=tuple(block.lines), rect=block.rect, text=text, lang=block_lang)
+            )
+    return out
+
+
 def group_lines(
     lines: Iterable[OcrLine],
     max_gap_ratio: float = 0.8,
@@ -173,10 +250,12 @@ def group_lines(
 
     reading: trang để đọc (web, truyện): tách thêm theo đoạn và theo câu, khối ngắn để dịch nhanh.
     """
-    sorted_lines = sorted(
-        merge_row_fragments([ln for ln in lines if ln.text.strip()]),
-        key=lambda ln: (ln.rect.y, ln.rect.x),
-    )
+    lines = [ln for ln in lines if ln.text.strip()]
+    # Cột chữ dọc gom riêng: gộp theo hàng sẽ nối các cột cạnh nhau từ trái sang (sai thứ tự).
+    vertical = [ln for ln in lines if _is_vertical(ln)]
+    if vertical:
+        lines = [ln for ln in lines if not _is_vertical(ln)]
+    sorted_lines = sorted(merge_row_fragments(lines), key=lambda ln: (ln.rect.y, ln.rect.x))
     blocks: list[_OpenBlock] = []
     for line in sorted_lines:
         target: _OpenBlock | None = None
@@ -200,4 +279,7 @@ def group_lines(
         result.append(
             TextBlock(lines=tuple(block.lines), rect=block.rect, text=text, lang=block_lang)
         )
+    if vertical:
+        result += _group_vertical(vertical, lang)
+        result.sort(key=lambda b: (b.rect.y, b.rect.x))
     return result

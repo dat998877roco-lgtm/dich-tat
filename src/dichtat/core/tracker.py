@@ -53,6 +53,17 @@ class TrackerUpdate:
 MINOR_CHANGE_RATIO = 0.7
 
 
+# Ký tự OCR hay đọc lẫn nhau trên chữ game (nền động, phông cách điệu): Master Duel 24/12 đọc
+# "LP 8000" lúc thành "LP BOOO", "ZS" thành "ts", làm bản dịch chớp 56 lần trong 6 phút.
+_CONFUSABLE = str.maketrans({"o": "0", "b": "8", "s": "5", "i": "1", "l": "1", "z": "2", "t": "2"})
+KNOWN_TEXTS_MAX = 6  # số chữ cũ (và bản dịch) mỗi vùng còn nhớ để OCR đọc lật lại thì hiện ngay
+
+
+def ocr_key(text: str) -> str:
+    """Khóa lỏng coi các ký tự OCR hay lẫn là một: "LP BOOO" và "LP 8000" cùng khóa."""
+    return loose_key(text).translate(_CONFUSABLE)
+
+
 def is_minor_change(old: str, new: str) -> bool:
     """Chữ mới chỉ khác chữ cũ chút ít: OCR đọc lệch vài ký tự, hoặc thêm/bớt một phần
     (OCR lúc gộp lúc tách hai dòng gần nhau, chữ đang hiện dần từng ký tự)."""
@@ -327,7 +338,8 @@ class RegionTracker:
         """Cập nhật vùng đã ghép được với khối mới. True nếu chữ đổi (cần dịch lại).
 
         `tight`: lần đọc lại đầu tiên sau khi vùng vừa dời chỗ (xem rect_moved)."""
-        if loose_key(block.text) == loose_key(region.source_text):
+        if ocr_key(block.text) == ocr_key(region.source_text):
+            # Cùng chữ, chỉ khác ở ký tự OCR hay đọc lẫn: giữ chữ và bản dịch đang có.
             region.pending_text, region.pending_count = None, 0
             if rect_moved(region.rect, block.rect, tight=tight):
                 region.rect = block.rect
@@ -353,6 +365,11 @@ class RegionTracker:
         region.translated_text = None
         region.draft = False
         region.pending_text, region.pending_count = None, 0
+        known = region.known.get(loose_key(block.text))
+        if known is not None:
+            # OCR đọc lật về chữ vùng này từng có: dùng lại bản dịch ngay, không chớp.
+            region.translated_text, region.translated_version = known, region.version
+            region.stale_text = None
         return True
 
     def _best_match(
@@ -383,4 +400,10 @@ class RegionTracker:
             region.translated_version = result.version
             region.draft = draft
             region.stale_text = None
+            if not draft:
+                key = loose_key(region.source_text)
+                region.known.pop(key, None)
+                region.known[key] = result.text
+                while len(region.known) > KNOWN_TEXTS_MAX:
+                    region.known.pop(next(iter(region.known)))
             return True

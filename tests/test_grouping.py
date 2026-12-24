@@ -116,3 +116,28 @@ def test_reading_page_keeps_wrapped_sentence_and_cuts_long_blocks():
         "「我们明天走。」",
         "她点了点头。",
     ]
+
+
+def test_vertical_columns_read_right_to_left_and_skip_furigana():
+    """Truyện tranh Nhật: cột phải đọc trước. Trước đây "早く学校に行こう" thành "行こう学校に早く"
+    (gộp theo hàng nối các cột từ trái sang). Phiên âm nhỏ (furigana) không tính là lời thoại."""
+    cols = [
+        line("行こう", 100, 50, w=30, h=90),
+        line("学校に", 140, 50, w=30, h=90),
+        line("早く", 180, 50, w=30, h=60),
+        line("がっこう", 172, 60, w=12, h=50),  # furigana bên phải cột 学校に
+    ]
+    blocks = group_lines(cols, lang="ja")
+    assert [b.text for b in blocks] == ["早く学校に行こう"]
+    other = [line("明日も", 400, 50, w=30, h=90), line("来るよ", 360, 50, w=30, h=90)]
+    split = group_lines(cols + other, lang="ja")  # hai bong bóng cách xa: hai khối
+    assert sorted(b.text for b in split) == ["早く学校に行こう", "明日も来るよ"]
+    broken = [
+        line("今のうちに", 100, 50, w=30, h=150),
+        line("進みましょう。", 100, 205, w=30, h=170),
+    ]
+    assert [b.text for b in group_lines(broken, lang="ja")] == ["今のうちに進みましょう。"]
+    # chữ ngang tiếng Nhật trong game không bị coi là cột dọc
+    assert [b.text for b in group_lines([line("こんにちは", 10, 10, w=200, h=24)])] == [
+        "こんにちは"
+    ]

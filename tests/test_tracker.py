@@ -270,3 +270,33 @@ def test_draft_translation_never_overwrites_real_one():
     r = t.get(rid)
     assert (r.translated_text, r.draft, r.needs_final) == ("thật", False, False)
     assert not t.accept(Translation(rid, r.version, "nháp 3"), draft=True)
+
+
+def test_ocr_confusions_do_not_change_text_or_blink():
+    """Master Duel 24/12: OCR đọc lật "LP 8000"/"LP BOOO", "ZS • ARMED SAGE"/"ts • ARMED SAGE",
+    "000ku@joker"/"ooohJ@joker"; mỗi lần lật bản dịch biến mất rồi hiện lại (56/69 lần chớp)."""
+    from dichtat.core.tracker import ocr_key
+
+    assert ocr_key("LP BOOO") == ocr_key("LP 8000")
+    assert ocr_key("ts • ARMED SAGE") == ocr_key("ZS • ARMED SAGE")
+    assert ocr_key("Turn 1") != ocr_key("Turn 2")
+
+    t = RegionTracker(confirm_minor=1)
+    rect = Rect(10, 10, 200, 20)
+    rid = next(iter(t.update([block("ZS • ARMED SAGE", rect)]).changed)).region_id
+    v = t.get(rid).version
+    assert t.accept(Translation(rid, v, "ZS • HIỀN GIẢ VŨ TRANG"))
+    upd = t.update([block("ts • ARMED SAGE", rect)])
+    assert not upd.changed and t.get(rid).version == v  # cùng chữ: không đổi, không chớp
+    assert t.get(rid).display_text == "ZS • HIỀN GIẢ VŨ TRANG"
+
+    # Hai cách đọc khác hẳn nhau: lần đầu phải dịch, lần lật lại sau hiện ngay bản dịch cũ.
+    rid2 = next(iter(t.update([block("Main Phase 1", Rect(10, 100, 200, 20))]).changed)).region_id
+    assert t.accept(Translation(rid2, t.get(rid2).version, "Giai đoạn chính 1"))
+    t.update([block("ZS • ARMED SAGE", rect), block("Mian Phose l", Rect(10, 100, 200, 20))])
+    r2 = t.get(rid2)
+    if r2.needs_translation:
+        assert t.accept(Translation(rid2, r2.version, "Mian Phose l"))
+    t.update([block("ZS • ARMED SAGE", rect), block("Main Phase 1", Rect(10, 100, 200, 20))])
+    r2 = t.get(rid2)
+    assert not r2.needs_translation and r2.display_text == "Giai đoạn chính 1"

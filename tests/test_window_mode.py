@@ -309,11 +309,10 @@ def test_scanner_retranslates_changed_text_and_uses_cache(qapp):
         assert wait(qapp, lambda: texts(scanner) == set())
         time.sleep(0.5)
         assert len(tr.calls) == 1
-        # Quay lại câu cũ: lấy từ bộ nhớ, hiện ngay, không tốn lượt gọi
+        # Quay lại câu cũ: vùng còn nhớ bản dịch của chữ nó từng có, hiện ngay, không tốn lượt gọi
         scene.set({DIALOG: Rect(20, 200, 420, 30)})
         assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
         assert len(tr.calls) == 1
-        assert scanner.stats["cache_hits"] >= 1
     finally:
         scanner.stop()
 
@@ -783,3 +782,13 @@ def test_game_mode_and_missing_draft_model_keep_old_behaviour(qapp):
         assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
     finally:
         scanner.stop()
+
+
+def test_worth_translating_skips_hud_numbers_and_player_handles():
+    """Master Duel 24/12: "LP 8000" và tên "000ku@joker" bị dịch rồi vẽ đè lệch lên chữ gốc."""
+    assert not worth_translating("LP 8000")
+    assert not worth_translating("HP 120/300")
+    assert not worth_translating("000ku@joker")
+    assert worth_translating("Turn 2")
+    assert worth_translating("Lv 5")
+    assert worth_translating("Send it to admin@example.com please")

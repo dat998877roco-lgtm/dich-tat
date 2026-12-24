@@ -152,8 +152,16 @@ class RateGate:
 
 
 def worth_translating(text: str, min_letters: int = 2) -> bool:
-    """Bỏ chữ không đáng gọi model: số máu, điểm, giờ, ký hiệu lẻ trên HUD."""
-    return sum(1 for ch in text if ch.isalpha()) >= min_letters
+    """Bỏ chữ không đáng gọi model: số máu, điểm, giờ, ký hiệu lẻ trên HUD ("LP 8000", "HP
+    120/300"), tên người chơi dạng "ten@the" (Master Duel 24/12: dịch rồi vẽ lệch lên tên)."""
+    letters = sum(1 for ch in text if ch.isalpha())
+    if letters < min_letters:
+        return False
+    digits = sum(1 for ch in text if ch.isdigit())
+    if letters <= 3 and digits > letters:
+        return False
+    stripped = text.strip()
+    return not ("@" in stripped and not any(ch.isspace() for ch in stripped))
 
 
 class AdaptiveOcr:

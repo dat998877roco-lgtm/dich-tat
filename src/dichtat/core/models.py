@@ -131,6 +131,9 @@ class TextRegion:
     sliding: bool = False
     # Bản dịch đang hiện là bản nháp của bộ dịch nhanh (đọc web): vẫn cần bản dịch có ngữ cảnh.
     draft: bool = False
+    # Chữ vùng này từng có (khóa lỏng) và bản dịch của nó, mới nhất ở cuối (tracker giữ tối đa
+    # vài mục): OCR đọc lật qua lại giữa hai cách đọc thì bản dịch hiện ngay, không chớp.
+    known: dict[str, str] = field(default_factory=dict)
 
     @property
     def needs_translation(self) -> bool:
