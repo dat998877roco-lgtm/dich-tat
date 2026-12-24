@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from dichtat.app.settings import Settings  # noqa: E402
 from dichtat.app.window_mode import (  # noqa: E402
+    READING_BUSY_IDLE_S,
     READING_IDLE_S,
     AdaptiveOcr,
     RateGate,
@@ -901,3 +902,18 @@ def test_game_mode_sends_long_text_whole():
     scanner.follow_scroll = True
     assert scanner._chunked(seg).parts == LONG_PARTS
     assert scanner._chunked(Segment(2, 1, "Short text.")) is None
+
+
+def test_reading_waits_longer_while_user_keeps_scrolling(qapp):
+    """Cuộn đều mỗi 3 s: đợi 2,5 s vẫn để lượt gọi model chính bắt đầu giữa hai lần cuộn rồi về
+    khi đoạn đã trôi qua. Cuộn liền từ 3 lần trong 10 s thì đợi 4 s; một lần cuộn kéo dài qua
+    nhiều lần quét chỉ tính một lần."""
+    scanner, _ = make_scanner(Scene(), MockTranslator())
+    for t in (0.0, 0.25, 0.5):  # một lần cuộn, thấy ở ba lần quét liền
+        scanner._saw_scroll(t)
+    assert len(scanner._scroll_starts) == 1
+    assert scanner._reading_idle_needed(1.0) == READING_IDLE_S
+    scanner._saw_scroll(3.0)
+    scanner._saw_scroll(6.0)
+    assert scanner._reading_idle_needed(8.5) == READING_BUSY_IDLE_S
+    assert scanner._reading_idle_needed(17.0) == READING_IDLE_S  # đã dừng đọc một lúc

@@ -62,6 +62,13 @@ DRAFT_POLL_S = 0.15  # không có gì để dịch nháp: xem lại sau chừng 
 # 1,2 s không đủ: người đọc cuộn mỗi ~3 s thì giữa hai lần cuộn vẫn quá 1,2 s, Ollama vẫn bị gọi
 # liên tục và lượt thứ 4-10 không dùng được gì (laptop 24/12, lượt E).
 READING_IDLE_S = 2.5
+# Đang cuộn đều tay (từ chừng này lần cuộn trong READING_BUSY_WINDOW_S giây, mỗi lần cách nhau quá
+# SCROLL_GESTURE_GAP_S mới tính là lần mới) thì đợi lâu hơn: kịch bản cuộn mỗi 3 s vẫn để Ollama
+# bị gọi 12 lượt mà không dùng được lượt nào (laptop 24/12, 7c2f631).
+READING_BUSY_IDLE_S = 4.0
+READING_BUSY_SCROLLS = 3
+READING_BUSY_WINDOW_S = 10.0
+SCROLL_GESTURE_GAP_S = 0.6
 
 
 @dataclass
@@ -502,6 +509,7 @@ class WindowScanner(QObject):
         self._lock = threading.Lock()
         self._drafting = False  # luồng nháp đang chạy và đã dịch được (đọc trang)
         self._last_scroll_t = -math.inf  # lần cuối thấy trang cuộn (đồng hồ self._clock)
+        self._scroll_starts: list[float] = []  # lúc bắt đầu các lần cuộn gần đây
         self._frame: np.ndarray | None = None
         self._origin: Rect | None = None
         self._settle: dict[int, tuple[int, float]] = {}
@@ -569,6 +577,7 @@ class WindowScanner(QObject):
         self._last_covered = []
         self._drafting = False
         self._last_scroll_t = -math.inf
+        self._scroll_starts = []
         self.recent.clear()
         self.gate.reset()
         with self._lock:
@@ -766,7 +775,7 @@ class WindowScanner(QObject):
         removed = pipeline.quick_check(frame, origin, hidden=covered)
         moved = list(pipeline.last_moved)
         if moved:
-            self._last_scroll_t = self._clock()
+            self._saw_scroll(self._clock())
         if not removed and not moved:
             return False
         with self._lock:
@@ -800,7 +809,7 @@ class WindowScanner(QObject):
         res = pipeline.scan(frame, origin, hidden=covered)
         now = self._clock()
         if pipeline.last_moved:
-            self._last_scroll_t = now
+            self._saw_scroll(now)
         with self._lock:
             self._frame, self._origin = frame, origin
             for rid in dropped:
@@ -861,6 +870,19 @@ class WindowScanner(QObject):
                 self.notice.emit(f"Lỗi dịch: {e}", False)
                 timeout = 5.0
 
+    def _saw_scroll(self, now: float) -> None:
+        """Trang vừa cuộn (luồng quét). Một lần cuộn kéo dài vài lần quét chỉ tính một lần."""
+        if now - self._last_scroll_t > SCROLL_GESTURE_GAP_S:
+            starts = [s for s in self._scroll_starts if now - s <= READING_BUSY_WINDOW_S]
+            starts.append(now)
+            self._scroll_starts = starts
+        self._last_scroll_t = now
+
+    def _reading_idle_needed(self, now: float) -> float:
+        """Số giây trang phải đứng yên trước khi gọi model chính (khi đã có bản nháp)."""
+        recent = sum(1 for s in list(self._scroll_starts) if now - s <= READING_BUSY_WINDOW_S)
+        return READING_BUSY_IDLE_S if recent >= READING_BUSY_SCROLLS else READING_IDLE_S
+
     def _translate_step(
         self, service: TranslationService, ctx: TranslationContext, stop: threading.Event
     ) -> float:
@@ -885,9 +907,11 @@ class WindowScanner(QObject):
         if not misses:
             return idle
         if self.follow_scroll and self._drafting:
-            quiet = self._clock() - self._last_scroll_t
-            if quiet < READING_IDLE_S:
-                return max(0.05, READING_IDLE_S - quiet)
+            now = self._clock()
+            quiet = now - self._last_scroll_t
+            need = self._reading_idle_needed(now)
+            if quiet < need:
+                return max(0.05, need - quiet)
         wait = self.gate.wait_time(self._clock())
         if wait > 0:
             return min(1.0, wait)
