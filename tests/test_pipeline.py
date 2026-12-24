@@ -244,7 +244,7 @@ def test_scroll_drops_text_that_did_not_follow_even_if_thumbnail_looks_same(db, 
     stuck = before[stuck_text]
     pipe._sigs.pop(stuck.region_id)  # không khớp được khi cuộn
     stuck.rect = stuck.rect.offset(0, 10)  # lệch nửa dòng: chỗ đó không khớp dòng nào
-    monkeypatch.setattr(pipe, "_presence", lambda frame, origin: lambda r: Presence.SAME)
+    monkeypatch.setattr(pipe, "_presence", lambda frame, origin, confirm=1: lambda r: Presence.SAME)
 
     f2, vis2 = _story_view(page, lines, 360)
     ocr.lines, ocr.frame = vis2, f2

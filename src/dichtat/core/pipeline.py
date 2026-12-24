@@ -52,6 +52,31 @@ class ScanResult:
 # GONE trở lên: chữ đã biến mất. Đo trên khung hình thu nhỏ theo ô nên ít nhạy với hạt sáng lẻ.
 SAME_DIFF = 8.0
 GONE_DIFF = 40.0
+# Tương quan (NCC) giữa ảnh thu nhỏ lúc đọc và bây giờ dưới mức này là chữ đã mất, dù nét
+# còn hơi giống hay độ sáng chỉ đổi vừa: phát lại vết Master Duel 24/12, 'Not Set' mất mà sau
+# lưng là tranh lá bài nhiều nét (NCC 0,16-0,21, độ sáng 55 -> 35) nằm lại 2,9 s; 'TING' mất trên
+# nền vạch xiên (NCC 0,29 -> 0,05). Chữ còn mà màn tối đi thì NCC vẫn gần 1.
+GONE_NCC = 0.35
+NCC_MIN_STD = 6.0  # ảnh lúc đọc phẳng hơn mức này thì NCC không đáng tin, không dùng
+NCC_FLAT_STD = 2.0  # bây giờ phẳng hẳn (chữ mất, còn nền trơn) thì coi như không còn tương quan
+LOW_NCC_CONFIRM = 2  # kiểm tra nhanh (không OCR): cần chừng này lần thấp liền nhau mới xoá
+
+
+def signature_ncc(old: np.ndarray, cur: np.ndarray) -> float | None:
+    """Tương quan chuẩn hoá của hai ảnh thu nhỏ cùng cỡ, None nếu không so được."""
+    if old.shape != cur.shape or old.size < 4:
+        return None
+    a = old - old.mean()
+    sa = float(np.sqrt((a * a).mean()))
+    if sa < NCC_MIN_STD:
+        return None
+    b = cur - cur.mean()
+    sb = float(np.sqrt((b * b).mean()))
+    if sb < NCC_FLAT_STD:
+        return 0.0
+    return float((a * b).mean() / (sa * sb))
+
+
 PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại
 
 
@@ -134,6 +159,7 @@ class ScreenPipeline:
         # Nét chữ từng vùng ở lần cuối thấy chữ đó: xét chữ còn hay mất (core/presence.py). Ảnh thu
         # nhỏ (_sigs) chỉ còn dùng để dời vùng theo trang cuộn.
         self._inks: dict[int, InkSignature] = {}
+        self._low_ncc: dict[int, int] = {}  # vùng -> số lần liền tương quan ảnh thu nhỏ thấp
         # Dời bản dịch theo khi trang cuộn (đọc web): khung xám thu nhỏ lần trước, các dải mới
         # lộ ra phải OCR ở lần quét tới, id vùng vừa dời ở lần gọi gần nhất.
         self.follow_scroll = follow_scroll
@@ -258,34 +284,51 @@ class ScreenPipeline:
         self.last_moved = moved
         return gone
 
-    def _presence(self, frame: np.ndarray, origin: Rect):  # noqa: ANN202
+    def _presence(self, frame: np.ndarray, origin: Rect, confirm: int = 1):  # noqa: ANN202
         """Xét chữ của một vùng còn ở chỗ đó không, bằng nét chữ (không bằng độ sáng: màn tối đi
-        lúc mở hộp thoại không phải chữ mất, chữ thay bằng chữ khác cùng màu thì là mất)."""
+        lúc mở hộp thoại không phải chữ mất, chữ thay bằng chữ khác cùng màu thì là mất).
 
-        def brightness(region: TextRegion, local: Rect) -> Presence:
+        Nét không chắc (chỉ "changed") thì xét thêm ảnh thu nhỏ: độ sáng đổi hẳn, hoặc tương quan
+        thấp `confirm` lần liền (kiểm tra nhanh cần 2 để một chớp sáng không xoá nhầm; lúc quét
+        đầy đủ OCR đã không thấy chữ nên một lần là đủ), thì là mất."""
+
+        def thumb(region: TextRegion, local: Rect) -> tuple[Presence, float | None]:
             old = self._sigs.get(region.region_id)
             cur = region_signature(frame, local)
             if old is None or cur is None or old.shape != cur.shape:
-                return Presence.UNSURE
+                return Presence.UNSURE, None
             diff = float(np.abs(cur - old).mean())
+            ncc = signature_ncc(old, cur)
             if diff < SAME_DIFF:
-                return Presence.SAME
+                return Presence.SAME, ncc
             if diff >= GONE_DIFF:
-                return Presence.GONE
-            return Presence.CHANGED
+                return Presence.GONE, ncc
+            return Presence.CHANGED, ncc
+
+        def low_ncc(rid: int, ncc: float | None) -> bool:
+            if ncc is None or ncc >= GONE_NCC:
+                self._low_ncc.pop(rid, None)
+                return False
+            self._low_ncc[rid] = self._low_ncc.get(rid, 0) + 1
+            return self._low_ncc[rid] >= confirm
 
         def check(region: TextRegion) -> Presence:
             local = region.rect.offset(-origin.x, -origin.y)
             ink = self._inks.get(region.region_id)
-            if ink is None:
-                # Vùng không có nét để so (khối màu phẳng, chữ quá mờ): so độ sáng như trước.
-                return brightness(region, local)
-            verdict = _VERDICT[ink_verdict(ink, frame, local)]
-            if verdict is Presence.CHANGED and brightness(region, local) is Presence.GONE:
-                # Nét còn hơi giống (nền có hoa văn sau chữ vừa mất) mà ảnh đổi hẳn: chữ đã đi.
-                # Phát lại vết Master Duel: chỉ tin nét chữ thì 'Not Set' nằm lại 2,9 s (trước 1,8).
-                # Màn tối đi mà chữ còn thì nét vẫn "same", không tới đây.
+            verdict = None if ink is None else _VERDICT[ink_verdict(ink, frame, local)]
+            if verdict is Presence.SAME or verdict is Presence.GONE:
+                self._low_ncc.pop(region.region_id, None)
+                return verdict
+            seen, ncc = thumb(region, local)
+            if seen is Presence.GONE:
                 return Presence.GONE
+            # Tương quan chỉ dùng khi nét đã nói "changed": vệt sáng quét qua chữ mờ cũng làm NCC
+            # tụt (0,28-0,36) nhưng nét vẫn "same" nên không tới đây.
+            if verdict is Presence.CHANGED and low_ncc(region.region_id, ncc):
+                return Presence.GONE
+            if verdict is None:
+                # Vùng không có nét để so (khối màu phẳng, chữ quá mờ): so độ sáng như trước.
+                return seen
             return verdict
 
         return check
@@ -301,6 +344,7 @@ class ScreenPipeline:
         for rid in region_ids:
             self._sigs.pop(rid, None)
             self._inks.pop(rid, None)
+            self._low_ncc.pop(rid, None)
 
     def quick_check(
         self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()
@@ -311,7 +355,7 @@ class ScreenPipeline:
 
         `hidden`: phần bị cửa sổ khác che (toạ độ màn hình): vùng chữ chạm vào bị xoá luôn."""
         scrolled_out = self._follow_scroll(frame, origin)
-        check = self._presence(frame, origin)
+        check = self._presence(frame, origin, confirm=LOW_NCC_CONFIRM)
         gone = [
             r.region_id
             for r in self.tracker.regions()
@@ -404,6 +448,7 @@ class ScreenPipeline:
             else:
                 self._sigs[rid] = sig
             self._set_ink(rid, frame, local)
+            self._low_ncc.pop(rid, None)
         changed = sorted(update.changed, key=self._priority)
         return [Segment(r.region_id, r.version, r.source_text, r.kind) for r in changed]
 

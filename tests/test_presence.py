@@ -73,3 +73,64 @@ def test_text_gone_from_patterned_background_is_removed_quickly(db):
     verdict = ink_verdict(pipe._inks[rid], after, RECT)
     assert verdict == "changed"
     assert pipe.quick_check(after, ORIGIN) == [rid]
+
+
+def card_art(seed):
+    """Tranh lá bài nhiều nét, tương phản cao, khác hẳn chữ cũ."""
+    rng = np.random.default_rng(seed)
+    art = rng.integers(0, 256, size=(-(-RECT.h // 4), -(-RECT.w // 4), 1)).repeat(4, 0).repeat(4, 1)
+    return art[: RECT.h, : RECT.w].repeat(3, axis=2).astype(np.uint8)
+
+
+def test_faint_text_replaced_by_busy_picture_is_removed_after_two_quick_checks(db):
+    """Master Duel 24/12: 'Not Set' xám mờ mất đi, sau lưng là tranh lá bài nhiều nét: nét chữ chỉ
+    ra "changed", độ sáng đổi vừa, nên trước đây nằm lại 2,9 s. Giờ tương quan ảnh thu nhỏ thấp hai
+    lần kiểm tra nhanh liền nhau là xoá."""
+    frame = text_frame(1, bg=55, ink=95)
+    ocr = FakeOcr([("Not Set", RECT)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = frame
+    rid = pipe.scan(frame, ORIGIN).segments[0].region_id
+    assert not pipe._inks[rid].clear  # chữ chìm: nét không bao giờ tự kết luận "gone"
+    after = frame.copy()
+    after[RECT.y : RECT.bottom, RECT.x : RECT.right, :3] = (card_art(7) * 0.35 + 30).astype(
+        np.uint8
+    )
+    assert ink_verdict(pipe._inks[rid], after, RECT) == "changed"
+    assert pipe.quick_check(after, ORIGIN) == []  # một lần thấp: có thể chỉ là chớp sáng
+    assert pipe.quick_check(after, ORIGIN) == [rid]
+
+
+def test_faint_text_survives_dimming_and_one_flash(db):
+    frame = text_frame(1, bg=55, ink=95)
+    ocr = FakeOcr([("Not Set", RECT)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = frame
+    rid = pipe.scan(frame, ORIGIN).segments[0].region_id
+    dimmed = frame.copy()
+    dimmed[:, :, :3] = (dimmed[:, :, :3] * 0.35).astype(np.uint8)
+    flash = frame.copy()  # vệt sáng quét qua nút (tương quan ảnh thu nhỏ tụt còn ~0,36)
+    glow = np.clip(120 - np.abs(np.arange(RECT.w) - 60) * 3, 0, 120)
+    patch = flash[RECT.y : RECT.bottom, RECT.x : RECT.right, :3]
+    patch[:] = np.minimum(255, patch.astype(int) + glow[None, :, None])
+    for shot in (dimmed, flash, frame, flash, frame, dimmed, dimmed):
+        assert pipe.quick_check(shot, ORIGIN) == []
+    assert pipe.tracker.get(rid) is not None
+
+
+def test_text_still_there_after_ocr_miss_is_kept_even_on_busy_background(db):
+    """OCR sót chữ một lần (nền động) mà chữ vẫn y nguyên: không xoá."""
+    frame = text_frame(1, bg=55, ink=95)
+    frame[RECT.y : RECT.bottom, RECT.x : RECT.right, :3] //= 2
+    frame[RECT.y : RECT.bottom, RECT.x : RECT.right, :3] += card_art(3) // 4
+    ocr = FakeOcr([("Not Set", RECT)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = frame
+    rid = pipe.scan(frame, ORIGIN).segments[0].region_id
+    ocr.lines = []  # OCR không thấy gì lần này
+    sparkles = frame.copy()
+    for x in range(RECT.x + 5, RECT.right, 37):  # hạt sáng bay qua chữ: chỗ đó được OCR lại
+        sparkles[RECT.y + 8 : RECT.y + 11, x : x + 3, :3] = 255
+    ocr.frame = sparkles
+    pipe.scan(sparkles, ORIGIN)
+    assert pipe.tracker.get(rid) is not None
