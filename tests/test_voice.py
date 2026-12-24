@@ -817,7 +817,7 @@ def test_controller_voice_engine_cache_and_area(qapp, tmp_path, monkeypatch):
     m = screen_map(qapp)
     c = SnipController(
         qapp,
-        Settings(translator="mock"),
+        Settings(translator="mock", voice_model="small"),
         FakeGrabber(m.physical),
         ocr_factory=lambda lang: StaticOcr(),
         screen_maps=lambda: [m],
@@ -825,6 +825,9 @@ def test_controller_voice_engine_cache_and_area(qapp, tmp_path, monkeypatch):
         db_factory=lambda: Database(":memory:"),
     )
     try:
+        assert (
+            Settings().voice_model == "sensevoice"
+        )  # mặc định từ 24/12: nhanh hơn Whisper ~30 lần
         e1 = c._voice_engine()
         assert e1.model_name == "small" and c._voice_engine() is e1
         c.settings.voice_model = "base"
