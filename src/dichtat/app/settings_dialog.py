@@ -139,6 +139,12 @@ class SettingsDialog(QDialog):
             "xưng hô và thuật ngữ đúng."
         )
         self.hint_from_title.setChecked(s.hint_from_title)
+        self.watch_after_select = QCheckBox("Chọn vùng xong thì tự dịch lại khi chữ trong vùng đổi")
+        self.watch_after_select.setToolTip(
+            "Như bật tự đọc lại (theo dõi vùng): chuyển cảnh, câu thoại mới là dịch lại; chữ "
+            "mất thì bản dịch cũng mất. Tắt nếu chỉ muốn dịch một lần."
+        )
+        self.watch_after_select.setChecked(s.watch_after_select)
         self.ollama_model = QComboBox()
         self.ollama_model.setEditable(True)
         self.ollama_model.addItem(s.ollama_model)
@@ -166,6 +172,7 @@ class SettingsDialog(QDialog):
         tr_form.addRow("Model Gemini:", self.gemini_model)
         tr_form.addRow(self.local_fallback)
         tr_form.addRow(self.hint_from_title)
+        tr_form.addRow(self.watch_after_select)
         tr_form.addRow("Model trên máy:", model_row)
         tr_form.addRow("", self.model_note)
         tr_form.addRow("Nhịp gọi Gemini tối thiểu:", self.min_call)
@@ -312,6 +319,7 @@ class SettingsDialog(QDialog):
             gemini_model=self.gemini_model.currentText().strip() or self._orig.gemini_model,
             local_fallback=self.local_fallback.isChecked(),
             hint_from_title=self.hint_from_title.isChecked(),
+            watch_after_select=self.watch_after_select.isChecked(),
             ollama_model=self.ollama_model.currentText().strip() or self._orig.ollama_model,
             window_min_call_ms=self.min_call.value() * 1000,
             overlay_mode=self.mode.currentData(),

@@ -81,7 +81,8 @@ def _controller(qapp, saved, **kw):
     from dichtat.app.snip_app import SnipController
 
     m = screen_map(qapp)
-    extra = {k: kw.pop(k) for k in list(kw) if k in ("window_api", "window_countdown_ms")}
+    keys = ("window_api", "window_countdown_ms", "window_wait_s")
+    extra = {k: kw.pop(k) for k in list(kw) if k in keys}
     return SnipController(
         qapp,
         Settings(translator="mock", **kw),
@@ -120,22 +121,47 @@ class _Api:
         return "game.exe"
 
 
-def test_set_window_countdown_and_cancel(qapp):
+def test_set_window_waits_for_game_and_cancel(qapp):
     saved = []
-    c = _controller(qapp, saved, window_api=_Api(), window_countdown_ms=150)
+    api = _Api()
+    api.fg = 7  # bấm ô đánh dấu: cửa sổ app đang được chọn
+    api.is_shell = lambda hwnd: hwnd == 5  # thanh tác vụ
+    c = _controller(qapp, saved, window_api=api, window_countdown_ms=50, window_wait_s=0.6)
     started = []
     c.start_window = lambda hwnd=None: started.append(hwnd) or True
     statuses = []
+    toggles = []
     c.status.connect(statuses.append)
+    c.window_toggled.connect(toggles.append)
     try:
         c.set_window(True)
-        assert "giây nữa bắt đầu dịch" in statuses[-1] and started == []
-        c.set_window(False)  # đổi ý trong lúc đếm ngược: không bật
-        time.sleep(0.25)
+        assert "Bấm vào cửa sổ game" in statuses[-1] and started == []
+        c.set_window(False)  # đổi ý trong lúc chờ: không bật
+        api.fg = 42
+        time.sleep(0.2)
         qapp.processEvents()
         assert started == []
+
+        # Chờ tới khi game được chọn (không giới hạn 3 giây như trước); thanh tác vụ không tính
+        api.fg = 7
         c.set_window(True)
+        for _ in range(3):
+            time.sleep(0.1)
+            qapp.processEvents()
+        api.fg = 5
+        for _ in range(3):
+            time.sleep(0.1)
+            qapp.processEvents()
+        assert started == []
+        api.fg = 42
         assert wait(qapp, lambda: started == [None], 2)
+
+        # Quá thời gian chờ mà không chọn game: thôi chờ, bỏ đánh dấu
+        started.clear()
+        api.fg = 7
+        c.set_window(True)
+        assert wait(qapp, lambda: toggles and toggles[-1] is False, 3)
+        assert started == [] and "đã thôi chờ" in statuses[-1]
     finally:
         c.stop()
 

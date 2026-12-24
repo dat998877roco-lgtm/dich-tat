@@ -60,6 +60,9 @@ class Settings:
     profile: str = "auto"  # hồ sơ game: "auto" (theo file .exe), "none", hoặc tên hồ sơ
     # Hồ sơ chưa có mô tả: gửi tên cửa sổ đang dịch làm ngữ cảnh (tên game giúp dịch sát hơn)
     hint_from_title: bool = True
+    # Chọn vùng xong thì tự theo dõi vùng đó: chuyển cảnh, chữ đổi là đọc và dịch lại, chữ mất
+    # thì bản dịch cũng mất (thử thật 24/12: chọn vùng một lần, chuyển cảnh chữ cũ vẫn nằm lại).
+    watch_after_select: bool = True
     last_region: Rect | None = field(default=None)
 
 

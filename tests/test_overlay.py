@@ -69,8 +69,13 @@ def test_widen_short_label_instead_of_growing_down(qapp):
     assert fit_font(base, label.text, 60, 20, 48, 12)[1] > 20  # khung gốc: phải nới xuống
     wide = widen_for_overflow(label, label.text, base, 48, 12, [label, below], 1920)
     assert wide is not None
-    font, width, needed = wide
-    assert needed <= 20.5 and 60 < width <= 60 * 2.5 and font.pixelSize() >= 12
+    font, x, width, needed = wide
+    assert x == 100 and needed <= 20.5 and 60 < width <= 60 * 2.5 and font.pixelSize() >= 12
+    # căn giữa: nới đều hai bên, giữ tâm khung gốc
+    font, x, width, needed = widen_for_overflow(
+        label, label.text, base, 48, 12, [label, below], 1920, center=True
+    )
+    assert x < 100 and abs((x + width / 2) - 130) < 0.01 and needed <= 20.5
     # khung khác cùng hàng bên phải chặn lại: không nới đè lên nó
     right = OverlayItem(170, 200, 60, 20, "Bản đồ")
     assert widen_for_overflow(label, label.text, base, 48, 12, [label, right], 1920) is None
@@ -80,6 +85,33 @@ def test_widen_short_label_instead_of_growing_down(qapp):
     # câu quá dài so với chỗ nới được: giữ cách cũ (nới xuống)
     long_text = "Hãy tìm thanh kiếm bị mất trong hang động phía bắc ngôi làng cổ"
     assert widen_for_overflow(label, long_text, base, 48, 12, [label], 1920) is None
+
+
+def test_layout_replace_matches_original_size_and_centers(qapp):
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, fit_font, layout_replace
+
+    base = QFont("DejaVu Sans")
+    # Nút một dòng cao 34 px: chữ to gần bằng chữ gốc, căn giữa, khung nới đều trên dưới
+    button = OverlayItem(300, 300, 330, 34, "Tên của lá bài này là gì?")
+    old = fit_font(base, button.text, 330, 34, 48, 12)[0].pixelSize()
+    font, box, center = layout_replace(button, button.text, base, 48, 12, [], 1920, 1080)
+    assert center and font.pixelSize() > old and font.pixelSize() >= 0.7 * 30
+    assert box.height() <= 34 + 0.3 * 34 + 0.5
+    assert abs(box.center().y() - (300 + 17)) < 0.5 and box.x() == 300
+    # Đoạn nhiều dòng (khung thoại): căn trái
+    para = OverlayItem(100, 600, 500, 90, "Hãy tìm thanh kiếm bị mất trong hang động phía bắc " * 2)
+    _, pbox, pcenter = layout_replace(para, para.text, base, 48, 12, [], 1920, 1080)
+    assert not pcenter and pbox.x() == 100
+    # Menu xếp sát (cách 2 px): không nới chiều cao lấn sang mục trên/dưới
+    menu = [OverlayItem(20, 20 + 24 * i, 64, 22, t) for i, t in enumerate(("A", "Túi đồ", "B"))]
+    _, mbox, _ = layout_replace(menu[1], menu[1].text, base, 48, 12, menu, 1920, 1080)
+    assert mbox.top() >= menu[0].y + menu[0].h and mbox.bottom() <= menu[2].y
+    # Sát đáy màn hình: không vẽ ra ngoài
+    low = OverlayItem(300, 1060, 200, 20, "Tiếp")
+    _, lbox, _ = layout_replace(low, low.text, base, 48, 12, [], 1920, 1080)
+    assert lbox.bottom() <= 1080
 
 
 @pytest.mark.parametrize("mode", ["replace", "bilingual"])

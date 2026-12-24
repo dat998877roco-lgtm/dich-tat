@@ -980,7 +980,7 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
     liệu để xem bằng mắt.
     """
     from PySide6.QtCore import QRect, QRectF, Qt
-    from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter
+    from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter
 
     from dichtat.config import data_dir
     from dichtat.render.font_check import clipped_px, color_fringe, missing_glyphs
@@ -990,7 +990,7 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         OverlayItem,
         OverlayWindow,
         fit_font,
-        widen_for_overflow,
+        layout_replace,
     )
     from dichtat.render.subtitle import SubtitleWindow
     from dichtat.render.text_style import (
@@ -1066,26 +1066,35 @@ def run_render_test(app: QApplication, settings: Settings) -> int:
         f"lệch màu lớn nhất {fringe}/255",
     )
 
-    # Menu dọc: nhãn dịch ra dài hơn khung gốc thì nới sang phải, không đè xuống mục dưới.
+    # Menu dọc: nhãn dịch ra dài hơn khung gốc thì nới ngang, không đè xuống mục dưới.
     menu_bg = (40, 40, 90)
     menu = [
         OverlayItem(20, 20 + 24 * i, 64, 22, text, menu_bg) for i, text in enumerate(RENDER_MENU)
     ]
     menu_font = make_font(settings.overlay_font, 20, settings.overlay_bold)
-    not_wide = []
+    min_px = settings.overlay_font_min_px
+    bad = []
+    boxes = []
     for item in menu:
-        need = fit_font(menu_font, item.text, item.w, item.h, 48, settings.overlay_font_min_px)[1]
-        if need <= item.h + 0.5:
-            continue  # vừa sẵn khung gốc
-        wide = widen_for_overflow(
-            item, item.text, menu_font, 48, settings.overlay_font_min_px, menu, 1920
-        )
-        if wide is None or wide[2] > item.h + 0.5:
-            not_wide.append(item.text)
+        font, box, _ = layout_replace(item, item.text, menu_font, 48, min_px, menu, 1920, 1080)
+        boxes.append(box)
+        if box.height() >= 2 * QFontMetricsF(font).height():
+            bad.append(f"{item.text}: xuống dòng")
+    for a, b, item in zip(boxes, boxes[1:], menu[1:], strict=False):
+        if a.bottom() > b.top() + 0.5:
+            bad.append(f"{item.text}: chồng khung trên")
     r.check(
-        "Nhãn menu dài ra được nới sang phải, không đè mục dưới",
-        not not_wide,
-        f"{len(menu)} nhãn, khung 64x22" + (f"; vẫn tràn: {not_wide}" if not_wide else ""),
+        "Nhãn menu dài ra được nới ngang, không đè mục dưới",
+        not bad,
+        f"{len(menu)} nhãn, khung 64x22" + (f"; lỗi: {bad}" if bad else ""),
+    )
+    # Nút một dòng (như Master Duel): chữ dịch gần bằng chữ gốc, căn giữa nút.
+    button = OverlayItem(300, 300, 330, 34, "Tên của lá bài này là gì?", menu_bg)
+    font, box, center = layout_replace(button, button.text, menu_font, 48, min_px, [], 1920, 1080)
+    r.check(
+        "Chữ dịch trên nút một dòng gần bằng chữ gốc và căn giữa",
+        center and font.pixelSize() >= 0.7 * (button.h - 4) and box.height() <= 34 * 1.31,
+        f"khung cao 34 px, chữ {font.pixelSize()} px, khung vẽ cao {box.height():.0f} px",
     )
     menu_win = OverlayWindow(DisplayMode.REPLACE)
     menu_win.resize(260, 30 + 24 * len(menu))

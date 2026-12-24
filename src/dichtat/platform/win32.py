@@ -232,6 +232,13 @@ def window_title(hwnd: int) -> str:
     return buf.value
 
 
+def window_class(hwnd: int) -> str:
+    """Tên lớp cửa sổ (vd. "Shell_TrayWnd" là thanh tác vụ). Chuỗi rỗng nếu không đọc được."""
+    buf = ctypes.create_unicode_buffer(256)
+    n = _user32().GetClassNameW(wintypes.HWND(hwnd), buf, 256)
+    return buf.value if n > 0 else ""
+
+
 def window_pid(hwnd: int) -> int:
     pid = wintypes.DWORD(0)
     _user32().GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))

@@ -185,6 +185,16 @@ class Win32WindowApi:
     def exe_name(self, hwnd: int) -> str:
         return self._w.window_exe_name(hwnd)
 
+    def is_shell(self, hwnd: int) -> bool:
+        """Thanh tác vụ, màn hình nền: lúc người dùng bấm qua chúng để chuyển sang game."""
+        return self._w.window_class(hwnd) in SHELL_CLASSES
+
+
+# Cửa sổ của Windows hay được chọn thoáng qua khi chuyển cửa sổ: không phải game.
+SHELL_CLASSES = frozenset(
+    {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "MultitaskingViewFrame"}
+)
+
 
 class FrameGrabber(Protocol):
     def grab(self, rect: Rect) -> tuple[np.ndarray, Rect]: ...

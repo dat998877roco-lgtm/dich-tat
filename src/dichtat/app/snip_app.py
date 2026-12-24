@@ -264,7 +264,8 @@ class SnipController(QObject):
         db_factory: Callable[[], Database] = default_db,
         window_api: WindowApi | None = None,
         window_grab_factory: Callable[[], FrameGrabber] = MssGrabber,
-        window_countdown_ms: int = 3000,
+        window_countdown_ms: int = 300,
+        window_wait_s: float = 60.0,
         profile_store: ProfileStore | None = None,
         voice: VoiceTranslator | None = None,
         clip: VoiceTranslator | None = None,
@@ -327,7 +328,8 @@ class SnipController(QObject):
         self._window_on = False
         self._window_active = False
         self._window_notice: tuple[str, bool, float] | None = None
-        self._window_countdown_ms = window_countdown_ms
+        self._window_countdown_ms = window_countdown_ms  # đợi trước lần xem cửa sổ đầu tiên
+        self._window_wait_s = window_wait_s  # đợi người dùng chuyển sang game tối đa bấy lâu
         self._countdown_token = 0
 
         self._db_factory = db_factory
@@ -657,8 +659,25 @@ class SnipController(QObject):
         else:
             self.start_window()
 
+    def _game_candidate(self) -> int:
+        """Cửa sổ đang được chọn nếu có thể là game: không phải của app, thanh tác vụ, nền."""
+        api = self.window_scanner.api
+        try:
+            hwnd = api.foreground_window()
+            if not hwnd or api.is_own(hwnd):
+                return 0
+            is_shell = getattr(api, "is_shell", None)
+            return 0 if is_shell is not None and is_shell(hwnd) else hwnd
+        except OSError:
+            return 0
+
     def set_window(self, on: bool) -> None:
-        """Từ ô đánh dấu trong cửa sổ app: cho người dùng vài giây để chuyển sang game."""
+        """Từ ô đánh dấu trong cửa sổ app: đợi người dùng chuyển sang game rồi mới bắt đầu.
+
+        Bấm ô đánh dấu thì cửa sổ app đang được chọn; trước đây app chỉ đợi 3 giây rồi lấy cửa
+        sổ đang chọn, chưa kịp chuyển là bị từ chối (thử thật 24/12). Giờ đợi tới khi một cửa
+        sổ khác (không phải thanh tác vụ, màn hình nền) được chọn, tối đa window_wait_s giây.
+        """
         if not on:
             self.stop_window()
             return
@@ -666,12 +685,26 @@ class SnipController(QObject):
             return
         self._countdown_token += 1
         token = self._countdown_token
-        secs = max(0, round(self._window_countdown_ms / 1000))
-        self.status.emit(f"Chuyển sang cửa sổ game, {secs} giây nữa bắt đầu dịch...")
-        QTimer.singleShot(
-            self._window_countdown_ms,
-            lambda: token == self._countdown_token and self.start_window(),
-        )
+        deadline = time.monotonic() + self._window_wait_s
+        self.status.emit("Bấm vào cửa sổ game: app bắt đầu dịch ngay khi game được chọn...")
+
+        def poll() -> None:
+            if token != self._countdown_token or self._window_on:
+                return
+            if self._game_candidate():
+                self.start_window()
+                return
+            if time.monotonic() >= deadline:
+                self._countdown_token += 1
+                self.status.emit(
+                    "Chưa thấy cửa sổ game nào được chọn, đã thôi chờ. Vào game rồi bấm "
+                    f"{format_hotkey(self.settings.hotkey_window)}."
+                )
+                self.window_toggled.emit(False)
+                return
+            QTimer.singleShot(250, poll)
+
+        QTimer.singleShot(self._window_countdown_ms, poll)
 
     def history_db(self) -> Database:
         """CSDL cho cửa sổ lịch sử (luồng giao diện)."""
@@ -973,6 +1006,10 @@ class SnipController(QObject):
         self._clear_overlay()
         self._watcher.reset()
         self._run_ocr(region, np.ascontiguousarray(image))
+        if self.settings.watch_after_select and not self.watching:
+            # Không qua set_watch: nó xoá mốc vừa đọc, sẽ đọc lại ngay lần quét đầu.
+            self._watch_timer.start()
+            self.watch_toggled.emit(True)
 
     def _run_ocr(self, region: Rect, image: np.ndarray, quiet: bool = False) -> None:
         """quiet=True (chế độ theo dõi): không hiện "đang đọc", giữ bản dịch cũ tới khi có mới."""

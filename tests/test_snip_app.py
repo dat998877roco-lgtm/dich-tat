@@ -181,7 +181,12 @@ def test_controller_end_to_end(qapp):
     ocr = StaticOcr()
     c = SnipController(
         qapp,
-        Settings(translator="mock", auto_translate=False, show_result_window=True),
+        Settings(
+            translator="mock",
+            auto_translate=False,
+            show_result_window=True,
+            watch_after_select=False,  # đếm số lần chụp: không để theo dõi vùng chụp thêm
+        ),
         FakeGrabber(m.physical),
         ocr_factory=lambda lang: ocr,
         screen_maps=lambda: [m],
@@ -405,6 +410,33 @@ def test_watch_mode_reads_only_after_change_settles(qapp):
         assert toggles == [True, False] and not c.watching
     finally:
         c.stop()
+
+
+def test_select_region_starts_watching(qapp):
+    """Chọn vùng xong tự theo dõi (mặc định): chuyển cảnh là dịch lại, không cần Ctrl+Alt+W."""
+    from dichtat.app.snip_app import SnipController
+
+    m = screen_map(qapp)
+    toggles = []
+    for on in (True, False):
+        c = SnipController(
+            qapp,
+            Settings(translator="mock", watch_after_select=on),
+            FakeGrabber(m.physical),
+            ocr_factory=lambda lang: StaticOcr(),
+            screen_maps=lambda: [m],
+            save=lambda _s: None,
+            db_factory=lambda: Database(":memory:"),
+        )
+        c.watch_toggled.connect(toggles.append)
+        try:
+            c.select_region()
+            drag(c.selector.windows[0], QPoint(50, 60), QPoint(250, 160))
+            assert wait(qapp, lambda c=c: len(c.overlay._items) == 2)
+            assert c.watching is on
+        finally:
+            c.stop()
+    assert toggles == [True]
 
 
 def test_watch_needs_region(qapp):

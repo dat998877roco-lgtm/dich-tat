@@ -78,6 +78,8 @@ def test_dialog_collect_and_save(make_dialog):
     assert dlg.font_min.value() == 12  # mặc định
     dlg.font_min.setValue(14)
     dlg.hint_from_title.setChecked(False)
+    assert dlg.watch_after_select.isChecked()  # mặc định: chọn vùng xong tự theo dõi
+    dlg.watch_after_select.setChecked(False)
     dlg.hotkeys["hotkey_window"].setKeySequence(QKeySequence("Ctrl+Shift+G"))
     new = dlg.collect()
     assert new.translator == "ollama" and new.gemini_model == s.gemini_model
@@ -90,6 +92,7 @@ def test_dialog_collect_and_save(make_dialog):
     )
     assert new.hotkey_window == "Ctrl+Shift+G"
     assert new.overlay_font_min_px == 14 and new.hint_from_title is False
+    assert new.watch_after_select is False
     assert dlg.opacity_label.text() == "55%"
     dlg._save()
     assert dlg.result_settings() == new and dlg.result() == SettingsDialog.DialogCode.Accepted
