@@ -285,6 +285,102 @@ def test_whole_screen_dim_keeps_label_whose_brightest_moment_was_a_highlight(db)
     assert faded_after(normal) == [False] * 4
 
 
+def _label_screen(rows, masks, inks, size=(300, 640)):
+    frame = np.full((*size, 4), 70, np.uint8)
+    for rect, mask, ink in zip(rows, masks, inks, strict=True):
+        frame[rect.y : rect.bottom, rect.x : rect.right, :3][mask] = ink
+    return frame
+
+
+def _label_masks(rows, seed):
+    rng = np.random.default_rng(seed)
+    return [
+        (rng.random((-(-r.h // 3), -(-r.w // 3))) < 0.25).repeat(3, 0).repeat(3, 1)[: r.h, : r.w]
+        for r in rows
+    ]
+
+
+def _dim(frame, k):
+    out = frame.copy()
+    out[:, :, :3] = (out[:, :, :3] * k).astype(np.uint8)
+    return out
+
+
+def test_screen_dimming_in_two_steps_with_a_scan_between_keeps_translations(db):
+    """Vết B 25/12, hộp 'Deck Reset': màn tối hai nấc cách nhau 0,25 s (0,745 rồi 0,265), lần quét
+    đầy đủ ở nấc đầu đọc lại mọi vùng. Mốc so phải đo lại bằng nét mới, không bỏ trống, để nấc hai
+    vẫn được tính là màn tối đi (SAVE từng bị ẩn rồi hiện lại)."""
+    from dichtat.core.models import TranslationContext
+
+    origin = Rect(1000, 500, 640, 300)
+    rows = [Rect(20, 10 + 50 * i, 200, 18) for i in range(4)]
+    masks = _label_masks(rows, 5)
+    names = ["SAVE", "Card List", "Main Deck", "Extra Deck"]
+    ocr = FakeOcr(list(zip(names, rows, strict=True)))
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = highlighted = _label_screen(rows, masks, [250, 200, 200, 200])
+    segs = pipe.scan(highlighted, origin).segments
+    assert len(segs) == 4 and pipe.translate(segs, TranslationContext())
+    normal = _label_screen(rows, masks, [125, 200, 200, 200])  # 'SAVE' hết sáng: ~0,3 lúc rõ nhất
+    pipe.quick_check(normal, origin)
+    ocr.frame = first = _dim(normal, 0.7)
+    pipe.scan(first, origin)
+    second = _dim(normal, 0.22)
+    pipe.quick_check(second, origin)
+    regions = [pipe.tracker.get(s.region_id) for s in segs]
+    assert all(r is not None and r.translated_text for r in regions)
+    assert [r.faded for r in regions] == [False] * 4
+
+
+def test_dialog_closing_clears_the_dim_even_when_its_own_text_vanishes(db):
+    """Vết B 25/12: lúc hộp thoại đóng, chữ của chính hộp vừa biến mất vẫn còn trong tracker nên
+    chỉ 18/31 vùng cùng sáng lại; hệ số tối của hai nút xám (rõ lại chỉ 0,4 lần lúc rõ nhất) sót
+    lại, nhân dồn ở lần mở hộp sau thành 0,04 và bị ẩn ('Related Cards', 'Generate')."""
+    from dichtat.core.models import TranslationContext
+
+    origin = Rect(1000, 500, 640, 300)
+    rows = [Rect(20, 10 + 50 * i, 200, 18) for i in range(4)]
+    masks = _label_masks(rows, 9)
+    names = ["Related Cards", "Generate", "Main Deck", "Extra Deck"]
+    box = [Rect(330, 10 + 50 * i, 220, 18) for i in range(5)]
+    box_masks = _label_masks(box, 11)
+    box_names = ["Deck Reset", "Reset this deck?", "All cards return", "OK", "Cancel"]
+    ocr = FakeOcr(list(zip(names, rows, strict=True)))
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = highlighted = _label_screen(rows, masks, [250, 250, 200, 200])
+    segs = pipe.scan(highlighted, origin).segments
+    assert len(segs) == 4 and pipe.translate(segs, TranslationContext())
+    normal = _label_screen(rows, masks, [145, 145, 200, 200])  # hai nút xám: ~0,42 lúc rõ nhất
+    pipe.quick_check(normal, origin)
+
+    def dialog():
+        frame = _dim(normal, 0.2)
+        frame[:, 320:, :3] = 70
+        for rect, mask in zip(box, box_masks, strict=True):
+            frame[rect.y : rect.bottom, rect.x : rect.right, :3][mask] = 230
+        return frame
+
+    def faded():
+        regions = [pipe.tracker.get(s.region_id) for s in segs]
+        assert all(r is not None and r.translated_text for r in regions)
+        return [r.faded for r in regions]
+
+    opened = dialog()
+    pipe.quick_check(opened, origin)
+    assert faded() == [False] * 4
+    ocr.lines = list(zip(names + box_names, rows + box, strict=True))
+    ocr.frame = opened
+    pipe.scan(opened, origin)  # chữ của hộp thành vùng mới
+    assert len(pipe.tracker.regions()) == 9
+    pipe.quick_check(opened, origin)
+    ocr.lines = list(zip(names, rows, strict=True))
+    pipe.quick_check(normal, origin)  # hộp đóng
+    assert faded() == [False] * 4
+    pipe.quick_check(normal, origin)
+    pipe.quick_check(dialog(), origin)  # mở lại
+    assert faded() == [False] * 4
+
+
 def test_faint_line_under_panel_is_not_grouped_with_panel_text(db):
     frame = text_frame(1)
     ocr = FakeOcr([("Watch a replay", RECT)])

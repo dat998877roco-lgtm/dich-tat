@@ -87,8 +87,26 @@ DIM_STEP_MIN = 3
 DIM_STEP_SHARE = 0.6
 DIM_STEP_SPREAD = 1.4
 DIM_STEP_DOWN = 0.75
-DIM_RECOVER = 0.5  # nét rõ lại tới chừng này lần lúc rõ nhất: hết tối, bỏ hệ số
+# Nét rõ lại tới chừng này lần mức ngay trước khi tối: hết tối, bỏ hệ số. So với mức trước khi tối
+# chứ không với lúc rõ nhất: nút xám chỉ rõ 0,4 lần lúc rõ nhất (vết B 25/12), còn màn tối nhẹ một
+# nấc (0,7) vẫn trên 0,5 lần lúc rõ nhất mà chưa hết tối.
+DIM_RECOVER = 0.8
 DIM_DARK = 0.1  # tối hơn thế (màn gần đen): không còn đọc được, ẩn như thường
+
+
+def _common_step(steps: list[tuple[int, float]]) -> tuple[float, list[tuple[int, float]]]:
+    """Tỉ lệ đổi trung vị và các vùng đổi gần tỉ lệ đó (trong DIM_STEP_SPREAD lần); danh sách rỗng
+    nếu chúng không đủ phần lớn (DIM_STEP_SHARE, tối thiểu DIM_STEP_MIN vùng)."""
+    if len(steps) < DIM_STEP_MIN:
+        return 1.0, []
+    ratios = sorted(step for _, step in steps)
+    mid = ratios[len(ratios) // 2]
+    together = [
+        (rid, step) for rid, step in steps if mid / DIM_STEP_SPREAD <= step <= mid * DIM_STEP_SPREAD
+    ]
+    if len(together) < max(DIM_STEP_MIN, DIM_STEP_SHARE * len(steps)):
+        return mid, []
+    return mid, together
 
 
 def _dimmed(ratio: float, light: float | None, peak_light: float | None) -> bool:
@@ -209,7 +227,8 @@ class ScreenPipeline:
         # vùng -> (độ đậm nét lớn nhất từng thấy (ink rms), độ sáng nền lúc đó)
         self._peak: dict[int, tuple[float, float | None]] = {}
         self._last_ink: dict[int, float] = {}  # vùng -> độ đậm nét ở lần xét màn tối trước
-        self._dim: dict[int, float] = {}  # vùng -> hệ số màn tối đi (chưa có: 1)
+        # vùng -> (hệ số màn tối đi, độ đậm so với lúc rõ nhất ngay trước khi tối); không có: sáng
+        self._dim: dict[int, tuple[float, float]] = {}
         self.fade_changed = False  # có vùng vừa chìm hẳn hoặc rõ lại (cần vẽ lại lớp dịch)
         # Dời bản dịch theo khi trang cuộn (đọc web): khung xám thu nhỏ lần trước, các dải mới
         # lộ ra phải OCR ở lần quét tới, id vùng vừa dời ở lần gọi gần nhất.
@@ -413,7 +432,9 @@ class ScreenPipeline:
         if region is not None and region.faded and same_shape:
             return  # giữ nét lúc còn rõ để so: nét chìm thì mask lẫn cả nền
         self._inks[rid] = sig
-        self._last_ink.pop(rid, None)  # nét mới đo theo thang khác: lần sau mới so được
+        # Mốc so màn tối đo bằng nét mới trên chính khung này: màn tối dần nhiều nấc (hộp 'Deck
+        # Reset' 25/12: 0,745 rồi 0,265 cách nhau 0,25 s, có lần quét đọc lại ở giữa) vẫn so được.
+        self._last_ink[rid] = sig.rms
 
     def _fade(self, region: TextRegion, rms: float, light: float | None = None) -> None:
         """Ghi độ đậm nét hiện tại của vùng: chìm dưới FADED_INK lần lúc rõ nhất thì ẩn bản dịch,
@@ -424,8 +445,8 @@ class ScreenPipeline:
             peak, peak_light = rms, light
             self._peak[region.region_id] = (peak, peak_light)
         ratio = rms / peak if peak > 0 else 1.0
-        dim = self._dim.get(region.region_id, 1.0)
-        if dim < 1.0 and ratio >= DIM_RECOVER:
+        dim, before = self._dim.get(region.region_id, (1.0, 0.0))
+        if dim < 1.0 and ratio >= DIM_RECOVER * before:
             self._dim.pop(region.region_id, None)
             dim = 1.0
         limit = FADED_INK * (dim if dim >= DIM_DARK else 1.0)
@@ -439,6 +460,7 @@ class ScreenPipeline:
         cùng tụt một tỉ lệ so với lần trước là cả màn tối đi (game mở hộp thoại), các vùng đó
         nhớ hệ số tối (xem DIM_STEP_MIN); cùng sáng lại một tỉ lệ thì bỏ dần hệ số."""
         steps: list[tuple[int, float]] = []
+        last_seen: dict[int, float] = {}
         for region in self.tracker.regions():
             rid = region.region_id
             ink = self._inks.get(rid)
@@ -454,28 +476,30 @@ class ScreenPipeline:
             self._last_ink[rid] = rms
             if last is not None and last > 1e-3:
                 steps.append((rid, rms / last))
-        if len(steps) < DIM_STEP_MIN:
-            return
-        ratios = sorted(step for _, step in steps)
-        mid = ratios[len(ratios) // 2]
-        together = [
-            (rid, step)
-            for rid, step in steps
-            if mid / DIM_STEP_SPREAD <= step <= mid * DIM_STEP_SPREAD
-        ]
-        if len(together) < max(DIM_STEP_MIN, DIM_STEP_SHARE * len(steps)):
-            return
-        if mid <= DIM_STEP_DOWN:
+                last_seen[rid] = last
+        # Sáng lại: chỉ xét các vùng đang mang hệ số tối. Lúc hộp thoại đóng, chữ của chính hộp
+        # vừa biến mất vẫn còn trong tracker; tính chung thì phần sáng lại không đủ DIM_STEP_SHARE
+        # (vết B 25/12: 18/31 vùng), hệ số sót lại nhân dồn ở lần mở hộp sau, dưới DIM_DARK, ẩn.
+        mid, together = _common_step([(rid, step) for rid, step in steps if rid in self._dim])
+        if together and mid >= 1.0 / DIM_STEP_DOWN:
+            back = sorted(self._dim[rid][0] * step for rid, step in together)
+            clear = back[len(back) // 2] >= 1.0 / DIM_STEP_SPREAD  # phần lớn đã sáng hẳn
             for rid, step in together:
-                self._dim[rid] = self._dim.get(rid, 1.0) * step
-        elif mid >= 1.0 / DIM_STEP_DOWN:
+                dim, before = self._dim[rid]
+                if clear or dim * step >= 1.0 / DIM_STEP_SPREAD:
+                    self._dim.pop(rid)
+                else:
+                    self._dim[rid] = (dim * step, before)
+            return
+        mid, together = _common_step(steps)
+        if together and mid <= DIM_STEP_DOWN:
             for rid, step in together:
                 if rid in self._dim:
-                    dim = self._dim[rid] * step
-                    if dim >= 1.0 / DIM_STEP_SPREAD:
-                        self._dim.pop(rid)
-                    else:
-                        self._dim[rid] = dim
+                    dim, before = self._dim[rid]
+                else:  # mức ngay trước nấc tối này (mốc để biết lúc hết tối)
+                    peak = self._peak.get(rid, (0.0, None))[0]
+                    dim, before = 1.0, min(1.0, last_seen[rid] / peak) if peak > 0 else 1.0
+                self._dim[rid] = (dim * step, before)
 
     def _forget(self, region_ids) -> None:  # noqa: ANN001
         for rid in region_ids:
