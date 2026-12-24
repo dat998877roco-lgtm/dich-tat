@@ -188,3 +188,5 @@ class TranslationContext:
     learn_names: bool = False
     # Tên đã nhớ có mặt trong các đoạn đang dịch, dạng "tên gốc => tên đã dịch"
     known_names: list[str] = field(default_factory=list)
+    # Lời nhắc thêm cho một lần dịch lại (bản trước còn sót chữ gốc); rỗng = không gửi
+    retry_note: str = ""

@@ -133,3 +133,44 @@ def test_user_correction_still_wins_over_heading_rule(db):
     ctx = TranslationContext(profile_name="web", target_lang="vi")
     svc.save_correction("PROLOGUE", "KHỞI ĐẦU", ctx)
     assert svc.translate([Segment(1, 1, "PROLOGUE")], ctx)[0].text == "KHỞI ĐẦU"
+
+
+class _LeftoverTranslator:
+    """Lần đầu để sót tên chữ Hán; được nhắc thì đọc theo âm Hán-Việt."""
+
+    model_id = "leftover"
+
+    def __init__(self):
+        self.notes = []
+
+    def translate(self, segments, ctx):
+        self.notes.append(ctx.retry_note)
+        if ctx.retry_note:
+            return {s.region_id: "thị trưởng thành phố Khoa Ma Na" for s in segments}
+        return {s.region_id: "thị trưởng thành phố 科魔那" for s in segments}
+
+
+def test_leftover_chinese_name_is_retried_once_with_a_note(db):
+    """Laptop 24/12, Pepper&Carrot bản Trung qua Ollama: '科魔那' còn nguyên chữ Hán trong bản
+    dịch tiếng Việt."""
+    from dichtat.core.service import leftover_cjk
+
+    assert leftover_cjk("thị trưởng 科魔那 và ねこ") == ["科魔那", "ねこ"]
+    assert leftover_cjk("Khoa Ma Na") == []
+    tr = _LeftoverTranslator()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext(profile_name="manhua", target_lang="vi")
+    out = svc.translate([Segment(1, 1, "科魔那市长")], ctx)
+    assert out[0].text.lower() == "thị trưởng thành phố khoa ma na"
+    assert tr.notes[0] == "" and "科魔那" in tr.notes[1] and len(tr.notes) == 2
+    assert svc.stats["leftover_fixed"] == 1
+    # Bản đã sửa vào bộ nhớ dịch: lần sau không gọi model
+    again = svc.translate([Segment(2, 1, "科魔那市长")], ctx)
+    assert again[0].text == out[0].text and len(tr.notes) == 2
+
+
+def test_no_retry_when_translating_into_other_languages(db):
+    tr = _LeftoverTranslator()
+    svc = TranslationService(tr, db)
+    svc.translate([Segment(1, 1, "科魔那市长")], TranslationContext(target_lang="ja"))
+    assert tr.notes == [""]

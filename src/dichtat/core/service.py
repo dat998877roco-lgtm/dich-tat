@@ -11,6 +11,7 @@ Bản dịch thiếu (model bỏ sót id) không ghi cache, để lần quét sa
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 import unicodedata
@@ -53,6 +54,14 @@ def _fold(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+_CJK_RUN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7a3]+")
+
+
+def leftover_cjk(text: str) -> list[str]:
+    """Các cụm chữ Hán, Kana, Hangul còn trong một bản dịch tiếng Việt."""
+    return _CJK_RUN.findall(text)
+
+
 class TranslationService:
     # Dịch lại riêng tối đa chừng này dòng bị bỏ sót mỗi lô (giữ lượt gọi miễn phí của Gemini).
     MAX_SINGLE_RETRIES = 3
@@ -83,6 +92,7 @@ class TranslationService:
             "template_hits": 0,
             "names_learned": 0,
             "rules": 0,
+            "leftover_fixed": 0,
         }
         # Tên riêng đã nhớ theo hồ sơ: (lúc nạp từ DB, tên gốc -> tên đã dịch).
         self._names: dict[str, tuple[float, dict[str, str]]] = {}
@@ -201,12 +211,53 @@ class TranslationService:
             for seg in dropped:
                 self.stats["missing"] += 1
                 log.warning("Model bỏ sót đoạn region_id=%s", seg.region_id)
+            self._retry_leftovers(batch, bctx, ctx, translated_by_norm)
 
         for seg in pending:
             text = translated_by_norm.get(normalize_text(seg.text))
             if text is not None:
                 results.append(Translation(seg.region_id, seg.version, text))
         return results
+
+    def _retry_leftovers(
+        self,
+        batch: Sequence[Segment],
+        bctx: TranslationContext,
+        ctx: TranslationContext,
+        translated_by_norm: dict[str, str],
+    ) -> None:
+        """Bản dịch tiếng Việt còn sót chữ Hán/Kana/Hangul (laptop 24/12, truyện Trung qua Ollama:
+        "thị trưởng thành phố 科魔那"): dịch lại riêng đoạn đó một lần, nhắc đúng chữ bị sót; bản
+        mới sót ít hơn thì thay (và ghi đè bộ nhớ dịch)."""
+        if not ctx.target_lang.lower().startswith("vi"):
+            return
+        tried = 0
+        for seg in batch:
+            norm = normalize_text(seg.text)
+            text = translated_by_norm.get(norm)
+            runs = leftover_cjk(text) if text else []
+            if not runs or tried >= self.MAX_SINGLE_RETRIES:
+                continue
+            tried += 1
+            note = (
+                "bản dịch trước còn để nguyên chữ gốc "
+                + ", ".join(runs[:4])
+                + ". Viết toàn bộ bằng tiếng Việt, không để sót chữ Hán, Kana hay Hangul: "
+                "tên riêng Trung Quốc đọc theo âm Hán-Việt, tên Nhật và Hàn phiên âm chữ Latinh."
+            )
+            try:
+                again = self._translator.translate([seg], replace(bctx, retry_note=note))
+            except TranslationError as e:
+                log.warning("Dịch lại đoạn còn sót chữ gốc lỗi: %s", e)
+                return
+            self.stats["model_segments"] += 1
+            raw = again.get(seg.region_id)
+            better = None if raw is None else _display(seg.text, raw)
+            if better is None or sum(map(len, leftover_cjk(better))) >= sum(map(len, runs)):
+                continue
+            cacheable = getattr(self._translator, "last_cacheable", True)
+            if self._accept([seg], again, cacheable, ctx, translated_by_norm):
+                self.stats["leftover_fixed"] += 1
 
     # ----- tên riêng tự nhớ -----
     def _profile_names(self, profile: str) -> dict[str, str]:

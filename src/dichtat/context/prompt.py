@@ -83,6 +83,8 @@ def build_system_prompt(ctx: TranslationContext) -> str:
     if ctx.glossary:
         lines = [f"- {src} => {dst}" for src, dst in sorted(ctx.glossary.items())]
         parts.append("TỪ ĐIỂN (bắt buộc dùng):\n" + "\n".join(lines))
+    if ctx.retry_note.strip():
+        parts.append("LƯU Ý CHO LẦN DỊCH LẠI: " + ctx.retry_note.strip())
     return "\n\n".join(parts)
 
 
