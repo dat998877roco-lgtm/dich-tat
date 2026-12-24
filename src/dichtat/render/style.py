@@ -259,9 +259,36 @@ def bubble_room(
         area = (2 * hh + 1) * (2 * hw)
         if area > best:
             best, best_hh, best_hw = area, hh, hw
-    if best < ROOM_MIN * ph * pw:
+    if best >= ROOM_MIN * ph * pw:
+        return Rect(box.x + cx - best_hw, box.y + cy - best_hh, 2 * best_hw, 2 * best_hh + 1)
+    # Khung vẽ lệch khỏi bong bóng (dài quá đáy bong bóng: laptop 25/12, '당근아!' khung 4, ba phần
+    # mười cuối khung chỉ còn 49-73% là lòng bong bóng): hình đối xứng quanh tâm khung quá nhỏ.
+    # Lấy hình chữ nhật lớn nhất ở đâu cũng được, trong phần lòng bong bóng liền với tâm khung (phần
+    # cùng màu ngoài viền, như giấy trắng quanh bong bóng, không tính).
+    _, labels = cv2.connectedComponents(paint.astype(np.uint8), connectivity=4)
+    x, y, w, h = _largest_rect(labels == labels[cy, cx])
+    if w * h < ROOM_MIN * ph * pw:
         return None
-    return Rect(box.x + cx - best_hw, box.y + cy - best_hh, 2 * best_hw, 2 * best_hh + 1)
+    return Rect(box.x + x, box.y + y, w, h)
+
+
+def _largest_rect(mask: np.ndarray) -> tuple[int, int, int, int]:
+    """(x, y, w, h) hình chữ nhật lớn nhất toàn điểm True trong mặt nạ (chồng cột từng hàng)."""
+    rows, cols = mask.shape
+    heights = np.zeros(cols, np.int64)
+    best = (0, 0, 0, 0)
+    for y in range(rows):
+        heights = np.where(mask[y], heights + 1, 0)
+        stack: list[int] = []
+        for x in range(cols + 1):
+            h = int(heights[x]) if x < cols else 0
+            while stack and int(heights[stack[-1]]) >= h:
+                top = int(heights[stack.pop()])
+                left = stack[-1] + 1 if stack else 0
+                if top * (x - left) > best[2] * best[3]:
+                    best = (left, y - top + 1, x - left, top)
+            stack.append(x)
+    return best
 
 
 def mean_rgb(patch: np.ndarray) -> tuple[int, int, int]:

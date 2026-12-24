@@ -55,6 +55,15 @@ def test_traditional_characters_become_simplified():
     assert "魔女 Komona".translate(table) == "魔女 Komona"
 
 
+def test_spaces_before_punctuation_are_removed():
+    """Laptop 25/12: '什么？！！' -> 'Cái gì? ! !'."""
+    tidy = hachimi_mt._tidy
+    assert tidy("Cái gì? ! !") == "Cái gì?!!"
+    assert tidy("Hắn nói : được .") == "Hắn nói: được."
+    assert tidy("... Gió lớn quá!") == "... Gió lớn quá!"  # chấm lửng đầu câu giữ nguyên
+    assert tidy("Ta... Ta nhất định ngủ thiếp đi rồi!") == "Ta... Ta nhất định ngủ thiếp đi rồi!"
+
+
 def test_draft_without_model_and_without_download_is_fatal(tmp_path):
     draft = HachimiDraftTranslator(root=tmp_path / "chua-co", download=False)
     assert not draft.is_downloaded() and draft.model_id == "hachimi-60-qt-zh-vi"

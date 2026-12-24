@@ -55,6 +55,8 @@ _HAS_KANA = re.compile(r"[\u3041-\u30ff]")  # tiếng Nhật bị nhận nhầm 
 # OCR xuống dòng giữa câu Trung để lại khoảng trắng thừa giữa hai chữ.
 _HAN_GAP = re.compile(f"(?<=[{_HAN}{_PUNCT}])\\s+(?=[{_HAN}{_PUNCT}])")
 _CHUNK = 1 << 20
+# Model để dấu cách trước dấu câu ('什么？！！' -> 'Cái gì? ! !', laptop 25/12): bỏ đi.
+_SPACE_BEFORE_PUNCT = re.compile(r"(?<=\S)\s+(?=[?!.,;:…)\]»”](?:[\s?!.,;:…)\]»”]|$))")
 
 
 def model_dir() -> Path:
@@ -147,7 +149,15 @@ class HachimiModel:
             )[0]
             words = [t for t in result.hypotheses[0] if t not in ("<pad>", "<s>", "</s>")]
             parts[i].append(self._target.decode(words).strip())
-        return [" ".join(p for p in part if p) for part in parts]
+        return [_tidy(" ".join(p for p in part if p)) for part in parts]
+
+
+def _tidy(text: str) -> str:
+    """'Cái gì? ! !' -> 'Cái gì?!!'; dấu chấm lửng đầu câu ('... Gió lớn quá!') giữ nguyên."""
+    prev = None
+    while prev != text:  # mỗi lượt gộp một dấu vào dấu đứng trước
+        prev, text = text, _SPACE_BEFORE_PUNCT.sub("", text)
+    return text
 
 
 class HachimiDraftTranslator:

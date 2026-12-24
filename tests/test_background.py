@@ -189,3 +189,27 @@ def test_bubble_patch_fills_only_inside_round_bubble():
     assert room.x <= 200 <= room.right and room.y <= 140 <= room.bottom
     # Không phải bong bóng (tâm khung không có màu nền đó): None.
     assert bubble_room(frame, Rect(0, 0, 40, 30), fill) is None
+
+
+def test_bubble_room_off_centre_when_box_runs_past_the_bubble():
+    """Laptop 25/12, '당근아!' khung 4: khung vẽ dài quá đáy bong bóng, hình đối xứng quanh tâm
+    khung quá nhỏ nên chữ dịch dùng cả khung và đè lên tranh. Lấy hình lớn nhất trong lòng bong
+    bóng liền với tâm khung, không lấy phần giấy trắng ngoài viền."""
+    import cv2
+
+    from dichtat.render.style import bubble_room
+
+    frame = np.zeros((360, 400, 4), np.uint8)
+    frame[..., :3] = 250  # giấy trắng cùng màu lòng bong bóng
+    frame[230:, :, :3] = (40, 90, 160)  # tranh phía dưới
+    center, axes = (200, 120), (150, 95)
+    cv2.ellipse(frame, center, axes, 0, 0, 360, (250, 250, 250, 255), -1)
+    cv2.ellipse(frame, center, axes, 0, 0, 360, (0, 0, 0, 255), 3)
+    rect = Rect(95, 60, 210, 250)  # tâm khung (200, 185) còn trong bong bóng, đáy khung trên tranh
+    fill = (250, 250, 250)
+    room = bubble_room(frame, rect, fill, 3)
+    assert room is not None and room.area >= 0.35 * (rect.w + 6) * (rect.h + 6)
+    inside = frame[room.y : room.bottom, room.x : room.right, :3]
+    assert (inside == 250).all()  # toàn lòng bong bóng: không viền, không tranh
+    assert ((room.x - 200) / 150) ** 2 + ((room.y - 120) / 95) ** 2 < 1  # trong elip, không ra giấy
+    assert ((room.right - 1 - 200) / 150) ** 2 + ((room.bottom - 1 - 120) / 95) ** 2 < 1
