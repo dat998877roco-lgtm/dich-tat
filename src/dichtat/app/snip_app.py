@@ -411,6 +411,8 @@ class SnipController(QObject):
         if self.selector.active:
             return
         self.stop_window()
+        # Lớp chữ của vùng cũ không được nằm đè lên màn chọn vùng; chọn xong vùng mới tự quét.
+        self.stop_region_scan()
         self._remember_game_window()
         try:
             shot, origin = self._grabber.grab_all()
@@ -495,7 +497,7 @@ class SnipController(QObject):
 
     def profiles_changed(self) -> None:
         """Sau khi sửa hồ sơ hoặc đổi lựa chọn: luồng dịch cả cửa sổ dùng hồ sơ mới ngay."""
-        if self._window_on:
+        if self._window_on or self._region_on:
             self._restart_window()
         if self._voice_on:
             self.voice.set_context(self._voice_context())

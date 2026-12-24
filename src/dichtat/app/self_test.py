@@ -420,8 +420,12 @@ def run_e2e(app: QApplication, settings: Settings) -> int:
     saved_pos = _Point()
     ctypes.windll.user32.GetCursorPos(ctypes.byref(saved_pos))
 
+    # Chọn vùng thì đọc một lần (cửa sổ kết quả có chữ để chấm); phần tự đọc lại bật riêng.
     test_settings = replace(
-        settings, hotkey_select=E2E_HOTKEY_SELECT, hotkey_repeat=E2E_HOTKEY_REPEAT
+        settings,
+        hotkey_select=E2E_HOTKEY_SELECT,
+        hotkey_repeat=E2E_HOTKEY_REPEAT,
+        watch_after_select=False,
     )
     grabber = ScreenGrabber()
     controller = SnipController(app, test_settings, grabber, save=lambda _s: None)
@@ -518,20 +522,26 @@ def run_e2e(app: QApplication, settings: Settings) -> int:
                     f"{len(items)} khung: {texts!r}",
                 )
 
-            # Tự đọc lại: đổi chữ trong ô mẫu khi đang theo dõi
+            # Tự đọc lại (quét vùng bằng bộ quét chung): đổi chữ trong ô mẫu, chữ cũ phải
+            # biến mất và chữ mới được đọc, không cần bấm gì.
             changed = E2E_TEXTS[(i + 1) % len(E2E_TEXTS)]
             controller.set_watch(True)
-            wait_until(app, lambda: False, 300)
+            wait_until(app, lambda: False, 1500)
             label.setText(changed)
             target = changed.replace("\n", " ")
 
+            def scanned_text() -> str:
+                regions = controller.window_scanner._tracker.regions()
+                regions = sorted(regions, key=lambda reg: (reg.rect.y, reg.rect.x))
+                return " ".join(reg.source_text for reg in regions)
+
             def reread_ok(target: str = target) -> bool:
-                text = controller.result.source.toPlainText().replace("\n", " ")
-                return cer(text, target) <= 0.05
+                return cer(scanned_text(), target) <= 0.05
 
             got = wait_until(app, reread_ok, 8000)
+            seen = scanned_text()
             controller.set_watch(False)
-            r.check(f"[{m.name}] Tự đọc lại khi chữ đổi", got)
+            r.check(f"[{m.name}] Tự đọc lại khi chữ đổi", got, f"đọc được: {seen!r}")
             controller._clear_overlay()
             label.close()
 
