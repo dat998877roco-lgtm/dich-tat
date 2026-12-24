@@ -161,6 +161,7 @@ class _OneByOne:
     def __init__(self, engine) -> None:  # noqa: ANN001
         self._engine = engine
         self.name = engine.name
+        self.filter_limits = getattr(engine, "filter_limits", None)
 
     def load(self) -> None:
         self._engine.load()
@@ -231,16 +232,24 @@ def _run_once(app: QApplication, settings: Settings, audio: np.ndarray, engine, 
     }
 
 
-def run_dialogue_test(app: QApplication, settings: Settings, light: bool = False) -> int:
-    """light=True: chỉ chạy kiểu mới, Whisper 2 luồng, bản dịch giả (không dùng card đồ
-    họa). Laptop từng màn hình xanh (0x133) khi bài đầy đủ chạy Whisper 4 luồng cùng Ollama."""
+def run_dialogue_test(
+    app: QApplication,
+    settings: Settings,
+    light: bool = False,
+    models: list[str] | None = None,
+) -> int:
+    """light=True: chỉ chạy kiểu mới, bộ nhận giọng 2 luồng, bản dịch giả (không dùng card đồ
+    họa). Laptop từng màn hình xanh (0x133) khi bài đầy đủ chạy Whisper 4 luồng cùng Ollama.
+
+    models: các bộ nhận giọng cần so (vd. ["small", "sensevoice"]), chạy lần lượt từng cái;
+    bỏ trống là bộ trong Cài đặt."""
     import shutil
     import tempfile
     from dataclasses import replace
 
     from dichtat.app.self_test import _Report, word_accuracy
     from dichtat.config import data_dir
-    from dichtat.engines.stt.whisper import FasterWhisperEngine
+    from dichtat.engines.stt.factory import SENSEVOICE, make_stt_engine, stt_label
 
     r = _Report()
     print("== Dịch Tất: thử nghe hội thoại dài (không phát ra loa) ==", flush=True)
@@ -255,47 +264,67 @@ def run_dialogue_test(app: QApplication, settings: Settings, light: bool = False
         r.info(f"Hội thoại {len(DIALOGUE)} câu, dài {audio.size / SAMPLE_RATE:.1f} s")
         if light:
             settings = replace(settings, translator="mock")
-            r.info("Bản nhẹ: Whisper 2 luồng, bản dịch giả, chỉ chạy kiểu mới")
-        engine = FasterWhisperEngine(model=settings.voice_model, threads=2 if light else None)
-        t0 = time.perf_counter()
-        try:
-            engine.load()
-        except Exception as e:  # noqa: BLE001
-            r.check(f"Nạp Whisper {settings.voice_model}", False, str(e))
-            return 1
-        r.info(f"Nạp Whisper {settings.voice_model}: {time.perf_counter() - t0:.1f} s")
+            r.info("Bản nhẹ: bộ nhận giọng 2 luồng, bản dịch giả, chỉ chạy kiểu mới")
         expected = " ".join(text for _, text in DIALOGUE)
-        results = {}
-        runs = (("kiểu mới", False),) if light else (("kiểu cũ", True), ("kiểu mới", False))
-        for label, old in runs:
-            r.info(f"--- Lượt {label} ---")
-            res = _run_once(app, settings, audio, engine, old)
-            if "error" in res:
-                r.check(f"[{label}] Nghe được", False, res["error"])
+        for model in models or [settings.voice_model]:
+            name = stt_label(model)
+            try:
+                engine = make_stt_engine(model, threads=2 if light else None)
+            except ValueError as e:
+                r.check(f"Bộ nhận giọng {model}", False, str(e))
                 continue
-            acc = word_accuracy(" ".join(res["lines"]), expected)
-            res["acc"] = acc
-            results[label] = res
-            r.info(
-                f"[{label}] {len(res['lines'])} dòng, đúng {acc:.0%} số từ, bỏ vì máy chậm "
-                f"{res['dropped']}, nghi bịa {res['filtered']}, {res['stt_calls']} lượt nhận "
-                f"cho {res['utterances']} câu, chờ lâu nhất {res['max_backlog']:.1f} s, dịch xong "
-                f"{res['tail']:.1f} s sau khi hết tiếng, có bản dịch {res['translated']}/"
-                f"{len(res['lines'])}"
+            t0 = time.perf_counter()
+            try:
+                engine.load()
+            except Exception as e:  # noqa: BLE001
+                r.check(f"Nạp {name}", False, str(e))
+                continue
+            r.info(f"Nạp {name}: {time.perf_counter() - t0:.1f} s")
+            # Kiểu cũ (nhận từng câu, hàng chờ 3 câu) chỉ có nghĩa với Whisper.
+            with_old = not light and model != SENSEVOICE
+            runs = (("kiểu cũ", True), ("kiểu mới", False)) if with_old else (("kiểu mới", False),)
+            new = None
+            for mode, old in runs:
+                label = f"{name}, {mode}"
+                r.info(f"--- Lượt {label} ---")
+                res = _run_once(app, settings, audio, engine, old)
+                if "error" in res:
+                    r.check(f"[{label}] Nghe được", False, res["error"])
+                    continue
+                acc = word_accuracy(" ".join(res["lines"]), expected)
+                res["acc"] = acc
+                r.info(
+                    f"[{label}] {len(res['lines'])} dòng, đúng {acc:.0%} số từ, bỏ vì máy chậm "
+                    f"{res['dropped']}, nghi bịa {res['filtered']}, {res['stt_calls']} lượt nhận "
+                    f"cho {res['utterances']} câu, chờ lâu nhất {res['max_backlog']:.1f} s, dịch "
+                    f"xong {res['tail']:.1f} s sau khi hết tiếng, có bản dịch "
+                    f"{res['translated']}/{len(res['lines'])}"
+                )
+                for src, vi in res["samples"]:
+                    r.info(f"  {src} => {vi}")
+                if not old:
+                    new = res
+            if new is None:
+                continue
+            r.check(
+                f"[{name}] Không bỏ câu nào vì máy chậm",
+                new["dropped"] == 0,
+                f"bỏ {new['dropped']}",
             )
-            for src, vi in res["samples"]:
-                r.info(f"  {src} => {vi}")
-        new = results.get("kiểu mới")
-        if new is None:
-            return 1
-        r.check("Không bỏ câu nào vì máy chậm", new["dropped"] == 0, f"bỏ {new['dropped']}")
-        r.check("Nghe đúng hội thoại", new["acc"] >= 0.85, f"đúng {new['acc']:.0%} số từ")
-        r.check(
-            "Câu nào nghe được cũng có bản dịch",
-            new["translated"] == len(new["lines"]) and new["lines"],
-            f"{new['translated']}/{len(new['lines'])}",
-        )
-        r.check("Dịch xong ngay sau khi hết tiếng", new["tail"] <= 12.0, f"{new['tail']:.1f} s")
+            r.check(
+                f"[{name}] Nghe đúng hội thoại", new["acc"] >= 0.85, f"đúng {new['acc']:.0%} số từ"
+            )
+            r.check(
+                f"[{name}] Câu nào nghe được cũng có bản dịch",
+                new["translated"] == len(new["lines"]) and new["lines"],
+                f"{new['translated']}/{len(new['lines'])}",
+            )
+            r.check(
+                f"[{name}] Dịch xong ngay sau khi hết tiếng",
+                new["tail"] <= 12.0,
+                f"{new['tail']:.1f} s",
+            )
+            r.info(f"[{name}] chờ lâu nhất {new['max_backlog']:.1f} s")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(

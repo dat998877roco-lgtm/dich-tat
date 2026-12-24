@@ -855,11 +855,11 @@ class SnipController(QObject):
         return self._voice_on
 
     def _voice_engine(self):  # noqa: ANN202 - gọi từ luồng nhận giọng
-        from dichtat.engines.stt.whisper import FasterWhisperEngine
+        from dichtat.engines.stt.factory import make_stt_engine
 
         model = self.settings.voice_model
         if self._stt is None or getattr(self._stt, "model_name", None) != model:
-            self._stt = FasterWhisperEngine(model=model)
+            self._stt = make_stt_engine(model)
         return self._stt
 
     def voice_engine_preview(self):  # noqa: ANN201
@@ -1723,7 +1723,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--light",
         action="store_true",
-        help="với --voice-dialogue-test: chỉ kiểu mới, Whisper 2 luồng, không dùng card đồ họa",
+        help="với --voice-dialogue-test: chỉ kiểu mới, 2 luồng, bản dịch giả, không dùng GPU",
+    )
+    ap.add_argument(
+        "--stt",
+        metavar="MODEL[,MODEL]",
+        help="với --voice-dialogue-test: các bộ nhận giọng cần so, vd. small,sensevoice",
     )
     ap.add_argument(
         "--clip-test",
@@ -1774,7 +1779,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.voice_dialogue_test:
         from dichtat.app.dialogue_test import run_dialogue_test
 
-        return run_dialogue_test(app, settings, light=args.light)
+        models = [m.strip() for m in (args.stt or "").split(",") if m.strip()] or None
+        return run_dialogue_test(app, settings, light=args.light, models=models)
     if args.render_test:
         from dichtat.app.self_test import run_render_test
 

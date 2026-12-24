@@ -198,6 +198,8 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [whisper_streaming](https://github.com/ufal/whisper_streaming) | MIT | Tham khảo cho hướng phụ đề hiện dần từng chữ (chưa làm) |
 | [Textractor](https://github.com/Artikash/Textractor) | GPL-3.0 | Chỉ tham khảo ý tưởng (không lấy code): tiện ích "Copy to Clipboard" để nối với app, cách gỡ ký tự/câu lặp trong `app/clipboard_mode.py` |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), Silero VAD | MIT | Thư viện dùng trực tiếp |
+| [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) (model SenseVoiceSmall của FunAudioLLM/FunASR, Alibaba), bản ONNX int8 của [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Mã MIT; trọng số theo [FunASR Model License 1.1](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE) (ghi nguồn, giữ tên model) | Bộ nhận giọng nhanh `engines/stt/sensevoice.py`; model tải về lần đầu dùng, không kèm trong bộ cài. Cách tính đặc trưng âm thanh viết lại bằng numpy theo sherpa-onnx (Apache-2.0) |
+| [TA-LiveSub](https://github.com/AnhNgo18/TA-LiveSub) | MIT | Ý tưởng chặn lặp chữ vô tận (`context/repetition.py`) và bỏ ngữ cảnh giọng nói cũ quá 45 s |
 
 ## Cấu trúc
 

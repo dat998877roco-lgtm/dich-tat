@@ -710,7 +710,7 @@ def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> 
     from dichtat.app.voice_mode import VoiceTranslator
     from dichtat.context.profiles import default_profile
     from dichtat.engines.audio.capture import LoopbackSource
-    from dichtat.engines.stt.whisper import FasterWhisperEngine
+    from dichtat.engines.stt.factory import make_stt_engine, stt_label
     from dichtat.render.subtitle import SubtitleWindow
     from dichtat.storage.db import Database
 
@@ -722,7 +722,8 @@ def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> 
     from dichtat.app.voice_mode import SOURCE_CAPTIONS
 
     source = settings.voice_source
-    engine = FasterWhisperEngine(model=settings.voice_model)
+    engine = make_stt_engine(settings.voice_model)
+    label = stt_label(settings.voice_model)
     if source == SOURCE_CAPTIONS:
         from dichtat.engines.stt.live_captions import is_available
 
@@ -731,16 +732,14 @@ def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> 
         r.info("Cách nghe: Live Captions của Windows")
     else:
         if not engine.is_downloaded():
-            r.info(f"Đang tải model Whisper '{settings.voice_model}' lần đầu, chờ vài phút...")
+            r.info(f"Đang tải model {label} lần đầu, chờ vài phút...")
         t0 = time.perf_counter()
         try:
             engine.load()
         except Exception as e:  # noqa: BLE001
-            r.check(f"Nạp model Whisper {settings.voice_model}", False, str(e))
+            r.check(f"Nạp model {label}", False, str(e))
             return 1
-        r.check(
-            f"Nạp model Whisper {settings.voice_model}", True, f"{time.perf_counter() - t0:.1f} s"
-        )
+        r.check(f"Nạp model {label}", True, f"{time.perf_counter() - t0:.1f} s")
 
     voice = VoiceTranslator(
         source_factory=LoopbackSource,

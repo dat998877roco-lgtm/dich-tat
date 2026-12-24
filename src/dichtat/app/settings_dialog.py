@@ -54,9 +54,10 @@ VOICE_SOURCE_CHOICES = (
     ("livecaptions", "Live Captions của Windows 11 (nhanh, nhẹ, không tải thêm)"),
 )
 VOICE_MODEL_CHOICES = (
-    ("base", "Nhanh (base, tải ~145 MB, kém chính xác hơn)"),
-    ("small", "Cân bằng (small, tải ~480 MB)"),
-    ("medium", "Chính xác (medium, tải ~1.5 GB, cần máy mạnh)"),
+    ("sensevoice", "Rất nhanh (SenseVoice, tải ~163 MB; chỉ Anh, Trung, Nhật, Hàn)"),
+    ("base", "Nhanh (Whisper base, tải ~145 MB, kém chính xác hơn)"),
+    ("small", "Cân bằng (Whisper small, tải ~480 MB)"),
+    ("medium", "Chính xác (Whisper medium, tải ~1.5 GB, cần máy mạnh)"),
 )
 VOICE_LANG_CHOICES = (
     ("auto", "Tự nhận"),
@@ -236,8 +237,9 @@ class SettingsDialog(QDialog):
         # --- giọng nói ---
         self.voice_model = _combo(VOICE_MODEL_CHOICES, s.voice_model)
         self.voice_model.setToolTip(
-            "Model chuyển giọng nói thành chữ (Whisper, chạy trên máy, miễn phí). "
-            "Lần đầu bật sẽ tải model về."
+            "Model chuyển giọng nói thành chữ, chạy trên máy, miễn phí. Lần đầu bật sẽ tải model "
+            "về. SenseVoice nhanh gấp nhiều lần Whisper nhưng chỉ nghe được tiếng Anh, Trung, "
+            "Nhật, Hàn, Quảng Đông."
         )
         self.voice_lang = _combo(VOICE_LANG_CHOICES, s.voice_lang)
         self.voice_original = QCheckBox("Hiện cả câu gốc phía trên bản dịch")

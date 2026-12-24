@@ -105,22 +105,46 @@ def _repetitive(text: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class FilterLimits:
+    """Ngưỡng lọc câu bịa. Mỗi bộ nhận giọng có thang điểm logprob riêng."""
+
+    max_no_speech: float = 0.6  # "không có tiếng nói" cao hơn mức này ...
+    min_avg_logprob: float = -1.0  # ... mà điểm chắc chắn thấp hơn mức này: bỏ
+    drop_below: float = -1.5  # điểm chắc chắn thấp hơn mức này thì bỏ luôn
+    suspect_no_speech: float = 0.3  # câu ngắn hay bị bịa ("Thank you") cần chắc hơn
+    suspect_logprob: float = -0.7
+    min_letters: int = 1  # ít chữ cái hơn thì bỏ
+
+
+WHISPER_LIMITS = FilterLimits()
+
+
 def is_hallucination(
     t: Transcript,
     max_no_speech: float = 0.6,
     min_avg_logprob: float = -1.0,
+    limits: FilterLimits | None = None,
 ) -> bool:
     """True nếu câu nên bỏ: rỗng, máy chắc là không có tiếng nói, câu bịa quen thuộc, lặp."""
+    if limits is None:
+        limits = FilterLimits(
+            max_no_speech=max_no_speech,
+            min_avg_logprob=min_avg_logprob,
+            drop_below=min_avg_logprob - 0.5,
+        )
     norm = normalize(t.text)
-    if not norm or not any(ch.isalpha() for ch in norm):
+    if sum(ch.isalpha() for ch in norm) < max(1, limits.min_letters):
         return True
-    if t.no_speech_prob > max_no_speech and t.avg_logprob < min_avg_logprob:
+    if t.no_speech_prob > limits.max_no_speech and t.avg_logprob < limits.min_avg_logprob:
         return True
-    if t.avg_logprob < min_avg_logprob - 0.5:  # quá không chắc chắn
+    if t.avg_logprob < limits.drop_below:  # quá không chắc chắn
         return True
     if norm in _KNOWN_FAKE or norm.replace(" ", "") in _KNOWN_FAKE:
         return True
-    if norm in _SUSPECT_SHORT and (t.no_speech_prob > 0.3 or t.avg_logprob < -0.7):
+    if norm in _SUSPECT_SHORT and (
+        t.no_speech_prob > limits.suspect_no_speech or t.avg_logprob < limits.suspect_logprob
+    ):
         return True
     if any(norm.startswith(p) for p in _FAKE_PREFIXES):
         return True
@@ -133,7 +157,7 @@ STT_REPEAT_RUN = 4
 MIN_LETTERS_AFTER_TRIM = 6
 
 
-def clean_transcript(t: Transcript) -> Transcript | None:
+def clean_transcript(t: Transcript, limits: FilterLimits | None = None) -> Transcript | None:
     """Câu đem dịch được, hoặc None nếu nên bỏ.
 
     Whisper đôi khi nghe đúng câu đầu rồi lặp mãi ("Thank you. Thank you. Thank you. ...").
@@ -146,4 +170,4 @@ def clean_transcript(t: Transcript) -> Transcript | None:
         if letters < MIN_LETTERS_AFTER_TRIM:
             return None
         t = replace(t, text=text)
-    return None if is_hallucination(t) else t
+    return None if is_hallucination(t, limits=limits or WHISPER_LIMITS) else t

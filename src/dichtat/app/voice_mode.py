@@ -417,6 +417,7 @@ class VoiceTranslator(QObject):
             if hasattr(engine, "transcribe_many")
             else 0.0
         )
+        limits = getattr(engine, "filter_limits", None)  # mỗi bộ nhận giọng một thang điểm
         while not stop.is_set():
             batch = self._next_batch(stop, max_s)
             if not batch:
@@ -443,7 +444,7 @@ class VoiceTranslator(QObject):
                 )
             voted = False
             for raw in results:
-                tr = clean_transcript(raw)
+                tr = clean_transcript(raw, limits)
                 if tr is None:
                     self.stats["filtered"] += 1
                     log.info(
