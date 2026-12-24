@@ -248,3 +248,31 @@ def test_layout_replace_long_word_shrinks_instead_of_spilling_sideways(qapp):
     narrow = OverlayItem(100, 100, 30, 60, "Supercalifragilistic tuyệt vời")
     lay = layout_replace(narrow, narrow.text, base, 48)
     assert lay.text.endswith("…") and _inside(narrow, lay)
+
+
+def test_layout_replace_condenses_long_translation_before_shrinking(qapp):
+    """Bản dịch dài hơn tên nút: nén ngang 88% để chữ gần cỡ chữ game hơn, vẫn trong khung;
+    chữ vừa sẵn thì không nén."""
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import (
+        CONDENSE_STRETCH,
+        OverlayItem,
+        _layout_replace,
+        layout_replace,
+    )
+
+    base = QFont("DejaVu Sans")
+    button = OverlayItem(300, 300, 330, 34, "Tên của lá bài này là gì?")
+    plain = _layout_replace(button, button.text, base, 48)
+    lay = layout_replace(button, button.text, base, 48)
+    assert lay.font.stretch() == CONDENSE_STRETCH and _inside(button, lay)
+    assert lay.font.pixelSize() >= plain.font.pixelSize() * 1.08
+    short = OverlayItem(300, 300, 330, 34, "Xong")
+    assert layout_replace(short, short.text, base, 48).font.stretch() in (0, 100)
+    para = OverlayItem(100, 600, 500, 90, "Hãy tìm thanh kiếm bị mất trong hang động phía bắc " * 2)
+    lay = layout_replace(para, para.text.strip(), base, 48)
+    assert _inside(para, lay)
+    narrow_base = QFont(base)
+    narrow_base.setStretch(75)  # phông đã đặt độ rộng riêng: không đổi
+    assert layout_replace(button, button.text, narrow_base, 48).font.stretch() == 75

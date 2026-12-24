@@ -295,7 +295,37 @@ def layout_replace_all(
     return lays
 
 
+# Bản dịch tiếng Việt thường dài hơn chữ game; thay vì chỉ co nhỏ chữ, thử nén ngang còn 88% (ý
+# tưởng nén ngang trước khi giảm cỡ của OverSub, chỉ học ý tưởng). Chỉ dùng khi cỡ chữ to hơn ít
+# nhất CONDENSE_GAIN lần (và 1 px) hoặc tránh được phải rút gọn "…".
+CONDENSE_STRETCH = 88
+CONDENSE_GAIN = 1.08
+
+
+def _elided(lay: ReplaceLayout, text: str) -> bool:
+    return lay.text != text
+
+
 def layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) -> ReplaceLayout:
+    """Như _layout_replace, thêm cách nén ngang chữ nếu nhờ đó chữ to hơn rõ hoặc khỏi rút gọn.
+
+    Laptop 24/12, Master Duel: bản dịch dài hơn tên nút nên co còn nhỏ hơn hẳn chữ game ("phông
+    chữ không đồng bộ với chữ trong game")."""
+    normal = _layout_replace(item, text, base, max_px)
+    if base.stretch() not in (0, 100):  # phông đã đặt độ rộng riêng: giữ nguyên
+        return normal
+    narrow_base = QFont(base)
+    narrow_base.setStretch(CONDENSE_STRETCH)
+    narrow = _layout_replace(item, text, narrow_base, max_px)
+    a, b = normal.font.pixelSize(), narrow.font.pixelSize()
+    if _elided(normal, text) and not _elided(narrow, text):
+        return narrow
+    if not _elided(narrow, text) and b >= a + 1 and b >= a * CONDENSE_GAIN:
+        return narrow
+    return normal
+
+
+def _layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) -> ReplaceLayout:
     """Khung và cỡ chữ khi che chữ gốc: luôn trong khung chữ gốc, cỡ lớn nhất vừa khung.
 
     So hai cách: một dòng căn giữa (nút, tiêu đề, nhãn: cỡ đo theo nét chữ nên gần bằng chữ
