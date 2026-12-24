@@ -110,7 +110,7 @@ def test_reading_page_keeps_wrapped_sentence_and_cuts_long_blocks():
     assert [len(b.lines) for b in group_lines(_page(long_par), reading=True)] == [4, 2]
     run_on = [(f"words and more words {i}", 0, 600) for i in range(12)]
     assert [len(b.lines) for b in group_lines(_page(run_on), reading=True)] == [10, 2]
-    cjk = [("他说：", 0, 120), ("「我们明天走。」", 0, 300), ("她点了点头。", 40, 240)]
+    cjk = [("他说：", 0, 120), ("「我们明天走。」", 0, 300), ("她点了点头。", 40, 180)]
     assert [b.text for b in group_lines(_page(cjk), reading=True, lang="zh")] == [
         "他说：",
         "「我们明天走。」",
@@ -141,3 +141,12 @@ def test_vertical_columns_read_right_to_left_and_skip_furigana():
     assert [b.text for b in group_lines([line("こんにちは", 10, 10, w=200, h=24)])] == [
         "こんにちは"
     ]
+
+
+def test_reading_page_keeps_centered_speech_bubble_together():
+    """Truyện tranh trên web (webtoon): lời thoại canh giữa, sau dấu chấm dòng nào cũng như thụt
+    vào hoặc ngắn hơn; trước đây bị tách vụn thành từng câu."""
+    rows = [("Wait for me!", 200), ("I can't run as fast as", 300), ("you do. Really.", 220)]
+    lines = [line(text, 500 - w // 2, 100 + i * 24, w=w, h=18) for i, (text, w) in enumerate(rows)]
+    blocks = group_lines(lines, reading=True)
+    assert [b.text for b in blocks] == ["Wait for me! I can't run as fast as you do. Really."]

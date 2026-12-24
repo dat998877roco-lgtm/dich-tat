@@ -131,6 +131,11 @@ def _new_paragraph(block: _OpenBlock, line: OcrLine) -> bool:
     if n >= READING_SPLIT_LINES:
         return True
     ref_h = max(1, min(prev.rect.h, line.rect.h))
+    centers = [ln.rect.x + ln.rect.w / 2 for ln in (*block.lines, line)]
+    if max(centers) - min(centers) <= 0.6 * ref_h:
+        # Chữ canh giữa (bong bóng thoại truyện tranh, tiêu đề): lề trái lệch và dòng ngắn dài
+        # là do canh giữa, không phải đoạn mới (thread nghiên cứu 24/12: bong bóng bị tách vụn).
+        return False
     if line.rect.x - block.rect.x >= ref_h:  # thụt đầu dòng
         return True
     right = max(block.rect.right, line.rect.right)
