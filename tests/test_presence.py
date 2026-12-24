@@ -55,3 +55,21 @@ def test_quick_check_keeps_text_when_screen_dims_behind_a_dialog(db):
     dimmed[:, :, :3] = (dimmed[:, :, :3] * 0.35).astype(np.uint8)
     assert pipe.quick_check(dimmed, ORIGIN) == [] and pipe.tracker.get(rid) is not None
     assert pipe.quick_check(np.full_like(frame, 90), ORIGIN) == [rid]
+
+
+def test_text_gone_from_patterned_background_is_removed_quickly(db):
+    """Chữ mất trên nền có hoa văn: nét còn hơi giống (không đủ "gone") nhưng ảnh đổi hẳn, thì
+    vẫn là mất, xoá ngay ở lần kiểm tra nhanh."""
+    frame = text_frame(1, bg=90, ink=230)
+    ocr = FakeOcr([("Not Set", RECT)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = frame
+    rid = pipe.scan(frame, ORIGIN).segments[0].region_id
+    # Nền mới: cùng hoa văn nét (một nửa nét cũ còn) nhưng sáng hẳn lên
+    after = frame.copy()
+    patch = after[RECT.y : RECT.bottom, RECT.x : RECT.right, :3]
+    patch[:, RECT.w // 2 :] = 250
+    patch[:, : RECT.w // 2] = np.minimum(255, patch[:, : RECT.w // 2].astype(int) + 140)
+    verdict = ink_verdict(pipe._inks[rid], after, RECT)
+    assert verdict == "changed"
+    assert pipe.quick_check(after, ORIGIN) == [rid]

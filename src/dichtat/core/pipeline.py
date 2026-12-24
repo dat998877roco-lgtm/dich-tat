@@ -262,12 +262,7 @@ class ScreenPipeline:
         """Xét chữ của một vùng còn ở chỗ đó không, bằng nét chữ (không bằng độ sáng: màn tối đi
         lúc mở hộp thoại không phải chữ mất, chữ thay bằng chữ khác cùng màu thì là mất)."""
 
-        def check(region: TextRegion) -> Presence:
-            local = region.rect.offset(-origin.x, -origin.y)
-            ink = self._inks.get(region.region_id)
-            if ink is not None:
-                return _VERDICT[ink_verdict(ink, frame, local)]
-            # Vùng không có nét để so (khối màu phẳng, chữ quá mờ): so độ sáng như trước.
+        def brightness(region: TextRegion, local: Rect) -> Presence:
             old = self._sigs.get(region.region_id)
             cur = region_signature(frame, local)
             if old is None or cur is None or old.shape != cur.shape:
@@ -278,6 +273,20 @@ class ScreenPipeline:
             if diff >= GONE_DIFF:
                 return Presence.GONE
             return Presence.CHANGED
+
+        def check(region: TextRegion) -> Presence:
+            local = region.rect.offset(-origin.x, -origin.y)
+            ink = self._inks.get(region.region_id)
+            if ink is None:
+                # Vùng không có nét để so (khối màu phẳng, chữ quá mờ): so độ sáng như trước.
+                return brightness(region, local)
+            verdict = _VERDICT[ink_verdict(ink, frame, local)]
+            if verdict is Presence.CHANGED and brightness(region, local) is Presence.GONE:
+                # Nét còn hơi giống (nền có hoa văn sau chữ vừa mất) mà ảnh đổi hẳn: chữ đã đi.
+                # Phát lại vết Master Duel: chỉ tin nét chữ thì 'Not Set' nằm lại 2,9 s (trước 1,8).
+                # Màn tối đi mà chữ còn thì nét vẫn "same", không tới đây.
+                return Presence.GONE
+            return verdict
 
         return check
 
