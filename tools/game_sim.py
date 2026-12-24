@@ -5,13 +5,14 @@ vẽ cảnh nên biết từng khung chữ nào đang hiện, mờ bao nhiêu, b
 WindowScanner/ScreenPipeline/RegionTracker của app với OCR thật (RapidOCR trên máy chủ, Windows OCR
 trên laptop) và bộ dịch giả có độ trễ, đồng hồ giả theo khung hình nên kết quả lặp lại được.
 
-Cảnh (64 s, 4 khung/giây, 1600x900): nền động (vệt sáng trôi, hạt lấp lánh, ô tranh đổi màu),
-nút vàng có vệt sáng quét, nút đổi màu khi rê chuột, dòng "Tap to continue" nhấp nháy, bảng phụ
-trượt vào/ra và cuộn danh sách, hộp thoại làm tối nền, thông báo trượt xuống, mờ dần sang cảnh
-khác, hoà cảnh, chữ đổi tại chỗ.
+Cảnh "menu" (64 s, 4 khung/giây, 1600x900): nền động (vệt sáng trôi, hạt lấp lánh, ô tranh đổi
+màu), nút vàng có vệt sáng quét, nút đổi màu khi rê chuột, dòng "Tap to continue" nhấp nháy, bảng
+phụ trượt vào/ra và cuộn danh sách, hộp thoại làm tối nền, thông báo trượt xuống, mờ dần sang cảnh
+khác, hoà cảnh, chữ đổi tại chỗ. Cảnh "tabs" (44 s): đổi tab danh sách (tức thì, hoà mờ), hội
+thoại hiện dần từng chữ, bảng lá bài trong mờ 90% trượt vào đè lên danh sách.
 
 Dùng:
-    python tools/game_sim.py make --out <thư mục> [--seed 3]
+    python tools/game_sim.py make --out <thư mục> [--seed 3] [--scene menu|tabs]
     python tools/game_sim.py run <thư mục> [--ocr rapid] [--ocr-s 0.3] [--latency 1.5]
         [--gate 4] [--json kết_quả.json] [--debug]
 
@@ -43,7 +44,7 @@ import numpy as np  # noqa: E402
 
 W, H = 1600, 900
 FPS = 4
-DURATION = 64.0
+DURATION = 64.0  # cảnh "menu"
 T0 = 100.0  # giờ của khung đầu trong vết (như vết thật)
 ORIGIN = (151, 66, W, H)
 PRESENT = 0.25  # độ rõ tối thiểu để coi là chữ còn trên màn hình
@@ -51,7 +52,7 @@ PULSE_LOW = 0.4  # chữ nhấp nháy mờ nhất còn chừng này phần độ
 CLEAR = 0.7  # độ rõ để coi là chữ hiện rõ (phải có bản dịch, không được chớp)
 STALE_MIN_S = 0.5  # kẹt ngắn hơn chừng này (chuyển động, một lượt quét) không tính
 
-PHASES = [
+PHASES_MENU = [
     ("menu chính", 0.0, 12.0),
     ("bảng phụ trượt vào", 12.0, 16.0),
     ("cuộn danh sách", 16.0, 20.0),
@@ -65,6 +66,35 @@ PHASES = [
     ("hoà cảnh", 52.0, 56.0),
     ("cảnh cuối", 56.0, 64.0),
 ]
+# Cảnh "tabs": đổi tab danh sách (chữ thay tại chỗ), hội thoại hiện dần từng chữ, bảng lá bài trượt
+# vào đè lên danh sách.
+PHASES_TABS = [
+    ("tab đầu", 0.0, 10.0),
+    ("đổi tab tức thì", 10.0, 16.0),
+    ("đổi tab hoà mờ", 16.0, 22.0),
+    ("hội thoại hiện dần", 22.0, 28.0),
+    ("câu thoại sau", 28.0, 32.0),
+    ("bảng lá bài", 32.0, 38.5),
+    ("đóng bảng lá bài", 38.5, 44.0),
+]
+SCENES = {"menu": (DURATION, PHASES_MENU), "tabs": (44.0, PHASES_TABS)}
+PHASES = PHASES_MENU  # pha của cảnh đang đo (run đặt lại theo truth.json)
+
+TABS = {
+    "Daily": ("Win 3 duels", "Use 10 Spell Cards", "Summon 5 monsters", "Play a ranked duel"),
+    "Weekly": ("Win 20 duels", "Use 50 Trap Cards", "Draw 100 cards", "Clear 5 solo gates"),
+    "Event": ("Fusion Festival", "Collect event tokens", "Exchange rewards", "Watch a replay"),
+}
+LINES = (
+    "Welcome back, duelist! Your rewards are waiting.",
+    "Check the event page for new limited missions.",
+)
+CARD = (
+    "Dark Magician",
+    "The ultimate wizard in terms",
+    "of attack and defense.",
+    "ATK 2500 DEF 2100",
+)
 
 _FONT_DIR = Path("/usr/share/fonts/truetype")
 BOLD = [
@@ -127,9 +157,19 @@ class Canvas:
         anchor: str = "la",
         pulse: bool = False,
     ) -> None:
+        from PIL import Image, ImageDraw
+
         a = max(0, min(255, round(255 * alpha)))
-        self.draw.text(xy, text, font=font, fill=(*fill, a), anchor=anchor)
         x0, y0, x1, y1 = self.draw.textbbox(xy, text, font=font, anchor=anchor)
+        if a >= 255:
+            self.draw.text(xy, text, font=font, fill=fill, anchor=anchor)
+        elif a > 0:  # PIL bỏ qua độ trong của chữ trên ảnh RGB: vẽ qua mặt nạ
+            ox, oy = int(x0) - 2, int(y0) - 2
+            mask = Image.new("L", (int(x1 - ox) + 3, int(y1 - oy) + 3), 0)
+            ImageDraw.Draw(mask).text(
+                (xy[0] - ox, xy[1] - oy), text, font=font, fill=a, anchor=anchor
+            )
+            self.image.paste(fill, (ox, oy), mask)
         x0, y0, x1, y1 = (round(v) for v in (x0, y0, x1, y1))
         self.items.append(Item(key, text, x0, y0, x1 - x0, y1 - y0, alpha, pulse))
 
@@ -438,6 +478,89 @@ class Scenes:
                 it.vis *= 0.5 if it.y + it.h / 2 >= 0 else 0.0
             c.items.append(it)
 
+    def missions(self, t: float, tab: str, alpha: float = 1.0) -> Canvas:
+        """Bảng nhiệm vụ có hàng tab: chữ danh sách thay tại chỗ khi đổi tab."""
+        c = self.background(t, (0.6, 0.8, 1.0))
+        c.text("tabs.title", "MISSIONS", (120, 60), self.f["title"], (255, 255, 255))
+        for i, name in enumerate(TABS):
+            x0 = 120 + 220 * i
+            on = name == tab
+            c.draw.rounded_rectangle(
+                [x0, 130, x0 + 200, 180], 8, fill=(230, 200, 60) if on else (40, 44, 60)
+            )
+            fg = (20, 20, 20) if on else (220, 220, 220)
+            c.text(f"tabs.tab{i}", name, (x0 + 100, 155), self.f["button"], fg, anchor="mm")
+        c.draw.rectangle([120, 200, 800, 560], fill=(28, 32, 46))
+        for i, label in enumerate(TABS[tab]):
+            y = 222 + 80 * i
+            c.text(f"tabs.{tab}.{i}", label, (150, y), self.f["item"], (235, 235, 235), alpha)
+            c.text(
+                f"tabs.{tab}.{i}.n", f"{i + 1}/5", (720, y), self.f["item"], (180, 220, 120), alpha
+            )
+        return c
+
+    def tabs_frame(self, t: float) -> Canvas:
+        from PIL import Image
+
+        if t < 10.0:
+            c = self.missions(t, "Daily")
+        elif t < 16.0:
+            c = self.missions(t, "Weekly")
+        elif t < 16.5:  # hoà mờ sang tab Event
+            a = _ease((t - 16.0) / 0.5)
+            w, e = self.missions(t, "Weekly"), self.missions(t, "Event")
+            c = Canvas(Image.blend(w.image, e.image, a))
+            for it in w.items:
+                if not it.key.startswith("tabs.Weekly"):
+                    continue  # phần chung hai tab (tiêu đề, hàng tab) lấy từ khung sau
+                it.vis *= 1 - a
+                c.items.append(it)
+            for it in e.items:
+                if it.key.startswith("tabs.Event"):
+                    it.vis *= a
+                c.items.append(it)
+        else:
+            c = self.missions(t, "Event")
+        if 22.0 <= t < 32.0:  # hộp hội thoại, chữ hiện dần 20 ký tự/giây
+            line = LINES[0] if t < 28.0 else LINES[1]
+            start = 22.3 if t < 28.0 else 28.0
+            shown = line[: max(0, min(len(line), int((t - start) * 20)))]
+            c.draw.rounded_rectangle([200, 700, 1400, 820], 12, fill=(15, 15, 22))
+            c.text("tabs.speaker", "Guide", (230, 712), self.f["small"], (200, 235, 60))
+            if shown:
+                key = "tabs.line0" if t < 28.0 else "tabs.line1"
+                c.text(key, shown, (230, 750), self.f["body"], (240, 240, 240))
+        if 32.0 <= t < 38.9:  # bảng lá bài trượt vào từ trái, đè lên danh sách
+            p_in = _ease((t - 32.0) / 0.4)
+            p_out = _ease((t - 38.5) / 0.4) if t >= 38.5 else 0.0
+            x = round(-620 + 700 * p_in - 700 * p_out)
+            if x > -600:
+                self.card(c, x)
+        return c
+
+    def card(self, c: Canvas, x: int) -> None:
+        from PIL import Image
+
+        pw, ph, y = 600, 420, 170
+        p = Image.new("RGB", (pw, ph), (40, 28, 60))
+        pc = Canvas(p)
+        pc.draw.rectangle([0, 0, pw - 1, ph - 1], outline=(220, 190, 255), width=3)
+        pc.draw.rectangle([24, 80, 214, 360], fill=(90, 60, 140))  # tranh lá bài
+        pc.text("card.name", CARD[0], (24, 24), self.f["panel_title"], (255, 255, 255))
+        for i, line in enumerate(CARD[1:3]):
+            pc.text(f"card.e{i}", line, (240, 100 + 36 * i), self.f["toast_small"], (230, 230, 230))
+        pc.text("card.stats", CARD[3], (240, 320), self.f["toast_small"], (255, 220, 120))
+        region = c.image.crop((x, y, x + pw, y + ph))
+        c.image.paste(Image.blend(region, p, 0.9), (x, y))  # nền bảng hơi trong
+        c.cover((max(0, x), y, x + pw, y + ph), 0.9)
+        for it in pc.items:
+            it.x += x
+            it.y += y
+            share = max(0, min(W, it.x + it.w) - max(0, it.x)) / max(1, it.w)
+            if share < 0.999:
+                it.vis *= 0.5 if share >= 0.5 else 0.0
+            c.items.append(it)
+
     # ----- cả kịch bản -----
     def frame(self, t: float) -> Canvas:
         from PIL import Image
@@ -490,12 +613,14 @@ def make(args: argparse.Namespace) -> int:
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     scenes = Scenes(args.seed)
-    n = round(DURATION * FPS)
+    duration, phases = SCENES[args.scene]
+    draw = scenes.frame if args.scene == "menu" else scenes.tabs_frame
+    n = round(duration * FPS)
     events = [{"t": T0, "ev": "start", "pid": 0}]
     frames = []
     for k in range(n):
         t = k / FPS
-        c = scenes.frame(t)
+        c = draw(t)
         name = f"f{k + 1:06d}.jpg"
         c.image.save(out / name, quality=90)
         events.append(
@@ -522,7 +647,7 @@ def make(args: argparse.Namespace) -> int:
     with (out / "trace.jsonl").open("w", encoding="utf-8") as f:
         for e in events:
             f.write(json.dumps(e) + "\n")
-    truth = {"size": [W, H], "fps": FPS, "frames": frames}
+    truth = {"size": [W, H], "fps": FPS, "scene": args.scene, "phases": phases, "frames": frames}
     (out / "truth.json").write_text(json.dumps(truth, ensure_ascii=False), encoding="utf-8")
     print(f"Đã vẽ {n} khung hình vào {out}")
     return 0
@@ -608,6 +733,8 @@ class GameSim:
         self.args = args
         self.frames = load_frames(folder)
         truth = json.loads((folder / "truth.json").read_text(encoding="utf-8"))
+        global PHASES  # noqa: PLW0603 - pha của cảnh đang đo, dùng cho phase()
+        PHASES = [tuple(ph) for ph in truth.get("phases", PHASES_MENU)]
         ox, oy = self.frames[0].origin.x, self.frames[0].origin.y
         self.truth = [
             [
@@ -901,6 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
     m = sub.add_parser("make")
     m.add_argument("--out", type=Path, required=True)
     m.add_argument("--seed", type=int, default=3)
+    m.add_argument("--scene", choices=tuple(SCENES), default="menu")
     r = sub.add_parser("run")
     r.add_argument("folder", type=Path)
     r.add_argument("--ocr", choices=("windows", "rapid"), default=None)

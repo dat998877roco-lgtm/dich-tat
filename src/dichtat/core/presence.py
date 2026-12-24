@@ -31,6 +31,7 @@ class InkSignature:
     mask: np.ndarray  # chỗ có nét, 0/1
     norm: float
     clear: bool
+    rms: float = 0.0  # độ đậm nét trung bình trong mask (so độ chìm giữa các lần)
 
 
 def _gray(frame: np.ndarray, rect: Rect) -> np.ndarray | None:
@@ -67,7 +68,18 @@ def ink_signature(frame: np.ndarray, rect: Rect) -> InkSignature | None:
     norm = float(np.sqrt((detail * detail * mask).sum()))
     if norm < 1e-3:
         return None
-    return InkSignature(detail, mask, norm, float(strength[core].mean()) >= CLEAR_INK)
+    rms = norm / float(np.sqrt(mask.sum()))
+    return InkSignature(detail, mask, norm, float(strength[core].mean()) >= CLEAR_INK, rms)
+
+
+def ink_rms(sig: InkSignature, frame: np.ndarray, rect: Rect) -> float | None:
+    """Độ đậm nét bây giờ ở đúng chỗ có nét của `sig` (cùng thang với sig.rms). Chữ còn mà bị
+    bảng trong mờ 90% đè lên: nét vẫn giống hệt (ink_similarity ~0,94) nhưng rms chỉ còn ~0,1."""
+    gray = _gray(frame, rect)
+    if gray is None or gray.shape != sig.detail.shape:
+        return None
+    detail = _detail(gray)
+    return float(np.sqrt((detail * detail * sig.mask).sum() / max(1.0, float(sig.mask.sum()))))
 
 
 def ink_similarity(sig: InkSignature, frame: np.ndarray, rect: Rect) -> float | None:

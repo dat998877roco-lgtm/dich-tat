@@ -641,6 +641,24 @@ def test_identical_translation_is_not_drawn(qapp):
         scanner.stop()
 
 
+def test_faded_region_is_not_drawn():
+    """Chữ bị bảng trong mờ đè (pipeline đánh dấu faded): không vẽ bản dịch đè lên bảng."""
+    from dichtat.core.models import TextBlock, Translation
+
+    scanner, _ = make_scanner(Scene(), MockTranslator())
+    frame = np.zeros((200, 400, 4), np.uint8)
+    frame[20:50, 20:240, :3] = 200
+    scanner._frame, scanner._origin = frame, Rect(0, 0, 400, 200)
+    tracker = scanner._tracker
+    (region,) = tracker.update([TextBlock((), Rect(20, 20, 220, 30), QUEST)]).changed
+    assert tracker.accept(Translation(region.region_id, region.version, f"[vi] {QUEST}"))
+    assert [v.text for v in scanner.snapshot()] == [f"[vi] {QUEST}"]
+    region.faded = True
+    assert scanner.snapshot() == []
+    region.faded = False
+    assert [v.text for v in scanner.snapshot()] == [f"[vi] {QUEST}"]
+
+
 def test_cover_pad_grows_with_text_size():
     from dichtat.app.window_mode import cover_pad
 

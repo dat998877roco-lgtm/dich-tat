@@ -767,7 +767,7 @@ class WindowScanner(QObject):
         shown = []
         for r in self._tracker.regions():
             text = r.display_text
-            if not text:
+            if not text or r.faded:  # chữ bị bảng trong mờ đè, đang mờ dần: không vẽ đè lên
                 continue
             if loose_key(text) == loose_key(r.source_text):
                 # Bản dịch y như chữ gốc (tên riêng, chữ cách điệu OCR đọc ra chữ vô nghĩa như
@@ -910,10 +910,17 @@ class WindowScanner(QObject):
         if grabbed is None:
             return False
         frame, origin, covered = grabbed
+        pipeline.fade_changed = False
         removed = pipeline.quick_check(frame, origin, hidden=covered)
         moved = list(pipeline.last_moved)
         if moved or pipeline.last_dy:
             self._saw_scroll(self._clock(), pipeline.last_dy)
+        if pipeline.fade_changed and not removed and not moved:
+            # Chữ vừa chìm hẳn hoặc rõ lại: chỉ vẽ lại lớp dịch, không cần quét đầy đủ ngay.
+            with self._lock:
+                self._frame, self._origin = frame, origin
+            self.regions_changed.emit()
+            return False
         if not removed and not moved:
             return False
         with self._lock:
@@ -944,6 +951,7 @@ class WindowScanner(QObject):
         if moved:
             # Cửa sổ di chuyển/đổi cỡ: toạ độ cũ sai hết, đọc lại từ đầu (câu cũ có trong cache).
             dropped = pipeline.reset()
+        pipeline.fade_changed = False
         res = pipeline.scan(frame, origin, hidden=covered)
         now = self._clock()
         if pipeline.last_moved or pipeline.last_dy:
@@ -978,6 +986,8 @@ class WindowScanner(QObject):
         if res.segments or res.removed or moved:
             self.regions_changed.emit()
             wake.set()
+        elif pipeline.fade_changed:
+            self.regions_changed.emit()
 
     # ----- luồng dịch -----
     def _translate_loop(

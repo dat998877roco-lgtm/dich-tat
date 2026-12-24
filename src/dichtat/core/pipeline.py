@@ -32,7 +32,13 @@ from dichtat.core.models import (
     Translation,
     TranslationContext,
 )
-from dichtat.core.presence import InkSignature, ink_signature, ink_verdict, worth_tracking
+from dichtat.core.presence import (
+    InkSignature,
+    ink_rms,
+    ink_signature,
+    ink_verdict,
+    worth_tracking,
+)
 from dichtat.core.scroll import STEP as SCROLL_STEP
 from dichtat.core.scroll import estimate_scroll, gray_small
 from dichtat.core.service import TranslationService
@@ -61,6 +67,9 @@ GONE_NCC = 0.35
 NCC_MIN_STD = 6.0  # ảnh lúc đọc phẳng hơn mức này thì NCC không đáng tin, không dùng
 NCC_FLAT_STD = 2.0  # bây giờ phẳng hẳn (chữ mất, còn nền trơn) thì coi như không còn tương quan
 LOW_NCC_CONFIRM = 2  # kiểm tra nhanh (không OCR): cần chừng này lần thấp liền nhau mới xoá
+# Nét chữ chỉ còn chừng này phần độ đậm lúc rõ nhất: chữ bị che mờ (bảng lá bài trong mờ 90% trượt
+# đè lên: ~0,10), ẩn bản dịch. Màn tối đi khi mở hộp thoại (~0,35) và chữ nhấp nháy (~0,4) vẫn hiện.
+FADED_INK = 0.22
 
 
 def signature_ncc(old: np.ndarray, cur: np.ndarray) -> float | None:
@@ -170,6 +179,8 @@ class ScreenPipeline:
         # nhỏ (_sigs) chỉ còn dùng để dời vùng theo trang cuộn.
         self._inks: dict[int, InkSignature] = {}
         self._low_ncc: dict[int, int] = {}  # vùng -> số lần liền tương quan ảnh thu nhỏ thấp
+        self._peak: dict[int, float] = {}  # vùng -> độ đậm nét lớn nhất từng thấy (ink rms)
+        self.fade_changed = False  # có vùng vừa chìm hẳn hoặc rõ lại (cần vẽ lại lớp dịch)
         # Dời bản dịch theo khi trang cuộn (đọc web): khung xám thu nhỏ lần trước, các dải mới
         # lộ ra phải OCR ở lần quét tới, id vùng vừa dời ở lần gọi gần nhất.
         self.follow_scroll = follow_scroll
@@ -195,6 +206,7 @@ class ScreenPipeline:
         self._prev = None
         self._sigs.clear()
         self._inks.clear()
+        self._peak.clear()
         self._scroll_gray = None
         self._force = []
         self._doubt.clear()
@@ -331,6 +343,10 @@ class ScreenPipeline:
             local = region.rect.offset(-origin.x, -origin.y)
             ink = self._inks.get(region.region_id)
             verdict = None if ink is None else _VERDICT[ink_verdict(ink, frame, local)]
+            if ink is not None and verdict is not Presence.GONE:
+                rms = ink_rms(ink, frame, local)
+                if rms is not None:
+                    self._fade(region, rms)
             if verdict is Presence.SAME or verdict is Presence.GONE:
                 self._low_ncc.pop(region.region_id, None)
                 return verdict
@@ -352,14 +368,36 @@ class ScreenPipeline:
         sig = ink_signature(frame, local)
         if sig is None:
             self._inks.pop(rid, None)
-        else:
-            self._inks[rid] = sig
+            return
+        region = self.tracker.get(rid)
+        old = self._inks.get(rid)
+        same_shape = old is not None and old.detail.shape == sig.detail.shape
+        if region is not None:
+            # Đo độ đậm ở đúng chỗ nét của lần đọc trước: nét mới của chữ đã chìm lấy 30% điểm
+            # đậm nhất trong khung, dễ là nét chữ của bảng vừa trượt sát vào (cảnh game giả 24/12:
+            # 'Fusion Festival' dưới bảng lá bài, nét 'Dark Magician' lấn vào mép trên khung).
+            level = ink_rms(old, frame, local) if same_shape else sig.rms
+            self._fade(region, sig.rms if level is None else level)
+        if region is not None and region.faded and same_shape:
+            return  # giữ nét lúc còn rõ để so: nét chìm thì mask lẫn cả nền
+        self._inks[rid] = sig
+
+    def _fade(self, region: TextRegion, rms: float) -> None:
+        """Ghi độ đậm nét hiện tại của vùng: chìm dưới FADED_INK lần lúc rõ nhất thì ẩn bản dịch,
+        rõ lại thì hiện lại (bản dịch vẫn giữ, không phải dịch lại)."""
+        peak = max(self._peak.get(region.region_id, 0.0), rms)
+        self._peak[region.region_id] = peak
+        faded = rms < FADED_INK * peak
+        if faded != region.faded:
+            region.faded = faded
+            self.fade_changed = True
 
     def _forget(self, region_ids) -> None:  # noqa: ANN001
         for rid in region_ids:
             self._sigs.pop(rid, None)
             self._inks.pop(rid, None)
             self._low_ncc.pop(rid, None)
+            self._peak.pop(rid, None)
 
     def quick_check(
         self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()
@@ -439,6 +477,7 @@ class ScreenPipeline:
         t2 = time.perf_counter()
 
         lines = [ln for ln in lines if worth_tracking(ln.text, self._ocr_lang)]
+        lines = self._drop_faded(lines, frame, origin)
         if subs is not None:
             local = [ln.rect.offset(-origin.x, -origin.y) for ln in lines]
             subs.feed(subtitle_boxes(local, w, h), self.clock())
@@ -477,6 +516,37 @@ class ScreenPipeline:
             if check(region) is Presence.GONE and (part := _padded(local, w, h)) is not None:
                 out.append(part)
         return out
+
+    def _drop_faded(self, lines: list[OcrLine], frame: np.ndarray, origin: Rect) -> list[OcrLine]:
+        """Bỏ khỏi lần gom này các dòng OCR nằm trong vùng chữ đã biết mà chữ đó đang bị che mờ
+        (nét y cũ nhưng chìm hẳn, xem FADED_INK). Gom chung với chữ của bảng trong mờ nằm sát bên
+        thì thành một vùng nửa nọ nửa kia mà bản dịch vẽ đè lên bảng (cảnh game giả 24/12: dòng
+        'Watch a replay' dưới bảng lá bài gộp với 'ATK 2500 DEF 2100' của bảng, nằm đè 6 s). Vùng
+        cũ được giữ (ẩn) nhờ xét nét, rõ lại thì hiện lại ngay."""
+        faded: list[Rect] = []
+        for region in self.tracker.regions():
+            ink = self._inks.get(region.region_id)
+            if ink is None:
+                continue
+            local = region.rect.offset(-origin.x, -origin.y)
+            if ink_verdict(ink, frame, local) != "same":
+                continue  # nét đã khác: có thể là chữ mới ở đúng chỗ đó, phải đọc
+            level = ink_rms(ink, frame, local)
+            if level is None:
+                continue
+            self._fade(region, level)
+            if region.faded:
+                faded.append(region.rect)
+        if not faded:
+            return lines
+
+        def inside(rect: Rect) -> bool:
+            return any(
+                (part := rect.intersection(f)) is not None and part.area >= 0.6 * rect.area
+                for f in faded
+            )
+
+        return [ln for ln in lines if not inside(ln.rect)]
 
     def _take_doubt(self) -> set[int]:
         """Vùng không dời theo được ở lần cuộn vừa rồi (tracker bỏ nếu OCR không thấy lại)."""

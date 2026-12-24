@@ -4,7 +4,7 @@ import numpy as np
 
 from dichtat.core.models import Rect
 from dichtat.core.pipeline import ScreenPipeline
-from dichtat.core.presence import ink_signature, ink_verdict, worth_tracking
+from dichtat.core.presence import ink_rms, ink_signature, ink_verdict, worth_tracking
 from dichtat.core.service import TranslationService
 from dichtat.engines.translate.mock import MockTranslator
 from tests.conftest import FakeOcr
@@ -134,3 +134,81 @@ def test_text_still_there_after_ocr_miss_is_kept_even_on_busy_background(db):
     ocr.frame = sparkles
     pipe.scan(sparkles, ORIGIN)
     assert pipe.tracker.get(rid) is not None
+
+
+def _under_panel(frame, alpha=0.9, color=(60, 28, 40)):
+    """Bảng trong mờ (độ đục `alpha`) phủ cả khung hình (màu theo thứ tự BGR)."""
+    out = frame.copy()
+    mixed = frame[:, :, :3].astype(np.float32) * (1 - alpha) + np.array(color) * alpha
+    out[:, :, :3] = mixed.astype(np.uint8)
+    return out
+
+
+def test_ink_rms_drops_under_translucent_panel_but_not_when_dimmed():
+    frame = text_frame(1)
+    sig = ink_signature(frame, RECT)
+    assert abs(ink_rms(sig, frame, RECT) - sig.rms) < 1e-3
+    panel = _under_panel(frame)
+    assert ink_verdict(sig, panel, RECT) == "same"  # nét y cũ, chỉ chìm đi
+    assert ink_rms(sig, panel, RECT) < 0.15 * sig.rms
+    dimmed = frame.copy()
+    dimmed[:, :, :3] = (dimmed[:, :, :3] * 0.35).astype(np.uint8)
+    assert ink_rms(sig, dimmed, RECT) > 0.3 * sig.rms
+
+
+def test_text_under_translucent_panel_is_hidden_then_shown_again(db):
+    frame = text_frame(1)
+    ocr = FakeOcr([("Exchange rewards", RECT)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = frame
+    segs = pipe.scan(frame, ORIGIN).segments
+    rid = segs[0].region_id
+    from dichtat.core.models import TranslationContext
+
+    assert pipe.translate(segs, TranslationContext())
+    # Bảng lá bài trong mờ 90% trượt đè lên: vùng còn, bản dịch giữ, nhưng ẩn.
+    panel = _under_panel(frame)
+    pipe.fade_changed = False
+    assert pipe.quick_check(panel, ORIGIN) == []
+    region = pipe.tracker.get(rid)
+    assert region is not None and region.faded and pipe.fade_changed
+    ocr.frame = panel
+    res = pipe.scan(panel, ORIGIN)  # OCR vẫn đọc được chữ chìm: không tạo vùng mới
+    assert res.segments == [] and [r.region_id for r in pipe.tracker.regions()] == [rid]
+    assert pipe.tracker.get(rid).faded
+    # Màn chỉ tối đi (hộp thoại): vẫn hiện.
+    dimmed = frame.copy()
+    dimmed[:, :, :3] = (dimmed[:, :, :3] * 0.35).astype(np.uint8)
+    pipe.quick_check(dimmed, ORIGIN)
+    region = pipe.tracker.get(rid)
+    assert region is not None and not region.faded
+    # Bảng đi: hiện lại ngay với bản dịch cũ, không dịch lại.
+    pipe.quick_check(panel, ORIGIN)
+    assert pipe.tracker.get(rid).faded
+    pipe.quick_check(frame, ORIGIN)
+    region = pipe.tracker.get(rid)
+    assert not region.faded and region.translated_text == "[vi] Exchange rewards"
+    assert not region.needs_translation
+
+
+def test_faint_line_under_panel_is_not_grouped_with_panel_text(db):
+    frame = text_frame(1)
+    ocr = FakeOcr([("Watch a replay", RECT)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = frame
+    rid = pipe.scan(frame, ORIGIN).segments[0].region_id
+    ocr.frame = again = frame.copy()
+    pipe.scan(again, ORIGIN)
+    # Bảng trong mờ phủ lên; trên bảng có dòng chữ sáng ngay dưới dòng cũ.
+    panel = _under_panel(frame)
+    stats = Rect(RECT.x, RECT.bottom + 4, RECT.w, RECT.h)
+    rng = np.random.default_rng(9)
+    strokes = rng.integers(0, 2, size=(stats.h, stats.w)) == 1
+    patch = panel[stats.y : stats.bottom, stats.x : stats.right, :3]
+    patch[strokes] = 255
+    ocr.lines = [("Watch a replay", RECT), ("ATK 2500 DEF 2100", stats)]
+    ocr.frame = panel
+    res = pipe.scan(panel, ORIGIN)
+    old = pipe.tracker.get(rid)
+    assert old is not None and old.faded and old.source_text == "Watch a replay"
+    assert [s.text for s in res.segments] == ["ATK 2500 DEF 2100"]

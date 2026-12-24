@@ -137,6 +137,10 @@ class TextRegion:
     # Chữ vùng này từng có (khóa lỏng) và bản dịch của nó, mới nhất ở cuối (tracker giữ tối đa
     # vài mục): OCR đọc lật qua lại giữa hai cách đọc thì bản dịch hiện ngay, không chớp.
     known: dict[str, str] = field(default_factory=dict)
+    # Nét chữ chìm hẳn so với lúc rõ nhất (bảng trong mờ trượt đè lên, màn mờ dần): chữ coi như
+    # bị che, không vẽ bản dịch (vẽ thì đè lên bảng đang mở), giữ vùng và bản dịch để hiện lại ngay
+    # khi chữ rõ trở lại.
+    faded: bool = False
 
     @property
     def needs_translation(self) -> bool:
