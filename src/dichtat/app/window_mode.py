@@ -515,11 +515,14 @@ def cover_pad(h: int) -> int:
     return min(6, max(3, round(0.12 * h)))
 
 
-def separate_stacked(rects: list[Rect], max_ratio: float = 0.4) -> list[Rect]:
+def separate_stacked(rects: list[Rect], max_ratio: float = 0.5) -> list[Rect]:
     """Hai khung chồng nhau một chút theo chiều dọc (hai đoạn văn liền nhau mà OCR ôm trùng một
     dòng, laptop 24/12: chồng 18 điểm ảnh suốt 10 giây) thì cắt đáy khung trên tới đỉnh khung
     dưới, để hai bản dịch không vẽ đè lên nhau. Chồng nhiều hơn max_ratio chiều cao khung thấp
-    hơn thì để drop_overlapping xét."""
+    hơn thì để drop_overlapping xét (khung nằm từ một nửa trong khung khác thì bỏ).
+
+    0,4 trước đây để lọt một cặp hội thoại dòng ngắn trên màn hình 1920x1080 (laptop 24/12 tối):
+    khung cao 56 đè 14 điểm ảnh lên dòng 34 (0,41), chồng 9,4 giây."""
     out = list(rects)
     order = sorted(range(len(out)), key=lambda i: out[i].y)
     for a_pos, i in enumerate(order):
@@ -1352,8 +1355,13 @@ class WindowScanner(QObject):
 
     def _draft_candidates(self) -> list[Segment]:
         """Vùng chưa có bản dịch nào cho chữ hiện tại (hoặc đoạn dài còn nhóm câu chưa có), từ
-        trên xuống như người đọc."""
-        out = []
+        trên xuống như người đọc.
+
+        Vùng vừa đổi chút ít (OCR đọc lệch vài ký tự) vẫn đang hiện bản dịch cũ: để sau cùng.
+        Laptop 24/12, màn hình ngoài 1920x1080 tỉ lệ 100%: 19 vùng mỗi khung, có vùng đổi version
+        4 lần, luồng nháp bận 82/92 s mà chữ mới lộ ra phải đợi nháp tới 11-19 s."""
+        later: list[Segment] = []
+        out: list[Segment] = []
         for r in self._tracker.regions():  # đã xếp theo (y, x)
             if not r.needs_final:
                 continue
@@ -1363,10 +1371,13 @@ class WindowScanner(QObject):
             seg = Segment(r.region_id, r.version, text, r.kind)
             if not r.needs_translation and self._draft_part(seg) is None:
                 continue  # đã có bản nháp đủ cả đoạn
+            if r.needs_translation and r.stale_text is not None:
+                later.append(seg)
+                continue
             out.append(seg)
             if len(out) >= DRAFT_BATCH:
-                break
-        return out
+                return out
+        return (out + later)[:DRAFT_BATCH]
 
     def _is_current(self, seg: Segment) -> bool:
         region = self._tracker.get(seg.region_id)

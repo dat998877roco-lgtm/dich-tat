@@ -974,6 +974,15 @@ def test_stacked_paragraph_boxes_overlapping_by_a_line_are_separated():
     assert separate_stacked([left, right]) == [left, right]
 
 
+def test_short_dialogue_line_overlapped_by_two_line_box_is_separated():
+    """Laptop 24/12 (1920x1080, 100%): '"Come here: child...' [148,558,1132,56] đè 14 điểm ảnh lên
+    '"Very well—and this offer...' [149,600,374,34], chồng 9,4 giây."""
+    from dichtat.app.window_mode import separate_stacked
+
+    a, b = Rect(148, 558, 1132, 56), Rect(149, 600, 374, 34)
+    assert separate_stacked([a, b]) == [Rect(148, 558, 1132, 42), b]
+
+
 def test_low_confidence_lines_are_read_again_zoomed():
     """RapidOCR (Nhật, Trung, Hàn): dòng tin cậy dưới 0,9 cắt riêng, phóng 2 lần, đọc lại."""
     from dichtat.app.window_mode import AdaptiveOcr
@@ -1002,3 +1011,29 @@ def test_low_confidence_lines_are_read_again_zoomed():
         ("확실한 줄", Rect(20, 100, 120, 24)),
     ]
     assert eng.shapes == [(200, 400), ((24 + 16) * 2, (120 + 16) * 2)]
+
+
+def test_draft_queue_serves_text_showing_nothing_before_ocr_churn(qapp):
+    """Màn hình nhiều chữ (laptop 24/12, 1920x1080 tỉ lệ 100%): vùng chỉ đổi chút ít do OCR đọc
+    lệch vẫn đang hiện bản dịch cũ, nên bản nháp lo trước cho đoạn mới lộ ra chưa có gì."""
+    from dichtat.core.models import TextBlock, Translation
+
+    scanner, _ = make_scanner(Scene(), MockTranslator(), draft_factory=lambda lang: None)
+    tracker = scanner._tracker
+    top = "Mr. Bennet made no answer to his wife that morning."
+    low = "Do you not want to know who has taken it, cried his wife."
+    a = tracker.update([TextBlock((), Rect(20, 100, 600, 24), top)]).changed[0]
+    tracker.accept(Translation(a.region_id, a.version, "[nháp] cũ"), draft=True)
+    for _ in range(2):  # OCR đọc lệch một ký tự, thấy hai lần: đổi version, giữ bản cũ để hiện
+        tracker.update([TextBlock((), Rect(20, 100, 600, 24), top.replace("answer", "answcr"))])
+    b = tracker.update(
+        [
+            TextBlock((), Rect(20, 100, 600, 24), top.replace("answer", "answcr")),
+            TextBlock((), Rect(20, 300, 600, 24), low),
+        ]
+    ).changed[0]
+    assert tracker.get(a.region_id).stale_text == "[nháp] cũ"
+    job = scanner.draft_pick()
+    assert [s.region_id for s in job.batch] == [b.region_id]
+    scanner.draft_apply(job, [Translation(b.region_id, b.version, "[nháp] mới")], 1.0)
+    assert [s.region_id for s in scanner.draft_pick().batch] == [a.region_id]
