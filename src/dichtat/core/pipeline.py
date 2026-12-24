@@ -238,6 +238,8 @@ class ScreenPipeline:
         self._scroll_gray: np.ndarray | None = None
         self._scroll_origin: Rect | None = None
         self._force: list[Rect] = []
+        # Chỗ có chữ đang bị cửa sổ khác che (toạ độ khung hình): hết bị che thì đọc lại.
+        self._under_cover: list[Rect] = []
         # Vùng không dời theo được lúc cuộn: lần quét tới OCR lại chỗ đó, và OCR không thấy chữ
         # của vùng thì bỏ vùng, không hỏi ảnh thu nhỏ (đoạn văn nào thu nhỏ cũng na ná nhau, vùng
         # cũ được coi là "vẫn còn" rồi nằm đè lên trang đã cuộn đi: laptop 24/12, 7 giây).
@@ -264,6 +266,7 @@ class ScreenPipeline:
         self._dim.clear()
         self._scroll_gray = None
         self._force = []
+        self._under_cover = []
         self._doubt.clear()
         self._comic_dirty = True
         self._leading = LeadingMemory()
@@ -515,6 +518,39 @@ class ScreenPipeline:
             self._last_ink.pop(rid, None)
             self._dim.pop(rid, None)
 
+    def _drop_covered(self, origin: Rect, hidden: Sequence[Rect]) -> list[int]:
+        """Bỏ các vùng chữ chạm phần bị cửa sổ khác che và nhớ chỗ của chúng. Trả về id đã bỏ."""
+        covered = [r for r in self.tracker.regions() if touches_hidden(r.rect, hidden)]
+        if not covered:
+            return []
+        self._remember_covered([r.rect for r in covered], origin)
+        removed = self.tracker.remove([r.region_id for r in covered])
+        self._forget(removed)
+        return removed
+
+    def _keep_visible(
+        self, blocks: list[TextBlock], origin: Rect, hidden: Sequence[Rect]
+    ) -> list[TextBlock]:
+        """Bỏ các khối vừa đọc chạm phần bị che (câu có thể mất một nửa) và nhớ chỗ của chúng."""
+        cut = [b.rect for b in blocks if touches_hidden(b.rect, hidden)]
+        self._remember_covered(cut, origin)
+        return [b for b in blocks if not touches_hidden(b.rect, hidden)]
+
+    def _remember_covered(self, rects: Sequence[Rect], origin: Rect) -> None:
+        local = [r.offset(-origin.x, -origin.y) for r in rects]
+        self._under_cover = merge_overlapping([*self._under_cover, *local])
+
+    def _take_uncovered(self, origin: Rect, hidden: Sequence[Rect]) -> list[Rect]:
+        """Các chỗ có chữ không còn bị che, phải đọc lại dù ảnh trông không đổi: cửa sổ che hiện
+        rồi mất giữa hai lần quét đầy đủ thì khung hình y như lần quét trước, vùng thay đổi không
+        có gì; che mất một nửa dòng thì vùng thay đổi chỉ có nửa đó."""
+        still, back = [], []
+        for spot in self._under_cover:
+            covered = touches_hidden(spot.offset(origin.x, origin.y), hidden)
+            (still if covered else back).append(spot)
+        self._under_cover = still
+        return back
+
     def quick_check(
         self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()
     ) -> list[int]:
@@ -524,14 +560,13 @@ class ScreenPipeline:
 
         `hidden`: phần bị cửa sổ khác che (toạ độ màn hình): vùng chữ chạm vào bị xoá luôn."""
         scrolled_out = self._follow_scroll(frame, origin)
+        scrolled_out += self._drop_covered(origin, hidden)
         self._screen_dim(frame, origin)
         check = self._presence(frame, origin, confirm=LOW_NCC_CONFIRM)
         gone = []
         reread = []
         for r in self.tracker.regions():
-            if touches_hidden(r.rect, hidden):
-                gone.append(r.region_id)
-            elif check(r) is Presence.GONE:
+            if check(r) is Presence.GONE:
                 gone.append(r.region_id)
                 reread.append(r.rect.offset(-origin.x, -origin.y))
         removed = self.tracker.remove(gone)
@@ -551,12 +586,8 @@ class ScreenPipeline:
         Chữ chạm vào phần đó bị bỏ: dòng bị che mất một nửa dịch ra sẽ sai nghĩa."""
         t0 = time.perf_counter()
         hidden_gone: list[int] = self._follow_scroll(frame, origin)
-        if hidden:
-            covered = self.tracker.remove(
-                [r.region_id for r in self.tracker.regions() if touches_hidden(r.rect, hidden)]
-            )
-            self._forget(covered)
-            hidden_gone += covered
+        hidden_gone += self._drop_covered(origin, hidden)
+        uncovered = self._take_uncovered(origin, hidden)
         self._screen_dim(frame, origin)
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
@@ -564,7 +595,10 @@ class ScreenPipeline:
         self._prev = frame
         h, w = frame.shape[:2]
         if self.comic is not None:
+            if uncovered:  # trang trông y như cũ nhưng còn lời thoại chưa đọc lại
+                self._comic_dirty = True
             return self._scan_comic(frame, origin, hidden, hidden_gone, areas, t0)
+        areas.extend(p for spot in uncovered if (p := _padded(spot, w, h)) is not None)
         if self._force:  # dải mới lộ ra sau khi cuộn
             areas.extend(self._force)
             self._force = []
@@ -604,7 +638,7 @@ class ScreenPipeline:
             lines, lang=self._ocr_lang, reading=self.follow_scroll, leading=self._leading
         )
         if hidden:
-            blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
+            blocks = self._keep_visible(blocks, origin, hidden)
         screen_areas = [a.offset(origin.x, origin.y) for a in areas]
         presence = self._presence(frame, origin)
         update = self.tracker.update(
@@ -738,7 +772,7 @@ class ScreenPipeline:
             for b in local
         ]
         if hidden:
-            blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
+            blocks = self._keep_visible(blocks, origin, hidden)
         t3 = time.perf_counter()
         presence = self._presence(frame, origin)
         update = self.tracker.update(blocks, presence=presence, doubtful=self._take_doubt())

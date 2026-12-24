@@ -368,3 +368,27 @@ def test_sure_line_in_a_weak_box_is_kept_without_reading_again():
     assert len(calls) == 1
     english = read_comic(image, [box(90, 95, 80, 30), *weak], recognize, "en")
     assert [b.text for b in english] == ["你好"]  # chỉ tiếng Trung dùng khung yếu
+
+
+def test_pipeline_comic_mode_reads_again_after_a_short_cover(db):
+    """Cửa sổ khác che lời thoại rồi biến mất giữa hai lần quét: trang trông y như cũ nhưng lời
+    thoại đã bị xoá thì phải dò và đọc lại."""
+    frame = blank()
+    paint(frame, Rect(20, 20, 120, 40))
+    ocr = FakeOcr([("Hello there.", Rect(24, 22, 110, 18))])
+    ocr.frame = frame
+    det = FakeDetector([box(20, 20, 120, 40)])
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    pipe.comic = det
+    pipe.scan(frame, ORIGIN)
+    first = pipe.scan(frame, ORIGIN)
+    assert [s.text for s in first.segments] == ["Hello there."]
+    masked = frame.copy()
+    masked[10:70, 10:160, :3] = 0
+    cover = Rect(ORIGIN.x + 10, ORIGIN.y + 10, 150, 60)
+    assert pipe.quick_check(masked, ORIGIN, hidden=[cover]) == [first.segments[0].region_id]
+    res = pipe.scan(frame, ORIGIN)
+    assert [s.text for s in res.segments] == ["Hello there."]
+    calls = det.calls
+    pipe.scan(frame, ORIGIN)
+    assert det.calls == calls

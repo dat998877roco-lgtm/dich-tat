@@ -354,3 +354,46 @@ def test_unchanged_text_outside_changed_cells_is_not_reread(db):
     ocr.frame = f2
     assert pipe.scan(f2, ORIGIN).segments == []
     assert ocr.calls == calls + 1
+
+
+def test_text_covered_only_between_two_scans_is_read_again(db):
+    """Cửa sổ khác che hộp thoại rồi biến mất trước lần quét đầy đủ kế tiếp: khung hình y như lần
+    quét trước nên không có vùng thay đổi, nhưng bản dịch đã bị xoá thì phải đọc lại."""
+    rect = Rect(32, 64, 96, 32)
+    pipe, ocr, _ = make(db, [("START", rect)])
+    frame = _bars(blank(), rect, vertical=True)
+    ocr.frame = frame
+    rid = pipe.scan(frame, ORIGIN).segments[0].region_id
+    ocr.frame = second = frame.copy()
+    pipe.scan(second, ORIGIN)
+    cover = Rect(ORIGIN.x, ORIGIN.y + 60, 320, 60)
+    masked = frame.copy()
+    masked[60:120, :, :3] = 0
+    assert pipe.quick_check(masked, ORIGIN, hidden=[cover]) == [rid]
+    ocr.frame = third = frame.copy()
+    res = pipe.scan(third, ORIGIN)
+    assert [s.text for s in res.segments] == ["START"]
+    calls = ocr.calls
+    ocr.frame = fourth = frame.copy()
+    pipe.scan(fourth, ORIGIN)
+    pipe.scan(fourth, ORIGIN)
+    assert ocr.calls - calls <= 1  # đọc lại xong là thôi
+
+
+def test_half_covered_line_is_read_whole_after_the_cover_leaves(db):
+    """Che mất nửa phải của dòng: lúc hết che, ảnh chỉ đổi ở nửa đó nhưng phải đọc cả dòng."""
+    rect = Rect(16, 64, 280, 32)
+    pipe, ocr, _ = make(db, [("The whole line", rect)])
+    frame = _bars(blank(), rect, vertical=True)
+    ocr.frame = frame
+    rid = pipe.scan(frame, ORIGIN).segments[0].region_id
+    cover = Rect(ORIGIN.x + 200, ORIGIN.y + 50, 120, 80)
+    masked = frame.copy()
+    masked[50:130, 200:, :3] = 0
+    ocr.frame, ocr.lines = masked, [("The who", Rect(16, 64, 180, 32))]
+    res = pipe.scan(masked, ORIGIN, hidden=[cover])
+    assert res.segments == [] and rid in res.removed
+    again = frame.copy()
+    ocr.frame, ocr.lines = again, [("The whole line", rect)]
+    res = pipe.scan(again, ORIGIN)
+    assert [s.text for s in res.segments] == ["The whole line"]
