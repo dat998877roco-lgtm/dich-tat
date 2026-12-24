@@ -480,7 +480,9 @@ def test_translate_step_batches_respects_gate_and_drops_stale():
     done = []
     voice.line_translated.connect(lambda i, t: done.append(i))
     stop = threading.Event()
-    voice._pending = [VoiceLine(i, f"line {i}", "en", now[0]) for i in range(1, 4)]
+    # chữ không có số: câu chỉ khác con số sẽ lấy theo mẫu, không cần gọi model
+    words = {1: "line one", 2: "line two", 3: "line three"}
+    voice._pending = [VoiceLine(i, words[i], "en", now[0]) for i in range(1, 4)]
     voice._pending.insert(0, VoiceLine(9, "old", "en", now[0] - 30))
     assert voice.translate_step(service, stop) == 0.05  # còn câu chưa gửi
     assert done == [1, 2] and voice.stats["stale"] == 1 and len(tr.calls) == 1
@@ -490,7 +492,7 @@ def test_translate_step_batches_respects_gate_and_drops_stale():
     voice.translate_step(service, stop)
     assert done == [1, 2, 3] and voice._pending == []
     # câu lặp lại: lấy từ bộ nhớ, không gọi model
-    voice._pending = [VoiceLine(5, "line 1", "en", now[0])]
+    voice._pending = [VoiceLine(5, "line one", "en", now[0])]
     voice.translate_step(service, stop)
     assert done[-1] == 5 and len(tr.calls) == 2
     assert voice.translate_step(service, stop) == 0.5  # không còn gì

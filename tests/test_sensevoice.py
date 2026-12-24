@@ -99,7 +99,7 @@ class FakeSession:
 def _engine_with(ids):
     eng = SenseVoiceEngine(threads=1)
     eng._sess = FakeSession(ids)
-    # 0 blank, 1 <|en|>, 2 <|NEUTRAL|>, 3 <|Speech|>, 4 <|woitn|>, 5 ▁hello, 6 ▁world, 7 <|nospeech|>
+    # 0 blank, 1 en, 2 NEUTRAL, 3 Speech, 4 woitn, 5 ▁hello, 6 ▁world, 7 nospeech
     eng._tokens = {
         0: "<blk>",
         1: "<|en|>",

@@ -21,6 +21,7 @@ from dichtat.context.normalize import (
     loose_key,
     normalize_text,
 )
+from dichtat.context.numbers import fill_template, make_template, template_key
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.context.repetition import trim_repetition
 from dichtat.core.models import Segment, Translation, TranslationContext
@@ -66,6 +67,7 @@ class TranslationService:
             "model_segments": 0,
             "missing": 0,
             "retried": 0,
+            "template_hits": 0,
         }
 
     def _key(self, text: str, ctx: TranslationContext) -> str:
@@ -86,6 +88,11 @@ class TranslationService:
         if len(key) < 4:
             return None
         return self._key("\u241f" + key, ctx)
+
+    def _template_key(self, text: str, ctx: TranslationContext) -> str | None:
+        """Khóa mẫu theo con số: "Gold 3,450" và "Gold 12,800" cùng khóa."""
+        key = template_key(text)
+        return None if key is None else self._key("\u2400" + key, ctx)
 
     def lookup(
         self, segments: Sequence[Segment], ctx: TranslationContext
@@ -116,6 +123,15 @@ class TranslationService:
             text = None if cached is None else _display(seg.text, cached)
             if text is not None:
                 self.stats["cache_hits"] += 1
+                results.append(Translation(seg.region_id, seg.version, text, from_cache=True))
+                continue
+            # Câu chỉ khác con số với câu đã dịch: điền số mới vào bản dịch cũ.
+            tk = self._template_key(seg.text, ctx)
+            stored = None if tk is None else self._db.cache_get(tk)
+            filled = None if stored is None else fill_template(stored, seg.text)
+            text = None if filled is None else _display(seg.text, filled)
+            if text is not None:
+                self.stats["template_hits"] += 1
                 results.append(Translation(seg.region_id, seg.version, text, from_cache=True))
                 continue
             pending.append(seg)
@@ -192,6 +208,10 @@ class TranslationService:
             loose = self._loose_key(seg.text, ctx)
             if loose is not None:
                 self._db.cache_put(loose, seg.text, text, self._translator.model_id)
+            tk = self._template_key(seg.text, ctx)
+            template = None if tk is None else make_template(seg.text, text)
+            if tk is not None and template is not None:
+                self._db.cache_put(tk, seg.text, template, self._translator.model_id)
             if self._record_history:
                 self._db.history_add(ctx.profile_name, seg.text, text)
         return done

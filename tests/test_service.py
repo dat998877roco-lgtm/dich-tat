@@ -97,3 +97,21 @@ def test_model_loop_trimmed_before_showing(db):
     svc = TranslationService(LoopTranslator(), db)
     out = svc.translate([Segment(1, 1, "I don't know.")], TranslationContext())
     assert out[0].text == "Tôi không biết."
+
+
+def test_numbers_change_reuses_translation_without_model(db):
+    class NumTranslator(MockTranslator):
+        def translate(self, segments, ctx):
+            self.calls.append(list(segments))
+            return {s.region_id: s.text.replace("Gold", "Vàng") for s in segments}
+
+    tr = NumTranslator()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext(profile_name="game-a")
+    assert svc.translate([Segment(1, 1, "Gold 3,450")], ctx)[0].text == "Vàng 3,450"
+    out = svc.translate([Segment(2, 1, "Gold 12,800")], ctx)
+    assert out[0].text == "Vàng 12,800" and out[0].from_cache
+    assert len(tr.calls) == 1 and svc.stats["template_hits"] == 1
+    # hồ sơ khác không dùng chung mẫu
+    svc.translate([Segment(3, 1, "Gold 7")], TranslationContext(profile_name="game-b"))
+    assert len(tr.calls) == 2
