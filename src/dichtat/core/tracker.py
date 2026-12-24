@@ -57,6 +57,11 @@ MINOR_CHANGE_RATIO = 0.7
 # "LP 8000" lúc thành "LP BOOO", "ZS" thành "ts", làm bản dịch chớp 56 lần trong 6 phút.
 _CONFUSABLE = str.maketrans({"o": "0", "b": "8", "s": "5", "i": "1", "l": "1", "z": "2", "t": "2"})
 KNOWN_TEXTS_MAX = 6  # số chữ cũ (và bản dịch) mỗi vùng còn nhớ để OCR đọc lật lại thì hiện ngay
+# Vùng cũ mà lần quét này OCR thấy chữ khác phủ từ chừng này diện tích trở lên: chữ cũ đã đi,
+# dù ảnh thu nhỏ chỗ đó trông "như cũ" (đoạn văn nhiều dòng trông na ná nhau khi thu nhỏ).
+COVERED_GONE = 0.5
+# Đoạn chữ dài (khóa lỏng từ chừng này ký tự) đọc lại ở chỗ mới khác vài ký tự vẫn là cùng đoạn.
+LONG_KEY = 30
 
 
 def ocr_key(text: str) -> str:
@@ -83,6 +88,39 @@ def fuzzy_contains(small: str, big: str) -> bool:
         return True
     sm = difflib.SequenceMatcher(None, small, big, autojunk=False)
     return sum(b.size for b in sm.get_matching_blocks()) >= 0.8 * len(small)
+
+
+def similar_long(a: str, b: str) -> bool:
+    """Hai khóa lỏng dài là cùng một đoạn chữ đọc lệch vài ký tự (OCR đọc lại đoạn văn vừa cuộn).
+    So bộ 4 ký tự liền nhau (nhanh với đoạn 2.000 ký tự, difflib thì chậm)."""
+    if len(a) < LONG_KEY or len(b) < LONG_KEY or min(len(a), len(b)) < 0.85 * max(len(a), len(b)):
+        return False
+    ga = {a[i : i + 4] for i in range(len(a) - 3)}
+    gb = {b[i : i + 4] for i in range(len(b) - 3)}
+    return len(ga & gb) >= 0.7 * len(ga | gb)
+
+
+def holds_text(big: str, small: str) -> bool:
+    """Khóa lỏng `big` chứa chữ `small` (cho phép đọc lệch). Đoạn dài so bộ 4 ký tự cho nhanh."""
+    if not small or small in big:
+        return True
+    if len(small) < LONG_KEY:
+        return fuzzy_contains(small, big)
+    gs = {small[i : i + 4] for i in range(len(small) - 3)}
+    gb = {big[i : i + 4] for i in range(len(big) - 3)}
+    return len(gs & gb) >= 0.8 * len(gs)
+
+
+def covered_by_other_text(region: TextRegion, blocks: Iterable[tuple[Rect, str]]) -> float:
+    """Phần diện tích vùng bị các khối chữ KHÁC phủ (cộng dồn, tối đa 1.0). Khối có chứa chữ
+    của vùng (OCR gộp hai nút gần nhau thành một khối) không tính."""
+    own = loose_key(region.source_text)
+    total = 0
+    for rect, key in blocks:
+        inter = region.rect.intersection(rect)
+        if inter is not None and not holds_text(key, own):
+            total += inter.area
+    return min(1.0, total / max(1, region.rect.area))
 
 
 def overlap(a: Rect, b: Rect) -> float:
@@ -173,6 +211,8 @@ class RegionTracker:
         None = đã quét toàn bộ.
         `presence`: xem ảnh tại chỗ một vùng cũ mà OCR không thấy (None = không xem).
         """
+        blocks = list(blocks)
+        read = [(b.rect, loose_key(b.text)) for b in blocks if normalize_text(b.text)]
         with self._lock:
             changed: list[TextRegion] = []
             matched: set[int] = set()
@@ -235,6 +275,12 @@ class RegionTracker:
                     area.intersection(region.rect) is not None for area in scanned_areas
                 ):
                     continue
+                if covered_by_other_text(region, read) >= COVERED_GONE:
+                    # Chỗ đó giờ là chữ khác (trang đã cuộn đi, cảnh đã đổi): bỏ ngay vùng cũ,
+                    # không tin ảnh thu nhỏ (laptop 24/12: đoạn văn cũ nằm đè 7 giây sau cuộn).
+                    del self._regions[region.region_id]
+                    removed.append(region.region_id)
+                    continue
                 seen = presence(region) if presence is not None else Presence.UNSURE
                 if seen is Presence.SAME:
                     region.missed_frames = 0
@@ -261,6 +307,7 @@ class RegionTracker:
         removed_now: list[int],
     ) -> TextRegion | None:
         """Vùng cũ chưa ghép được có cùng chữ (so lỏng) với khối mới: chữ đó đã dời chỗ.
+        Đoạn dài thì cho lệch vài ký tự (OCR đọc lại đoạn văn ở chỗ mới hiếm khi giống hệt).
         Nhiều vùng cùng chữ thì lấy vùng gần nhất."""
         key = loose_key(block.text)
         if len(key) < 2:
@@ -271,7 +318,8 @@ class RegionTracker:
         for r in candidates:
             if r.region_id in matched or r.region_id in removed_now:
                 continue
-            if loose_key(r.source_text) != key:
+            other = loose_key(r.source_text)
+            if other != key and not similar_long(other, key):
                 continue
             d = math.hypot(r.rect.x + r.rect.w / 2 - cx, r.rect.center_y - cy)
             if d < best_d:

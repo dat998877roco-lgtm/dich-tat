@@ -300,3 +300,42 @@ def test_ocr_confusions_do_not_change_text_or_blink():
     t.update([block("ZS • ARMED SAGE", rect), block("Main Phase 1", Rect(10, 100, 200, 20))])
     r2 = t.get(rid2)
     assert not r2.needs_translation and r2.display_text == "Giai đoạn chính 1"
+
+
+def test_other_text_over_old_region_removes_it_even_if_image_looks_same():
+    """Trang đã cuộn: chỗ vùng cũ giờ là hai đoạn khác (mỗi đoạn chỉ phủ một phần vùng cũ),
+    ảnh thu nhỏ vẫn "như cũ". Chữ khác phủ quá nửa vùng thì vùng cũ đã đi."""
+    from dichtat.core.tracker import Presence
+
+    t = RegionTracker(max_missed_frames=5)
+    old = t.update(
+        [block("My father and Maria are to come to me in March", Rect(0, 283, 900, 240))]
+    )
+    oid = old.changed[0].region_id
+    res = t.update(
+        [
+            block("Four weeks passed away, and Jane saw nothing of him.", Rect(0, 304, 900, 64)),
+            block("My dearest Lizzy will, I am sure, be incapable", Rect(0, 440, 900, 200)),
+        ],
+        presence=lambda r: Presence.SAME,
+    )
+    # (mỗi khối chồng dưới 30% nên không khối nào được coi là chữ mới của chính vùng đó)
+    assert oid in res.removed and t.get(oid) is None and len(res.changed) == 2
+
+
+def test_long_paragraph_read_again_elsewhere_keeps_its_region_and_translation():
+    """Đoạn văn dài vừa cuộn đi, OCR đọc lại ở chỗ mới lệch vài ký tự: vẫn là vùng cũ (giữ bản
+    dịch), không tạo vùng mới trong khi vùng cũ nằm lại chỗ cũ."""
+    text = "Four weeks passed away, and Jane saw nothing of him. She endeavoured to persuade"
+    t = RegionTracker()
+    rid = t.update([block(text, Rect(0, 679, 900, 64))]).changed[0].region_id
+    t.accept(Translation(rid, 1, "Bốn tuần trôi qua"))
+    noisy = text.replace("endeavoured", "endeavourcd").replace("weeks", "wecks")
+    res = t.update([block(noisy, Rect(0, 304, 900, 64))], scanned_areas=[Rect(0, 280, 900, 100)])
+    assert res.changed == () and [r.region_id for r in t.regions()] == [rid]
+    r = t.get(rid)
+    assert r.rect.y == 304 and r.display_text == "Bốn tuần trôi qua"
+    # Đoạn khác hẳn thì không bị nhận nhầm
+    other = "My dearest Lizzy will, I am sure, be incapable of triumphing in her better judgement"
+    res = t.update([block(other, Rect(0, 600, 900, 64))], scanned_areas=[Rect(0, 590, 900, 80)])
+    assert len(res.changed) == 1 and t.get(rid).rect.y == 304

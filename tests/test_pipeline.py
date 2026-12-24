@@ -212,3 +212,46 @@ def test_scroll_rechecks_text_that_cannot_follow_instead_of_leaving_it(db):
     region = pipe.tracker.get(before[stuck_text])
     # chỗ cũ giờ là dòng khác: vùng cũ không còn giữ chữ cũ ở đó
     assert region is None or region.source_text != stuck_text or region.rect != stuck_rect
+
+
+def _distinct_texts(n, seed=7):
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    letters = list("abcdefghijklmnopqrstuvwxyz")
+    return ["".join(rng.choice(letters, 12)).capitalize() + "." for _ in range(n)]
+
+
+def test_scroll_drops_text_that_did_not_follow_even_if_thumbnail_looks_same(db, monkeypatch):
+    """Laptop 24/12: đoạn văn không dời theo được lúc cuộn, lần quét sau OCR chỗ đó không thấy
+    chữ của nó, nhưng ảnh thu nhỏ của đoạn văn nào cũng na ná nhau nên vẫn bị coi là "còn đó",
+    rồi bản dịch được vẽ đè lên trang đã cuộn đi 7 giây. Giờ vùng không dời theo được mà OCR
+    không thấy lại thì bỏ, không hỏi ảnh thu nhỏ."""
+    from dichtat.core.tracker import Presence
+
+    page, lines = _story_page()
+    texts = _distinct_texts(len(lines))
+    lines = [(texts[i], r) for i, (_, r) in enumerate(lines)]
+    f1, vis1 = _story_view(page, lines, 300)
+    ocr = FakeOcr(vis1)
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db), follow_scroll=True)
+    ocr.frame = f1
+    pipe.scan(f1, ORIGIN)
+    ocr.frame = f1b = f1.copy()
+    pipe.scan(f1b, ORIGIN)
+    before = {r.source_text: r for r in pipe.tracker.regions()}
+    stuck_text = vis1[2][0]
+    stuck = before[stuck_text]
+    pipe._sigs.pop(stuck.region_id)  # không khớp được khi cuộn
+    stuck.rect = stuck.rect.offset(0, 10)  # lệch nửa dòng: chỗ đó không khớp dòng nào
+    monkeypatch.setattr(pipe, "_presence", lambda frame, origin: lambda r: Presence.SAME)
+
+    f2, vis2 = _story_view(page, lines, 360)
+    ocr.lines, ocr.frame = vis2, f2
+    pipe.quick_check(f2, ORIGIN)
+    assert pipe.last_moved and stuck.region_id not in pipe.last_moved
+    pipe.scan(f2, ORIGIN)
+    assert pipe.tracker.get(stuck.region_id) is None
+    # Các vùng dời theo được vẫn giữ nguyên
+    moved = [before[t].region_id for t, _ in vis1[3:]]
+    assert all(pipe.tracker.get(rid) is not None for rid in moved)

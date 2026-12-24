@@ -109,6 +109,10 @@ class ScreenPipeline:
         self._scroll_gray: np.ndarray | None = None
         self._scroll_origin: Rect | None = None
         self._force: list[Rect] = []
+        # Vùng không dời theo được lúc cuộn: lần quét tới OCR lại chỗ đó, và OCR không thấy chữ
+        # của vùng thì bỏ vùng, không hỏi ảnh thu nhỏ (đoạn văn nào thu nhỏ cũng na ná nhau, vùng
+        # cũ được coi là "vẫn còn" rồi nằm đè lên trang đã cuộn đi: laptop 24/12, 7 giây).
+        self._doubt: set[int] = set()
         self.last_moved: list[int] = []
         self.scrolls = 0
 
@@ -118,6 +122,7 @@ class ScreenPipeline:
         self._sigs.clear()
         self._scroll_gray = None
         self._force = []
+        self._doubt.clear()
         self.last_moved = []
         return self.tracker.clear()
 
@@ -145,6 +150,7 @@ class ScreenPipeline:
         # theo trang (bên dưới) nên chỗ đó trông "không đổi" và không bao giờ được đọc lại:
         # laptop 24/12, một đoạn văn nằm đè lên tranh minh hoạ 9 giây trong lúc trang trôi đi.
         recheck: list[Rect] = []
+        doubt: set[int] = set()
         frame_rect = Rect(0, 0, w, h)
         for region in self.tracker.regions():
             old = self._sigs.get(region.region_id)
@@ -152,6 +158,7 @@ class ScreenPipeline:
             if old is None:
                 if (part := local.intersection(frame_rect)) is not None:
                     recheck.append(part)
+                    doubt.add(region.region_id)
                 continue
             target = local.offset(0, dy)
             if target.y < 0 or target.bottom > h:
@@ -159,6 +166,7 @@ class ScreenPipeline:
                     out.append(region.region_id)  # cuộn ra khỏi khung hẳn
                 elif (part := local.intersection(frame_rect)) is not None:
                     recheck.append(part)  # còn một phần trong khung: đọc lại chỗ đó
+                    doubt.add(region.region_id)
                 continue
             here = region_signature(frame, target)
             stay = region_signature(frame, local)
@@ -182,6 +190,7 @@ class ScreenPipeline:
                 # Đứng yên thật (thanh đầu trang) hay không khớp vì ảnh thu nhỏ của đoạn văn nhiều
                 # dòng trông giống dòng bên cạnh: đọc lại cho chắc, chữ đứng yên thì OCR ra y cũ.
                 recheck.append(local)
+                doubt.add(region.region_id)
         gone = self.tracker.remove(out)
         for rid in gone:
             self._sigs.pop(rid, None)
@@ -203,6 +212,7 @@ class ScreenPipeline:
                     self._force.append(Rect(0, 0, w, m))
                 self._prev = shifted
         self._force.extend(recheck)
+        self._doubt |= doubt - set(gone)
         self.last_moved = moved
         return gone
 
@@ -291,9 +301,15 @@ class ScreenPipeline:
         if hidden:
             blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
         screen_areas = [a.offset(origin.x, origin.y) for a in areas]
-        update = self.tracker.update(
-            blocks, scanned_areas=screen_areas, presence=self._presence(frame, origin)
-        )
+        presence = self._presence(frame, origin)
+        if self._doubt:
+            doubt, look = set(self._doubt), presence
+            self._doubt.clear()
+
+            def presence(region: TextRegion) -> Presence:
+                return Presence.GONE if region.region_id in doubt else look(region)
+
+        update = self.tracker.update(blocks, scanned_areas=screen_areas, presence=presence)
         for rid in update.removed:
             self._sigs.pop(rid, None)
         for rid in update.seen:
