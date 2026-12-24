@@ -231,9 +231,12 @@ def _run_once(app: QApplication, settings: Settings, audio: np.ndarray, engine, 
     }
 
 
-def run_dialogue_test(app: QApplication, settings: Settings) -> int:
+def run_dialogue_test(app: QApplication, settings: Settings, light: bool = False) -> int:
+    """light=True: chỉ chạy kiểu mới, Whisper 2 luồng, bản dịch giả (không dùng card đồ
+    họa). Laptop từng màn hình xanh (0x133) khi bài đầy đủ chạy Whisper 4 luồng cùng Ollama."""
     import shutil
     import tempfile
+    from dataclasses import replace
 
     from dichtat.app.self_test import _Report, word_accuracy
     from dichtat.config import data_dir
@@ -250,7 +253,10 @@ def run_dialogue_test(app: QApplication, settings: Settings) -> int:
             return 1
         audio = load_wav_16k(wav)
         r.info(f"Hội thoại {len(DIALOGUE)} câu, dài {audio.size / SAMPLE_RATE:.1f} s")
-        engine = FasterWhisperEngine(model=settings.voice_model)
+        if light:
+            settings = replace(settings, translator="mock")
+            r.info("Bản nhẹ: Whisper 2 luồng, bản dịch giả, chỉ chạy kiểu mới")
+        engine = FasterWhisperEngine(model=settings.voice_model, threads=2 if light else None)
         t0 = time.perf_counter()
         try:
             engine.load()
@@ -260,7 +266,8 @@ def run_dialogue_test(app: QApplication, settings: Settings) -> int:
         r.info(f"Nạp Whisper {settings.voice_model}: {time.perf_counter() - t0:.1f} s")
         expected = " ".join(text for _, text in DIALOGUE)
         results = {}
-        for label, old in (("kiểu cũ", True), ("kiểu mới", False)):
+        runs = (("kiểu mới", False),) if light else (("kiểu cũ", True), ("kiểu mới", False))
+        for label, old in runs:
             r.info(f"--- Lượt {label} ---")
             res = _run_once(app, settings, audio, engine, old)
             if "error" in res:

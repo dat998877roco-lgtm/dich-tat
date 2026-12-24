@@ -1719,6 +1719,11 @@ def main(argv: list[str] | None = None) -> int:
         help="thử nghe hội thoại dài từ tệp (không phát ra loa), so kiểu cũ và kiểu mới",
     )
     ap.add_argument(
+        "--light",
+        action="store_true",
+        help="với --voice-dialogue-test: chỉ kiểu mới, Whisper 2 luồng, không dùng card đồ họa",
+    )
+    ap.add_argument(
         "--clip-test",
         action="store_true",
         help="thử dịch clipboard: một tiến trình khác chép câu mẫu vào clipboard, app dịch",
@@ -1767,7 +1772,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.voice_dialogue_test:
         from dichtat.app.dialogue_test import run_dialogue_test
 
-        return run_dialogue_test(app, settings)
+        return run_dialogue_test(app, settings, light=args.light)
     if args.render_test:
         from dichtat.app.self_test import run_render_test
 
