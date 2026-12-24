@@ -254,7 +254,7 @@ def test_layout_replace_long_word_shrinks_instead_of_spilling_sideways(qapp):
 def test_layout_replace_condenses_long_translation_before_shrinking(qapp):
     """Bản dịch dài hơn tên nút: nén ngang 88% để chữ gần cỡ chữ game hơn, vẫn trong khung;
     chữ vừa sẵn thì không nén."""
-    from PySide6.QtGui import QFont
+    from PySide6.QtGui import QFont, QFontDatabase
 
     from dichtat.render.overlay import (
         CONDENSE_STRETCH,
@@ -263,9 +263,11 @@ def test_layout_replace_condenses_long_translation_before_shrinking(qapp):
         layout_replace,
     )
 
-    base = QFont("DejaVu Sans")
-    # Nút hẹp so với chữ để bề ngang (không phải chiều cao) giới hạn cỡ chữ với mọi phông: máy
-    # Windows không có DejaVu Sans, Qt thay bằng Tahoma hẹp hơn nên nút 330 px không cần nén.
+    # Máy Windows không có DejaVu Sans; Qt offscreen thay bằng Agency FB, phông mà đặt độ rộng 88%
+    # lại làm chữ RỘNG hơn (laptop 25/12: 159 -> 182 px), nên không bao giờ nén. Dùng phông có thật.
+    families = QFontDatabase.families()
+    base = QFont(next((f for f in ("DejaVu Sans", "Segoe UI", "Arial") if f in families), ""))
+    # Nút hẹp so với chữ để bề ngang (không phải chiều cao) giới hạn cỡ chữ với mọi phông.
     button = OverlayItem(300, 300, 240, 34, "Tên của lá bài này là gì?")
     plain = _layout_replace(button, button.text, base, 48)
     lay = layout_replace(button, button.text, base, 48)

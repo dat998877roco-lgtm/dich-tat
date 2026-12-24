@@ -78,6 +78,17 @@ FADED_INK = 0.22
 DIM_FLOOR = 0.12
 DIM_LIGHT_RATIO = 2.0  # nền tụt không ít hơn nét quá chừng này lần: coi là màn tối đi
 DIM_MIN_LIGHT = 12.0
+# Màn tối đi, xét cả màn: so với lần xét trước, phần lớn vùng chữ (ít nhất DIM_STEP_SHARE, tối thiểu
+# DIM_STEP_MIN vùng) cùng tụt một tỉ lệ (chênh nhau trong DIM_STEP_SPREAD lần quanh trung vị) và
+# tỉ lệ đó dưới DIM_STEP_DOWN. Các vùng đó nhớ hệ số tối, ngưỡng ẩn nhân theo. Cần vì độ đậm lúc
+# rõ nhất của từng vùng hay bị đẩy cao (nút được chọn, vệt sáng): vết B 25/12, 'Related Cards' và
+# 'Generate' tụt còn 0,08-0,09 lần lúc rõ nhất dù cả màn chỉ tối còn 0,2-0,27 so với khung trước.
+DIM_STEP_MIN = 3
+DIM_STEP_SHARE = 0.6
+DIM_STEP_SPREAD = 1.4
+DIM_STEP_DOWN = 0.75
+DIM_RECOVER = 0.5  # nét rõ lại tới chừng này lần lúc rõ nhất: hết tối, bỏ hệ số
+DIM_DARK = 0.1  # tối hơn thế (màn gần đen): không còn đọc được, ẩn như thường
 
 
 def _dimmed(ratio: float, light: float | None, peak_light: float | None) -> bool:
@@ -197,6 +208,8 @@ class ScreenPipeline:
         self._low_ncc: dict[int, int] = {}  # vùng -> số lần liền tương quan ảnh thu nhỏ thấp
         # vùng -> (độ đậm nét lớn nhất từng thấy (ink rms), độ sáng nền lúc đó)
         self._peak: dict[int, tuple[float, float | None]] = {}
+        self._last_ink: dict[int, float] = {}  # vùng -> độ đậm nét ở lần xét màn tối trước
+        self._dim: dict[int, float] = {}  # vùng -> hệ số màn tối đi (chưa có: 1)
         self.fade_changed = False  # có vùng vừa chìm hẳn hoặc rõ lại (cần vẽ lại lớp dịch)
         # Dời bản dịch theo khi trang cuộn (đọc web): khung xám thu nhỏ lần trước, các dải mới
         # lộ ra phải OCR ở lần quét tới, id vùng vừa dời ở lần gọi gần nhất.
@@ -224,6 +237,8 @@ class ScreenPipeline:
         self._sigs.clear()
         self._inks.clear()
         self._peak.clear()
+        self._last_ink.clear()
+        self._dim.clear()
         self._scroll_gray = None
         self._force = []
         self._doubt.clear()
@@ -398,6 +413,7 @@ class ScreenPipeline:
         if region is not None and region.faded and same_shape:
             return  # giữ nét lúc còn rõ để so: nét chìm thì mask lẫn cả nền
         self._inks[rid] = sig
+        self._last_ink.pop(rid, None)  # nét mới đo theo thang khác: lần sau mới so được
 
     def _fade(self, region: TextRegion, rms: float, light: float | None = None) -> None:
         """Ghi độ đậm nét hiện tại của vùng: chìm dưới FADED_INK lần lúc rõ nhất thì ẩn bản dịch,
@@ -408,10 +424,58 @@ class ScreenPipeline:
             peak, peak_light = rms, light
             self._peak[region.region_id] = (peak, peak_light)
         ratio = rms / peak if peak > 0 else 1.0
-        faded = ratio < FADED_INK and not _dimmed(ratio, light, peak_light)
+        dim = self._dim.get(region.region_id, 1.0)
+        if dim < 1.0 and ratio >= DIM_RECOVER:
+            self._dim.pop(region.region_id, None)
+            dim = 1.0
+        limit = FADED_INK * (dim if dim >= DIM_DARK else 1.0)
+        faded = ratio < limit and not _dimmed(ratio, light, peak_light)
         if faded != region.faded:
             region.faded = faded
             self.fade_changed = True
+
+    def _screen_dim(self, frame: np.ndarray, origin: Rect) -> None:
+        """Gọi một lần mỗi khung (quét, kiểm tra nhanh), trước mọi lần xét chìm: phần lớn vùng chữ
+        cùng tụt một tỉ lệ so với lần trước là cả màn tối đi (game mở hộp thoại), các vùng đó
+        nhớ hệ số tối (xem DIM_STEP_MIN); cùng sáng lại một tỉ lệ thì bỏ dần hệ số."""
+        steps: list[tuple[int, float]] = []
+        for region in self.tracker.regions():
+            rid = region.region_id
+            ink = self._inks.get(rid)
+            rms = (
+                None
+                if ink is None
+                else ink_rms(ink, frame, region.rect.offset(-origin.x, -origin.y))
+            )
+            if rms is None:
+                self._last_ink.pop(rid, None)
+                continue
+            last = self._last_ink.get(rid)
+            self._last_ink[rid] = rms
+            if last is not None and last > 1e-3:
+                steps.append((rid, rms / last))
+        if len(steps) < DIM_STEP_MIN:
+            return
+        ratios = sorted(step for _, step in steps)
+        mid = ratios[len(ratios) // 2]
+        together = [
+            (rid, step)
+            for rid, step in steps
+            if mid / DIM_STEP_SPREAD <= step <= mid * DIM_STEP_SPREAD
+        ]
+        if len(together) < max(DIM_STEP_MIN, DIM_STEP_SHARE * len(steps)):
+            return
+        if mid <= DIM_STEP_DOWN:
+            for rid, step in together:
+                self._dim[rid] = self._dim.get(rid, 1.0) * step
+        elif mid >= 1.0 / DIM_STEP_DOWN:
+            for rid, step in together:
+                if rid in self._dim:
+                    dim = self._dim[rid] * step
+                    if dim >= 1.0 / DIM_STEP_SPREAD:
+                        self._dim.pop(rid)
+                    else:
+                        self._dim[rid] = dim
 
     def _forget(self, region_ids) -> None:  # noqa: ANN001
         for rid in region_ids:
@@ -419,6 +483,8 @@ class ScreenPipeline:
             self._inks.pop(rid, None)
             self._low_ncc.pop(rid, None)
             self._peak.pop(rid, None)
+            self._last_ink.pop(rid, None)
+            self._dim.pop(rid, None)
 
     def quick_check(
         self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()
@@ -429,6 +495,7 @@ class ScreenPipeline:
 
         `hidden`: phần bị cửa sổ khác che (toạ độ màn hình): vùng chữ chạm vào bị xoá luôn."""
         scrolled_out = self._follow_scroll(frame, origin)
+        self._screen_dim(frame, origin)
         check = self._presence(frame, origin, confirm=LOW_NCC_CONFIRM)
         gone = []
         reread = []
@@ -461,6 +528,7 @@ class ScreenPipeline:
             )
             self._forget(covered)
             hidden_gone += covered
+        self._screen_dim(frame, origin)
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
         )

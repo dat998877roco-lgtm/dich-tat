@@ -236,6 +236,55 @@ def test_whole_screen_dimmed_for_dialog_keeps_translation_but_fading_text_hides_
     assert not faded_after(frame)
 
 
+def test_whole_screen_dim_keeps_label_whose_brightest_moment_was_a_highlight(db):
+    """Vết Master Duel thật B 25/12: hộp 'Deck Reset' làm cả màn tối còn ~0,25 so với khung trước,
+    nhưng 'Related Cards' từng sáng hơn hẳn (nút được chọn) nên chỉ còn 0,08 lần lúc rõ nhất và bị
+    ẩn rồi hiện lại (chớp). Phần lớn vùng cùng tụt một tỉ lệ thì là màn tối đi: giữ cả. Bảng trong
+    mờ đè lên một vùng thì vùng đó vẫn ẩn, kể cả sau khi màn sáng lại."""
+    from dichtat.core.models import TranslationContext
+
+    rows = [Rect(20, 10 + 50 * i, 200, 18) for i in range(4)]
+    rng = np.random.default_rng(3)
+    masks = [
+        (rng.random((-(-r.h // 3), -(-r.w // 3))) < 0.25).repeat(3, 0).repeat(3, 1)[: r.h, : r.w]
+        for r in rows
+    ]
+
+    def screen(inks):
+        frame = np.full((200, 320, 4), 70, np.uint8)
+        for rect, mask, ink in zip(rows, masks, inks, strict=True):
+            frame[rect.y : rect.bottom, rect.x : rect.right, :3][mask] = ink
+        return frame
+
+    names = ["Related Cards", "Generate", "Main Deck", "Extra Deck"]
+    highlighted = screen([250, 200, 200, 200])
+    normal = screen([120, 200, 200, 200])  # nút hết sáng: nét còn ~0,28 lần lúc rõ nhất
+    ocr = FakeOcr(list(zip(names, rows, strict=True)))
+    pipe = ScreenPipeline(ocr, TranslationService(MockTranslator(), db))
+    ocr.frame = highlighted
+    segs = pipe.scan(highlighted, ORIGIN).segments
+    assert len(segs) == 4 and pipe.translate(segs, TranslationContext())
+    ids = {s.text: s.region_id for s in segs}
+
+    def faded_after(img):
+        pipe.quick_check(img, ORIGIN)
+        regions = [pipe.tracker.get(ids[name]) for name in names]
+        assert all(r is not None and r.translated_text == f"[vi] {r.source_text}" for r in regions)
+        return [r.faded for r in regions]
+
+    assert faded_after(normal) == [False] * 4
+    dimmed = normal.copy()
+    dimmed[:, :, :3] = (dimmed[:, :, :3] * 0.25).astype(np.uint8)
+    assert faded_after(dimmed) == [False] * 4
+    assert faded_after(dimmed) == [False] * 4
+    assert faded_after(normal) == [False] * 4
+    panel = normal.copy()
+    y0 = rows[3].y - 4
+    panel[y0:, :, :3] = _under_panel(normal)[y0:, :, :3]
+    assert faded_after(panel) == [False, False, False, True]
+    assert faded_after(normal) == [False] * 4
+
+
 def test_faint_line_under_panel_is_not_grouped_with_panel_text(db):
     frame = text_frame(1)
     ocr = FakeOcr([("Watch a replay", RECT)])
