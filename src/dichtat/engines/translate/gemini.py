@@ -34,6 +34,10 @@ DEFAULT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
 # Model chính hết lượt ngày thì dùng model dự phòng trong khoảng này rồi mới thử lại model chính
 # (một lượt thử mỗi giờ: rẻ, và không kẹt cả ngày nếu Google báo hết lượt chưa chính xác).
 PRIMARY_DAILY_SKIP_S = 3600.0
+# Mốc "model chính hết lượt ngày" dùng chung giữa các bộ dịch trong app (mỗi lần bật một chế
+# độ lại tạo bộ dịch mới: trước 24/12 lần nào cũng gọi thử model đã hết lượt, tốn một lượt chờ
+# và ghi lại cảnh báo). Khoá theo (model, đồng hồ) để bài kiểm thử dùng đồng hồ giả không lẫn.
+_SHARED_SKIP: dict[tuple[str, Any], float] = {}
 THINKING_LEVELS = ("minimal", "low", "medium", "high")
 
 
@@ -126,7 +130,7 @@ class GeminiTranslator:
         self._fallback_timeout_ms = int(max(10.0, fallback_timeout_s) * 1000)
         self._thinking_level = thinking_level
         self._clock = clock
-        self._primary_skip_until = 0.0  # model chính hết lượt ngày: tới lúc này dùng model dự phòng
+        self._skip_key = (model, clock)  # model chính hết lượt ngày: tới mốc này dùng dự phòng
         self.last_usage: dict[str, int] = {}
         if client is None:
             from google import genai
@@ -142,6 +146,10 @@ class GeminiTranslator:
                 api_key=key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000))
             )
         self._client = client
+
+    @property
+    def _primary_skip_until(self) -> float:
+        return _SHARED_SKIP.get(self._skip_key, 0.0)
 
     @property
     def model_id(self) -> str:
@@ -181,7 +189,7 @@ class GeminiTranslator:
             from google.genai import errors
 
             if e.daily_quota and self._fallback and isinstance(e.__cause__, errors.APIError):
-                self._primary_skip_until = self._clock() + PRIMARY_DAILY_SKIP_S
+                _SHARED_SKIP[self._skip_key] = self._clock() + PRIMARY_DAILY_SKIP_S
                 log.warning(
                     "%s hết lượt miễn phí trong ngày, dùng %s trong %.0f phút",
                     self._model,

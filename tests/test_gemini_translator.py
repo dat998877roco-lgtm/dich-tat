@@ -255,6 +255,35 @@ def _daily(model="a"):
     )
 
 
+@pytest.fixture(autouse=True)
+def _fresh_daily_skip():
+    from dichtat.engines.translate import gemini
+
+    gemini._SHARED_SKIP.clear()
+    yield
+    gemini._SHARED_SKIP.clear()
+
+
+def test_daily_quota_switch_is_shared_by_new_translators():
+    """Bật chế độ khác tạo bộ dịch mới: không gọi lại model đã hết lượt ngày."""
+    ok = ok_response({"translations": [{"id": 0, "text": "Xin chào"}, {"id": 1, "text": "Nhận"}]})
+    now = [100.0]
+
+    def clock():
+        return now[0]
+
+    m = SequenceModels([_daily(), ok, ok])
+    first = GeminiTranslator(
+        client=SimpleNamespace(models=m), model="a", fallback_model="b", clock=clock
+    )
+    first.translate(SEGS, CTX)
+    second = GeminiTranslator(
+        client=SimpleNamespace(models=m), model="a", fallback_model="b", clock=clock
+    )
+    second.translate(SEGS, CTX)
+    assert m.models == ["a", "b", "b"]
+
+
 def test_daily_quota_switches_to_fallback_model_for_an_hour():
     ok = ok_response({"translations": [{"id": 0, "text": "Xin chào"}, {"id": 1, "text": "Nhận"}]})
     now = [100.0]
