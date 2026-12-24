@@ -321,3 +321,50 @@ def test_read_comic_returns_bubble_room_as_block_rect():
     line = OcrLine("你好", Rect(175, 160, 50, 20), 0.99, "zh")
     blocks = read_comic(image, [box], lambda img: [line] if img.shape[0] == 300 else [], "zh")
     assert [(b.text, b.rect) for b in blocks] == [("你好", Rect(128, 122, 144, 115))]
+
+
+def test_weak_boxes_come_back_marked_and_never_replace_strong_ones():
+    labels = np.array([1, 2, 1, 0, 2])
+    boxes = np.array(
+        [
+            [10, 10, 110, 60],  # chắc
+            [300, 20, 380, 50],  # chữ tượng thanh, điểm thấp: yếu
+            [12, 12, 108, 58],  # trùng khung chắc: bỏ
+            [0, 100, 200, 200],  # bong bóng điểm thấp: bỏ
+            [300, 200, 380, 250],  # quá thấp: bỏ
+        ],
+        np.float32,
+    )
+    scores = np.array([0.95, 0.3, 0.25, 0.2, 0.05], np.float32)
+    out = boxes_from_output(labels, boxes, scores, 400, 300, weak_score=0.15)
+    assert [(b.rect, b.weak, b.in_bubble) for b in out] == [
+        (Rect(10, 10, 100, 50), False, True),
+        (Rect(300, 20, 80, 30), True, False),
+    ]
+
+
+def test_sure_line_in_a_weak_box_is_kept_without_reading_again():
+    """Chữ tượng thanh ngoài bong bóng: bộ dò chấm điểm thấp, nhưng lượt OCR cả màn hình đã đọc
+    chắc thì giữ. Dòng đọc không chắc, chữ Latin và chữ ngoài mọi khung vẫn bỏ."""
+    lines = [
+        line("你好", 100, 100, 60),
+        line("咔嗒", 300, 40, 50),
+        line("鸣嗡", 300, 120, 50, conf=0.6),
+        line("Top 10", 300, 200, 50),
+        line("首页", 0, 0, 40),
+    ]
+    calls = []
+
+    def recognize(img):
+        calls.append(img.shape)
+        return lines
+
+    weak = [ComicBox(Rect(295, y, 60, 30), 0.3, False, weak=True) for y in (35, 115, 195)]
+    image = np.zeros((300, 400, 4), np.uint8)
+    blocks = read_comic(image, [box(90, 95, 80, 30), *weak], recognize, "zh")
+    assert [b.text for b in blocks] == ["咔嗒", "你好"]
+    assert len(calls) == 1
+    assert read_comic(image, weak, recognize, "zh") == []  # không có lời thoại nào: không OCR
+    assert len(calls) == 1
+    english = read_comic(image, [box(90, 95, 80, 30), *weak], recognize, "en")
+    assert [b.text for b in english] == ["你好"]  # chỉ tiếng Trung dùng khung yếu

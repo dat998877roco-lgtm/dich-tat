@@ -21,6 +21,10 @@ ZOOM = 2.0
 MIN_CONFIDENCE = 0.9
 MARGIN = 8  # dòng có tâm nằm trong vùng nới chừng này điểm ảnh thì thuộc vùng
 CROP_PAD = 10
+WEAK_CONFIDENCE = 0.8  # dòng trong khung `weak` phải đọc chắc chừng này mới giữ
+# Đo 25/12/2026 trên Pepper&Carrot: tiếng Trung thêm 8 khối đều đọc đúng (190 thành 200 khối).
+# Tiếng Hàn không thêm được gì; tiếng Nhật, Anh nhặt mẩu chữ vụn nhiều hơn chữ đúng: không dùng.
+WEAK_LANGS = ("zh",)
 NO_SPACE_LANGS = ("zh", "ja")
 
 # Bộ đọc cả một lời thoại: (ảnh, vùng) -> (chữ đúng thứ tự, các dòng theo toạ độ ảnh), None khi
@@ -36,6 +40,7 @@ class ComicBox:
     score: float
     in_bubble: bool
     bubble: Rect | None = None  # khung bong bóng chứa lời thoại (nếu bộ dò thấy)
+    weak: bool = False  # bộ dò không chắc: chỉ giữ dòng OCR đã đọc chắc nằm trong khung
 
 
 # Phần trong bong bóng thoại dùng để vẽ bản dịch: hình chữ nhật lớn nhất nằm trong một hình elip
@@ -111,6 +116,15 @@ def _inside(line: OcrLine, rect: Rect, margin: int) -> bool:
     )
 
 
+def _sure(line: OcrLine, rect: Rect) -> bool:
+    """Dòng OCR đủ chắc để giữ dù bộ dò không chắc: tin cậy cao, nằm phần lớn trong khung, và có
+    chữ Hán (bỏ số trang, tên trang web chữ Latin)."""
+    both = line.rect.intersection(rect)
+    if line.confidence < WEAK_CONFIDENCE or both is None or both.area <= 0.5 * line.rect.area:
+        return False
+    return any(ord(ch) > 0x2E80 and ch.isalpha() for ch in line.text)
+
+
 def read_comic(
     image: np.ndarray,
     boxes: Sequence[ComicBox],
@@ -121,11 +135,15 @@ def read_comic(
     read_box: BoxReader | None = None,
 ) -> list[TextBlock]:
     """Đọc các lời thoại trên `image` (toạ độ ảnh). `recognize(ảnh)` trả các dòng theo toạ độ
-    của ảnh đưa vào. Chữ nằm ngoài mọi vùng (thanh trang web, menu) không có trong kết quả.
+    của ảnh đưa vào. Chữ nằm ngoài mọi vùng (thanh trang web, menu) không có trong kết quả. Vùng
+    `weak` không được đọc riêng, chỉ giữ dòng OCR đọc chắc nằm trong nó (chữ tượng thanh).
 
     `read_box(ảnh, vùng)`: bộ đọc thẳng cả một lời thoại (engines/ocr/manga_ocr.py cho truyện
     Nhật), trả chữ đã đúng thứ tự và các dòng theo toạ độ `image`, None khi không đọc được. Có bộ
     này thì không OCR cả màn hình nữa: `recognize` chỉ đọc lại những vùng nó trả None."""
+    use_weak = (lang or "").split("-")[0].lower() in WEAK_LANGS
+    weak = [b for b in boxes if b.weak and use_weak]
+    boxes = [b for b in boxes if not b.weak]
     if not boxes:
         return []
     h, w = image.shape[:2]
@@ -172,6 +190,16 @@ def read_comic(
             continue
         text = join_vertical(mine) if is_vertical(mine) else join_horizontal(mine, sep)
         if text.strip():
+            out.append(TextBlock(tuple(mine), drawing_room(box), text, mine[0].lang))
+    # Chữ tượng thanh ngoài bong bóng: lượt OCR cả màn hình ở trên đã đọc rồi, chỉ cần giữ lại.
+    for box in weak:
+        mine = []
+        for i, ln in enumerate(everything):
+            if i not in taken and _sure(ln, box.rect):
+                taken.add(i)
+                mine.append(ln)
+        if mine:
+            text = join_vertical(mine) if is_vertical(mine) else join_horizontal(mine, sep)
             out.append(TextBlock(tuple(mine), drawing_room(box), text, mine[0].lang))
     out.sort(key=lambda b: (b.rect.y, b.rect.x))
     return out

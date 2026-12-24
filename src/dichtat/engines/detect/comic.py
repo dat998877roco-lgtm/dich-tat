@@ -44,6 +44,10 @@ MODEL_SHA256 = "065744e91c0594ad8663aa8b870ce3fb27222942eded5a3cc388ce23421bd195
 MODEL_SIZE_MB = 168
 INPUT_SIZE = 640  # cỡ model học; thử 960 thì chậm gấp đôi và sót gần hết chữ
 MIN_SCORE = 0.45
+# Khung chữ điểm thấp hơn MIN_SCORE nhưng từ chừng này trở lên: một phần chữ tượng thanh vẽ ngoài
+# bong bóng rơi vào đây, lẫn với nhiều khung báo nhầm. Chỉ dùng để giữ lại dòng OCR đã đọc chắc
+# (read_comic), không tự thành một lời thoại.
+WEAK_SCORE = 0.15
 RETRY_S = 120.0  # tải lỗi: thử lại sau chừng này giây (không tải dồn dập khi mất mạng)
 _CHUNK = 1 << 20
 
@@ -119,7 +123,8 @@ class ComicTextDetector:
                     "orig_target_sizes": np.array([[w, h]], np.int64),
                 },
             )
-        return boxes_from_output(labels[0], boxes[0], scores[0], w, h, min_score)
+        weak_score = min(WEAK_SCORE, min_score)
+        return boxes_from_output(labels[0], boxes[0], scores[0], w, h, min_score, weak_score)
 
 
 def boxes_from_output(
@@ -129,16 +134,22 @@ def boxes_from_output(
     width: int,
     height: int,
     min_score: float = MIN_SCORE,
+    weak_score: float | None = None,
 ) -> list[ComicBox]:
     """Đầu ra model -> khung chữ: cắt vào khung ảnh, bỏ điểm thấp và khung trùng phần lớn với
     khung điểm cao hơn. Bong bóng (nhãn 0) không phải chữ, chỉ để biết chỗ đặt bản dịch: mỗi lời
-    thoại trong bong bóng (nhãn 1) nhận bong bóng nhỏ nhất chứa tâm của nó."""
+    thoại trong bong bóng (nhãn 1) nhận bong bóng nhỏ nhất chứa tâm của nó. Khung chữ có điểm từ
+    `weak_score` tới dưới `min_score` được trả về với `weak=True`."""
+    floor = min_score if weak_score is None else min(weak_score, min_score)
     out: list[ComicBox] = []
     bubbles: list[Rect] = []
     for i in np.argsort(-scores):
         score, label = float(scores[i]), int(labels[i])
-        if score < min_score:
+        if score < floor:
             break
+        weak = score < min_score
+        if weak and label == 0:
+            continue
         x0, y0, x1, y1 = (float(v) for v in boxes[i])
         x0, y0 = max(0.0, x0), max(0.0, y0)
         x1, y1 = min(float(width), x1), min(float(height), y1)
@@ -150,7 +161,7 @@ def boxes_from_output(
             continue
         if any(_inter(rect, k.rect) > 0.6 * min(rect.area, k.rect.area) for k in out):
             continue
-        out.append(ComicBox(rect, score, label == 1))
+        out.append(ComicBox(rect, score, label == 1 and not weak, weak=weak))
     return [
         replace(box, bubble=_bubble_of(box.rect, bubbles)) if box.in_bubble else box for box in out
     ]
