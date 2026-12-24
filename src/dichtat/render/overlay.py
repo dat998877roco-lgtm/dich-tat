@@ -13,7 +13,7 @@ Chưa xác minh: click xuyên qua bằng tay, toạ độ trên 2 màn hình kh�
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 import numpy as np
@@ -50,6 +50,16 @@ class OverlayItem:
     fg: tuple[int, int, int] = (255, 255, 255)
     # nền dựng lại từ ảnh gốc (RGB uint8, pixel vật lý), vẽ giãn vừa khung; None = màu trơn
     bg_image: np.ndarray | None = field(default=None, compare=False, repr=False)
+    # (x, y, w, h) chỗ đặt chữ khi che chữ gốc nếu hẹp hơn khung (lòng bong bóng tròn); None: khung
+    text_box: tuple[float, float, float, float] | None = None
+
+
+def text_item(item: OverlayItem) -> OverlayItem:
+    """Khung để bố cục chữ: chỗ đặt chữ riêng nếu có, không thì chính khung che."""
+    if item.text_box is None:
+        return item
+    x, y, w, h = item.text_box
+    return replace(item, x=x, y=y, w=w, h=h, text_box=None)
 
 
 BG_SOLID = "solid"  # nền màu trơn lấy từ viền quanh chữ
@@ -251,6 +261,7 @@ def layout_replace_all(
     mép trái hoặc cùng tâm) hoặc thẳng hàng (các tab) được hạ về cỡ trung vị của nhóm nếu to
     hơn; nhãn nhỏ hơn giữ cỡ của nó (không phóng to để khỏi tràn).
     """
+    items = [text_item(it) for it in items]  # bố cục theo chỗ đặt chữ (lòng bong bóng)
     lays: list[ReplaceLayout | None] = [
         layout_replace(it, it.text, base, max_px) if it.text else None for it in items
     ]
@@ -446,7 +457,9 @@ class OverlayWindow(QWidget):
             text = item.text if self.mode is DisplayMode.REPLACE else keep_last_words(item.text)
             item_flags = flags
             if self.mode is DisplayMode.REPLACE:
-                lay = lays[idx] or layout_replace(item, text, self.base_font, self.max_font_px)
+                lay = lays[idx] or layout_replace(
+                    text_item(item), text, self.base_font, self.max_font_px
+                )
                 font, box, text, item_flags = lay.font, lay.box, lay.text, lay.flags
                 text_rect = lay.text_rect
             else:

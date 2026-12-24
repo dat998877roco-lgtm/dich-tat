@@ -51,6 +51,7 @@ from dichtat.render.style import (
     background_patch,
     border_color,
     bubble_patch,
+    bubble_room,
     flat_fill,
     text_color,
 )
@@ -544,6 +545,8 @@ class RegionView:
     fg: tuple[int, int, int]
     bg_patch: np.ndarray | None = field(default=None, compare=False)
     pad: int = 0  # nới khung che ra mỗi phía bấy nhiêu pixel vật lý (bg_patch đã tính cả phần nới)
+    # chỗ đặt chữ nếu hẹp hơn khung che (lòng bong bóng tròn, pixel vật lý trên màn hình)
+    text_rect: Rect | None = None
 
 
 def cover_pad(h: int) -> int:
@@ -802,19 +805,23 @@ class WindowScanner(QObject):
             key = (r.version, rect, origin)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
-                bg, fg, patch = cached[1]
+                bg, fg, patch, room = cached[1]
             else:
                 local = rect.offset(-origin.x, -origin.y)
                 fill = flat_fill(frame, local, pad) if self._comic_on else None
+                room = None
                 if fill is not None:  # lòng bong bóng thoại: nền trơn, không dựng từ viền
-                    # Chỉ tô trong lòng bong bóng; viền và tranh ở góc khung giữ nguyên.
+                    # Chỉ tô trong lòng bong bóng; viền và tranh ở góc khung giữ nguyên. Chữ đặt
+                    # trong phần nằm trọn trong lòng bong bóng, không tràn lên tranh.
                     bg, patch = fill, bubble_patch(frame, local, fill, pad)
+                    inner = bubble_room(frame, local, fill, pad)
+                    room = None if inner is None else inner.offset(origin.x, origin.y)
                 else:
                     bg = border_color(frame, local)
                     patch = background_patch(frame, local, inflate=pad)
                 fg = text_color(frame, local, bg)
-            keep[r.region_id] = (key, (bg, fg, patch))
-            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad))
+            keep[r.region_id] = (key, (bg, fg, patch, room))
+            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room))
         self._looks = keep
         return drop_overlapping(out)
 

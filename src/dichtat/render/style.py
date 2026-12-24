@@ -170,16 +170,11 @@ BUBBLE_LOOK = 0.15
 HOLE_MAX = 0.6
 
 
-def bubble_patch(
-    frame: np.ndarray, rect: Rect, fill: tuple[int, int, int], inflate: int = 0
-) -> np.ndarray | None:
-    """Ảnh nền RGB (h, w, 3) cho khung `rect` nới `inflate` px (cùng cỡ background_patch) trong
-    bong bóng thoại: lòng bong bóng và nét chữ gốc nằm trong lòng tô màu trơn `fill` (R, G, B);
-    viền bong bóng và tranh bên ngoài giữ nguyên ảnh gốc.
-
-    Tô cả khung một màu thì góc khung lòi ra ngoài bong bóng tròn, bong bóng gai thành hình chữ
-    nhật trắng (laptop 25/12, truyện Hàn). Nét chữ là những mảng khác màu lòng bong bóng bị lòng
-    bong bóng bao kín (không chạm mép vùng nhìn); viền và tranh ngoài thì chạm mép."""
+def _bubble_paint(
+    frame: np.ndarray, rect: Rect, fill: tuple[int, int, int], inflate: int
+) -> tuple[Rect, np.ndarray] | None:
+    """Khung `rect` nới `inflate` px (cắt theo khung hình) và mặt nạ các điểm trong đó thuộc lòng
+    bong bóng màu `fill` (R, G, B) hoặc là nét chữ bị lòng bong bóng bao kín."""
     h, w = frame.shape[:2]
     x0, y0 = max(0, rect.x - inflate), max(0, rect.y - inflate)
     x1, y1 = min(w, rect.right + inflate), min(h, rect.bottom + inflate)
@@ -201,9 +196,72 @@ def bubble_patch(
         strokes[label] = not (bw > HOLE_MAX * lw and bh > HOLE_MAX * lh)
     strokes[touching] = False
     paint = inside | strokes[labels]
-    patch = frame[y0:y1, x0:x1, 2::-1].copy()  # BGR(A) -> RGB
-    patch[paint[y0 - ly0 : y1 - ly0, x0 - lx0 : x1 - lx0]] = fill
+    return Rect(x0, y0, x1 - x0, y1 - y0), paint[y0 - ly0 : y1 - ly0, x0 - lx0 : x1 - lx0]
+
+
+def bubble_patch(
+    frame: np.ndarray, rect: Rect, fill: tuple[int, int, int], inflate: int = 0
+) -> np.ndarray | None:
+    """Ảnh nền RGB (h, w, 3) cho khung `rect` nới `inflate` px (cùng cỡ background_patch) trong
+    bong bóng thoại: lòng bong bóng và nét chữ gốc nằm trong lòng tô màu trơn `fill` (R, G, B);
+    viền bong bóng và tranh bên ngoài giữ nguyên ảnh gốc.
+
+    Tô cả khung một màu thì góc khung lòi ra ngoài bong bóng tròn, bong bóng gai thành hình chữ
+    nhật trắng (laptop 25/12, truyện Hàn). Nét chữ là những mảng khác màu lòng bong bóng bị lòng
+    bong bóng bao kín (không chạm mép vùng nhìn); viền và tranh ngoài thì chạm mép."""
+    found = _bubble_paint(frame, rect, fill, inflate)
+    if found is None:
+        return None
+    box, paint = found
+    patch = frame[box.y : box.bottom, box.x : box.right, 2::-1].copy()  # BGR(A) -> RGB
+    patch[paint] = fill
     return patch
+
+
+# bubble_room: chỗ đặt chữ trong lòng bong bóng nhỏ hơn khung vẽ quá mức này thì thôi, dùng khung.
+ROOM_MIN = 0.35
+
+
+def bubble_room(
+    frame: np.ndarray, rect: Rect, fill: tuple[int, int, int], inflate: int = 0
+) -> Rect | None:
+    """Hình chữ nhật lớn nhất nằm trọn trong lòng bong bóng, đối xứng quanh tâm khung (toạ độ
+    khung hình), để bản dịch không tràn ra ngoài bong bóng đè lên tranh. None khi tâm khung không
+    nằm trong lòng bong bóng, hoặc chỗ tìm được quá nhỏ (dùng cả khung như cũ).
+
+    Laptop 25/12, truyện Hàn: hết nền trắng hình chữ nhật thì dòng cuối của bản dịch dài nằm thẳng
+    lên tranh ngoài bong bóng ('đến địa điểm / thi đấu à?' đè lên bàn tay)."""
+    found = _bubble_paint(frame, rect, fill, inflate)
+    if found is None:
+        return None
+    box, paint = found
+    ph, pw = paint.shape
+    cy, cx = ph // 2, pw // 2
+    if not paint[cy, cx]:
+        return None
+    # Mỗi hàng: nửa bề ngang lớn nhất quanh cx còn nằm trọn trong lòng bong bóng.
+    reach = np.zeros(ph, np.int64)
+    for y in range(ph):
+        row = paint[y]
+        if not row[cx]:
+            continue
+        left = np.flatnonzero(~row[:cx])
+        right = np.flatnonzero(~row[cx:])
+        reach[y] = min(
+            cx - (left[-1] + 1) if left.size else cx, right[0] if right.size else pw - cx
+        )
+    best, best_hh, best_hw = 0, 0, 0
+    hw = int(reach[cy])
+    for hh in range(min(cy, ph - 1 - cy) + 1):
+        hw = min(hw, int(reach[cy - hh]), int(reach[cy + hh]))
+        if hw <= 0:
+            break
+        area = (2 * hh + 1) * (2 * hw)
+        if area > best:
+            best, best_hh, best_hw = area, hh, hw
+    if best < ROOM_MIN * ph * pw:
+        return None
+    return Rect(box.x + cx - best_hw, box.y + cy - best_hh, 2 * best_hw, 2 * best_hh + 1)
 
 
 def mean_rgb(patch: np.ndarray) -> tuple[int, int, int]:

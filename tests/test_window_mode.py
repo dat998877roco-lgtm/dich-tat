@@ -1135,6 +1135,10 @@ def test_comic_mode_uses_flat_bubble_fill_instead_of_rebuilt_patch(qapp):
         # Chỉ lòng bong bóng tô màu trơn (viền, tranh ở góc khung giữ nguyên).
         expected = bubble_patch(frame, local, bubble.bg, bubble.pad)
         assert bubble.bg_patch is not None and np.array_equal(bubble.bg_patch, expected)
+        from dichtat.render.style import bubble_room
+
+        room = bubble_room(frame, local, bubble.bg, bubble.pad)
+        assert bubble.text_rect == (None if room is None else room.offset(origin.x, origin.y))
     finally:
         scanner.stop()
 

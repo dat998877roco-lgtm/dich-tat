@@ -281,3 +281,21 @@ def test_layout_replace_condenses_long_translation_before_shrinking(qapp):
     narrow_base = QFont(base)
     narrow_base.setStretch(75)  # phông đã đặt độ rộng riêng: không đổi
     assert layout_replace(button, button.text, narrow_base, 48).font.stretch() == 75
+
+
+def test_layout_uses_text_box_inside_round_bubble(qapp):
+    """Truyện tranh: nền che cả khung vẽ, nhưng chữ dịch chỉ đặt trong chỗ nằm trọn trong lòng bong
+    bóng (laptop 25/12: dòng cuối nằm đè lên tranh ngoài bong bóng)."""
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, layout_replace_all, text_item
+
+    base = QFont("DejaVu Sans")
+    text = "Cậu sẽ đưa tớ đến địa điểm thi đấu à?"
+    item = OverlayItem(100, 100, 200, 140, text, text_box=(130, 125, 140, 90))
+    (lay,) = layout_replace_all([item], base, 48)
+    inner = text_item(item)
+    assert (inner.x, inner.y, inner.w, inner.h) == (130, 125, 140, 90) and inner.text == text
+    assert _inside(inner, lay)
+    plain = OverlayItem(100, 100, 200, 140, text)
+    assert text_item(plain) is plain and _inside(plain, layout_replace_all([plain], base, 48)[0])

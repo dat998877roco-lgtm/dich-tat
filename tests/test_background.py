@@ -178,3 +178,14 @@ def test_bubble_patch_fills_only_inside_round_bubble():
     ]
     assert ring and all(at(x, y) == (0, 0, 0) for x, y in ring)
     assert bubble_patch(frame, Rect(900, 900, 10, 10), fill) is None
+    # Chỗ đặt chữ: nằm trọn trong lòng bong bóng (bốn góc trong elip), vẫn rộng hơn chữ gốc.
+    from dichtat.render.style import bubble_room
+
+    room = bubble_room(frame, rect, fill, pad)
+    assert room is not None and room.w > text.w and room.area >= 0.4 * rect.area
+    inside = frame[room.y : room.bottom, room.x : room.right, :3]
+    assert not (inside == (40, 90, 160)).all(axis=2).any()  # không chạm tranh ngoài bong bóng
+    assert not (inside == (0, 0, 0)).all(axis=2).any()  # không chạm viền
+    assert room.x <= 200 <= room.right and room.y <= 140 <= room.bottom
+    # Không phải bong bóng (tâm khung không có màu nền đó): None.
+    assert bubble_room(frame, Rect(0, 0, 40, 30), fill) is None

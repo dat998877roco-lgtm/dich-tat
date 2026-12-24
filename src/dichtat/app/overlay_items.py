@@ -68,6 +68,12 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
         extra = 0 if grow else PAD
         x0, y0 = screen.to_logical(r.rect.x - grow, r.rect.y - grow)
         x1, y1 = screen.to_logical(r.rect.right + grow, r.rect.bottom + grow)
+        room = getattr(r, "text_rect", None)  # chỗ đặt chữ trong lòng bong bóng (vật lý)
+        text_box = None
+        if room is not None:
+            tx0, ty0 = screen.to_logical(room.x, room.y)
+            tx1, ty1 = screen.to_logical(room.right, room.bottom)
+            text_box = (tx0 - screen.logical.x, ty0 - screen.logical.y, tx1 - tx0, ty1 - ty0)
         items.append(
             OverlayItem(
                 x=x0 - screen.logical.x - extra,
@@ -78,6 +84,7 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
                 bg=r.bg,
                 fg=r.fg,
                 bg_image=getattr(r, "bg_patch", None),
+                text_box=text_box,
             )
         )
     return items
