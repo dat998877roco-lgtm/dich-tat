@@ -48,6 +48,7 @@ class Settings:
     local_fallback: bool = True  # Gemini hết lượt/mất mạng: dịch bằng model trên máy (Ollama)
     ollama_model: str = "gemma4:e2b"
     ollama_url: str = "http://127.0.0.1:11434"
+    ollama_threads: int = 2  # số luồng CPU cho Ollama; -1: để Ollama tự chọn (tốn CPU gấp đôi)
     auto_translate: bool = True
     # cách nghe: "whisper" (thu tiếng loa, Whisper trên máy) | "livecaptions" (Live Captions Win 11)
     voice_source: str = "whisper"

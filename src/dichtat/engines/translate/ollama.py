@@ -32,6 +32,11 @@ DEFAULT_URL = "http://127.0.0.1:11434"
 # Đo trên laptop RTX 3050 4 GB (23/12/2026): gemma4:e2b chạy 100% GPU, 0,9-1,7 s mỗi lượt,
 # không sai nghĩa; qwen3.5:4b không vừa card, 2-4 s, dịch sai 1 câu.
 DEFAULT_MODEL = "gemma4:e2b"
+# Số luồng CPU Ollama dùng khi dịch. Mặc định của Ollama trên laptop (i5-11300H) làm llama-server
+# chiếm ~49% CPU cả máy dù model chạy trên card đồ họa; 2 luồng còn 24% CPU, chậm hơn ~1/3
+# (41 -> 30 token/s, đo 24/12). Đổi số này làm Ollama nạp lại model (10-20 s), nên mọi lượt gọi
+# phải dùng cùng một số. None: để Ollama tự chọn.
+DEFAULT_THREADS = 2
 
 
 class OllamaTranslator:
@@ -41,10 +46,14 @@ class OllamaTranslator:
         base_url: str = DEFAULT_URL,
         timeout_s: float = 60.0,
         keep_alive: str = "30m",
+        num_thread: int | None = DEFAULT_THREADS,
     ) -> None:
         if not model.strip():
             raise ValueError("Chưa đặt tên model Ollama")
         self._model = model.strip()
+        self._options: dict = {"temperature": 0}
+        if num_thread is not None and 0 < num_thread <= 64:
+            self._options["num_thread"] = int(num_thread)
         self._url = base_url.rstrip("/")
         self._timeout = timeout_s
         self._keep_alive = keep_alive
@@ -111,7 +120,7 @@ class OllamaTranslator:
             "stream": False,
             "think": False,  # model có chế độ suy nghĩ: tắt để dịch nhanh
             "keep_alive": self._keep_alive,
-            "options": {"temperature": 0},
+            "options": dict(self._options),
         }
         t0 = time.perf_counter()
         data = self._post("/api/chat", body)

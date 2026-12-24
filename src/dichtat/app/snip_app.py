@@ -225,7 +225,11 @@ def build_translator(name: str, settings: Settings) -> Translator:
     from dichtat.engines.translate.ollama import FallbackTranslator, OllamaTranslator
 
     def local() -> OllamaTranslator:
-        return OllamaTranslator(model=settings.ollama_model, base_url=settings.ollama_url)
+        return OllamaTranslator(
+            model=settings.ollama_model,
+            base_url=settings.ollama_url,
+            num_thread=settings.ollama_threads,
+        )
 
     if name == "ollama":
         return local()

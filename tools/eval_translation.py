@@ -407,7 +407,11 @@ def make_translator(settings):  # noqa: ANN001, ANN201
         from dichtat.engines.translate.ollama import OllamaTranslator
 
         # Bộ dịch trên máy: app dùng khi Gemini hết lượt, bận hoặc mất mạng.
-        return OllamaTranslator(model=settings.ollama_model, base_url=settings.ollama_url)
+        return OllamaTranslator(
+            model=settings.ollama_model,
+            base_url=settings.ollama_url,
+            num_thread=settings.ollama_threads,
+        )
     from dichtat.engines.translate.gemini import GeminiTranslator
 
     # Chỉ model chính: model dự phòng hay bộ dịch trên máy sẽ làm lẫn kết quả chấm.

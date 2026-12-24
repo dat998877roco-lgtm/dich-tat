@@ -89,7 +89,7 @@ def test_translate_ok_and_request_shape(ollama):
     assert path == "/api/chat"
     assert body["model"] == "qwen-test" and body["stream"] is False and body["think"] is False
     assert body["format"]["required"] == ["translations"]
-    assert body["options"]["temperature"] == 0
+    assert body["options"] == {"temperature": 0, "num_thread": 2}
     assert body["messages"][0]["role"] == "system" and "JSON" in body["messages"][0]["content"]
     assert "鍛冶屋" in body["messages"][1]["content"]
     assert tr.translate([], CTX) == {}
@@ -333,3 +333,25 @@ def test_fallback_skip_grows_with_consecutive_failures():
     now[0] += 1
     tr.translate(SEGS[:1], CTX)
     assert tr._skip_until - now[0] == 30
+
+
+def test_thread_count_is_fixed_for_every_call_or_left_to_ollama(ollama):
+    """Đổi num_thread giữa các lượt làm Ollama nạp lại model 10-20 s: mọi lượt phải cùng một số."""
+    ollama.reply = (200, chat_reply([{"id": 0, "text": "Thợ rèn"}]), 0)
+    tr = OllamaTranslator(model="m", base_url=ollama.url, num_thread=3)
+    tr.translate(SEGS[:1], CTX)
+    tr.translate(SEGS[:1], CTX)
+    assert [b["options"]["num_thread"] for _, b in ollama.requests] == [3, 3]
+    OllamaTranslator(model="m", base_url=ollama.url, num_thread=None).translate(SEGS[:1], CTX)
+    assert ollama.requests[-1][1]["options"] == {"temperature": 0}
+
+
+def test_app_passes_thread_setting_to_ollama():
+    from dichtat.app.settings import Settings
+    from dichtat.app.snip_app import build_translator
+
+    assert build_translator("ollama", Settings())._options["num_thread"] == 2
+    for auto in (-1, 0, 1000):
+        assert (
+            "num_thread" not in build_translator("ollama", Settings(ollama_threads=auto))._options
+        )
