@@ -27,6 +27,8 @@ hiddenimports += ["rapidocr.inference_engine.base"]
 # Dịch giọng nói: faster-whisper (model Silero VAD .onnx đi kèm gói), CTranslate2 (DLL chạy
 # Whisper), PyAudioWPatch (thu tiếng loa). Model Whisper không đóng gói: tải khi bật lần đầu.
 datas += collect_data_files("faster_whisper")
+# Bảng chữ phồn thể sang giản thể cho bản nháp tiếng Trung (HachimiMT), đọc cạnh hachimi_mt.py.
+datas += [(str(SRC / "dichtat/engines/translate/phon_gian.txt"), "dichtat/engines/translate")]
 
 # Windows OCR (winrt), chụp cửa sổ (windows_capture), thu tiếng loa (pyaudiowpatch),
 # CTranslate2: có thư viện gốc .pyd/.dll.

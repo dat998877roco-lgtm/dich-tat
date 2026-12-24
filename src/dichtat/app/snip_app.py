@@ -905,19 +905,35 @@ class SnipController(QObject):
 
     def _draft_translator(self, lang: str) -> Translator | None:
         """Bộ dịch nháp khi đọc trang (gọi từ luồng dịch nháp của bộ quét). None khi tắt trong
-        Cài đặt, tiếng chưa có model (Trung phồn thể: model đọc sai nghĩa), hoặc bộ dịch giả."""
+        Cài đặt, tiếng chưa có model, hoặc bộ dịch giả.
+
+        Tiếng Trung (giản thể và phồn thể, đổi sang giản thể trước): HachimiMT dịch thẳng sang
+        tiếng Việt, ít sai nghĩa hơn hẳn đường Firefox qua tiếng Anh (thread nghiên cứu 25/12: 5 so
+        với 21 trên 60 lời thoại truyện); tải lỗi thì giản thể lùi về Firefox."""
         from dichtat.engines.translate.firefox_mt import SOURCE_LANGS, FirefoxDraftTranslator
+        from dichtat.engines.translate.hachimi_mt import (
+            FallbackDraftTranslator,
+            HachimiDraftTranslator,
+        )
 
         s = self.settings
         if not s.fast_draft or s.translator == "mock":
             return None
         code = (lang or "").lower()
         source = code.split("-")[0]
-        if code == "zh-tw" or source not in SOURCE_LANGS:
+        key = "zh-tw" if code == "zh-tw" else source
+        draft = self._drafts.get(key)
+        if draft is not None:
+            return draft
+        if source == "zh":
+            # Phồn thể: model Firefox Trung-Anh đọc sai nghĩa, không dùng làm đường lùi.
+            fallback = None if key == "zh-tw" else lambda: FirefoxDraftTranslator(source="zh")
+            draft = FallbackDraftTranslator(HachimiDraftTranslator(), fallback)
+        elif source in SOURCE_LANGS:
+            draft = FirefoxDraftTranslator(source=source)
+        else:
             return None
-        draft = self._drafts.get(source)
-        if draft is None:
-            draft = self._drafts[source] = FirefoxDraftTranslator(source=source)
+        self._drafts[key] = draft
         return draft
 
     def _comic_detector(self):  # noqa: ANN202 - gọi từ luồng quét

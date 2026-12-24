@@ -719,7 +719,10 @@ def test_draft_translator_per_source_language_with_a_real_translator(qapp):
         assert d is not None and c._draft_translator("en-US") is d  # nạp model một lần
         ja = c._draft_translator("ja")  # Nhật, Trung giản thể, Hàn: qua tiếng Anh
         assert ja is not None and ja is not d and ja.model_id == "firefox-ja-en-vi"
-        assert c._draft_translator("zh-tw") is None  # phồn thể: model đọc sai nghĩa
+        # Trung giản thể và phồn thể: HachimiMT dịch thẳng (phồn thể đổi sang giản thể trước).
+        zh, tw = c._draft_translator("zh"), c._draft_translator("zh-tw")
+        assert zh is not None and zh.model_id == "hachimi-60-qt-zh-vi"
+        assert tw is not None and tw is not zh and c._draft_translator("zh-TW") is tw
         assert c._draft_translator("vi") is None
         c.settings.fast_draft = False
         assert c._draft_translator("en") is None

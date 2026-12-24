@@ -201,6 +201,8 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper), Silero VAD | MIT | Thư viện dùng trực tiếp |
 | [Firefox Translations](https://github.com/mozilla/translations) (model Anh sang Việt, Trung/Nhật/Hàn sang Anh của Mozilla) | MPL-2.0 | Bản dịch nháp tức thì khi đọc web `engines/translate/firefox_mt.py`; model tải về lần đầu dùng (Anh-Việt ~32 MB, mỗi model xx-Anh ~44 MB) |
 | [MTranServer](https://github.com/xxnuo/MTranServer) | Apache-2.0 | Cách đọc tệp model Marian và thứ tự phép tính (src/converter/release.ts, graph.ts), viết lại bằng numpy trong `firefox_mt.py` |
+| [HachimiMT-60-QT](https://huggingface.co/ngocdang83/HachimiMT-60-QT) (ngocdang83, bản CTranslate2 int8) | CC BY 4.0 | Bản dịch nháp tiếng Trung sang tiếng Việt `engines/translate/hachimi_mt.py`; model tải về lần đầu dùng (58 MB). Xưng hô luôn kiểu truyện convert (ta/ngươi); bản dịch của model chính thay vào sau |
+| [OpenCC](https://github.com/BYVoid/OpenCC) (BYVoid) | Apache-2.0 | Bảng đổi chữ phồn thể sang giản thể (data/dictionary/TSCharacters.txt) trong `engines/translate/phon_gian.txt`, cho bản nháp tiếng Trung |
 | [sentencepiece](https://github.com/google/sentencepiece) | Apache-2.0 | Thư viện dùng trực tiếp (tách từ cho model dịch nháp) |
 | [comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector) (ogkalu) | Apache-2.0 | Model dò bong bóng thoại cho chế độ truyện tranh `engines/detect/comic.py`; tải về lần đầu bật (168 MB) |
 | [MoFu](https://github.com/minh282906/MoFu) | MIT | Cách gọi model dò bong bóng (đầu vào, đầu ra) theo src/mofu/core/detectors.py, viết lại trong `comic.py` |
