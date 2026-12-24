@@ -36,6 +36,7 @@ from dichtat.core.chunks import LONG_TEXT_CHARS, split_chunks
 from dichtat.core.models import OcrLine, Rect, Segment, Translation, TranslationContext
 from dichtat.core.pipeline import ComicDetector, ScreenPipeline
 from dichtat.core.service import TranslationService
+from dichtat.core.subtitle_roi import SubtitleLocator
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
@@ -626,6 +627,7 @@ class WindowScanner(QObject):
         # màu nền, màu chữ, ảnh nền đã lấy cho từng vùng (chỉ luồng giao diện dùng)
         self._looks: dict[int, tuple] = {}
         self._comic_on = False  # đang dò bong bóng thoại (chế độ truyện tranh)
+        self.subtitle_only = False  # chỉ dịch phụ đề (core/subtitle_roi.py)
         self._attempts: dict[tuple[int, int], int] = {}
         # Đoạn dài đang dịch dần (đọc trang), theo region_id; luồng dịch và luồng nháp cùng dùng.
         self._chunks: dict[int, _Chunked] = {}
@@ -667,16 +669,19 @@ class WindowScanner(QObject):
         ctx: TranslationContext | None = None,
         target: WindowApi | None = None,
         follow_scroll: bool = False,
+        subtitles: bool = False,
     ) -> None:
         """ctx: ngữ cảnh hồ sơ game; None = hồ sơ mặc định với ngôn ngữ lang.
 
         target: quét theo đích khác cửa sổ thật (RegionTargetApi cho vùng chọn).
-        follow_scroll: dời bản dịch theo chữ khi trang cuộn (đọc web)."""
+        follow_scroll: dời bản dịch theo chữ khi trang cuộn (đọc web).
+        subtitles: chỉ dịch phụ đề, tự tìm vùng phụ đề (không dùng cùng follow_scroll)."""
         self.stop()
         self.ctx = ctx or default_profile().context(lang)
         self.hwnd = hwnd
         self._scan_api = target
         self.follow_scroll = follow_scroll
+        self.subtitle_only = subtitles and not follow_scroll
         self.translator_name = translator
         self.target_kind = "region" if isinstance(target, RegionTargetApi) else "window"
         self.trace = self.trace_factory()
@@ -805,6 +810,9 @@ class WindowScanner(QObject):
                 ocr_lang=lang or None,
                 follow_scroll=self.follow_scroll,
             )
+            if self.subtitle_only:
+                pipeline.subtitles = SubtitleLocator()
+                pipeline.clock = self._clock
             api = self._scan_api or self.api
             active: bool | None = None
             last_rect: Rect | None = None

@@ -1089,3 +1089,43 @@ def test_comic_mode_uses_flat_bubble_fill_instead_of_rebuilt_patch(qapp):
         assert bubble.bg_patch is None and bubble.bg == flat_fill(frame, local, bubble.pad)
     finally:
         scanner.stop()
+
+
+def test_controller_subtitle_only_setting_reaches_scanner(qapp):
+    """Chỉ dịch phụ đề: cửa sổ trình duyệt (video) quét như game, không theo cuộn; đổi cài đặt lúc
+    đang dịch thì chạy lại với cài đặt mới."""
+    from dataclasses import replace
+
+    from dichtat.app.snip_app import SnipController
+    from tests.test_snip_app import FakeGrabber, StaticOcr, screen_map  # noqa: PLC0415
+
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    api = FakeApi()
+    api.exe_name = lambda hwnd: "msedge.exe"
+    db = Database(":memory:")
+    settings = Settings(
+        translator="mock", window_interval_ms=200, window_min_call_ms=0, subtitle_only=True
+    )
+    ctrl = SnipController(
+        qapp,
+        settings,
+        FakeGrabber(Rect(0, 0, 800, 600)),
+        ocr_factory=lambda lang: SceneOcr(scene) if lang == "en" else StaticOcr(),
+        screen_maps=lambda: [screen_map(qapp)],
+        save=lambda s: None,
+        db_factory=lambda: db,
+        window_api=api,
+        window_grab_factory=lambda: SceneGrabber(scene),
+        window_countdown_ms=50,
+    )
+    scanner = ctrl.window_scanner
+    try:
+        assert ctrl.start_window(api.hwnd)
+        assert scanner.subtitle_only and not scanner.follow_scroll
+        ctrl.apply_settings(replace(ctrl.settings, subtitle_only=False))
+        assert not scanner.subtitle_only and scanner.follow_scroll  # trình duyệt: đọc web
+        ctrl.apply_settings(replace(ctrl.settings, subtitle_only=True))
+        assert scanner.subtitle_only and not scanner.follow_scroll
+    finally:
+        ctrl.stop()

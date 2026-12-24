@@ -80,6 +80,8 @@ def test_dialog_collect_and_save(make_dialog):
     dlg.hint_from_title.setChecked(False)
     assert dlg.watch_after_select.isChecked()  # mặc định: chọn vùng xong tự theo dõi
     dlg.watch_after_select.setChecked(False)
+    assert not dlg.subtitle_only.isChecked()  # mặc định: dịch cả menu game
+    dlg.subtitle_only.setChecked(True)
     dlg.hotkeys["hotkey_window"].setKeySequence(QKeySequence("Ctrl+Shift+G"))
     new = dlg.collect()
     assert new.translator == "ollama" and new.gemini_model == s.gemini_model
@@ -92,7 +94,7 @@ def test_dialog_collect_and_save(make_dialog):
     )
     assert new.hotkey_window == "Ctrl+Shift+G"
     assert new.overlay_font_min_px == 14 and new.hint_from_title is False
-    assert new.watch_after_select is False
+    assert new.watch_after_select is False and new.subtitle_only is True
     assert dlg.opacity_label.text() == "55%"
     dlg._save()
     assert dlg.result_settings() == new and dlg.result() == SettingsDialog.DialogCode.Accepted

@@ -359,6 +359,7 @@ class SnipController(QObject):
         ws.notice.connect(self._on_window_notice)
         ws.finished.connect(self._on_window_finished)
         self._window_on = False
+        self._window_browser = False  # cửa sổ đang dịch là trình duyệt (đọc web: theo cuộn)
         self._window_active = False  # đích đang quét (game hoặc vùng chọn) đang hiện
         self._window_notice: tuple[str, bool, float] | None = None
         self._window_countdown_ms = window_countdown_ms  # đợi trước lần xem cửa sổ đầu tiên
@@ -531,12 +532,14 @@ class SnipController(QObject):
         lang = self.settings.ocr_lang
         ctx = self.window_context(hwnd, lang)
         self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
+        subs_only = self.settings.subtitle_only
         self.window_scanner.start(
             hwnd,
             lang,
             self.settings.translator,
             ctx,
-            follow_scroll=self.window_scanner.follow_scroll,
+            follow_scroll=self._window_browser and not subs_only,
+            subtitles=subs_only,
         )
 
     def set_lang(self, lang: str) -> None:
@@ -592,6 +595,8 @@ class SnipController(QObject):
             self.reset_translators()
             if self._window_on or self._region_on:  # luồng dịch giữ bộ dịch cũ: khởi động lại
                 self._restart_window()
+        elif old.subtitle_only != new.subtitle_only and self._window_on and not self._region_on:
+            self._restart_window()
         voice_changed = tr_changed or any(
             getattr(old, f) != getattr(new, f)
             for f in ("voice_model", "voice_lang", "voice_source")
@@ -773,8 +778,16 @@ class SnipController(QObject):
         except OSError:
             exe = ""
         self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
+        # Chỉ dịch phụ đề: trình duyệt đang chiếu video cũng quét như game, không theo cuộn trang.
+        subs_only = self.settings.subtitle_only
+        self._window_browser = exe in BROWSER_EXES
         self.window_scanner.start(
-            hwnd, lang, self.settings.translator, ctx, follow_scroll=exe in BROWSER_EXES
+            hwnd,
+            lang,
+            self.settings.translator,
+            ctx,
+            follow_scroll=exe in BROWSER_EXES and not subs_only,
+            subtitles=subs_only,
         )
         log.info("Bật dịch cả cửa sổ: %r (%s, hwnd=%s, hồ sơ %r)", title, exe, hwnd, profile.name)
         note = "" if profile.builtin else f" (hồ sơ {profile.name})"

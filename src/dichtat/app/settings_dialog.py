@@ -160,6 +160,13 @@ class SettingsDialog(QDialog):
             "168 MB lần đầu bật, chạy trên máy."
         )
         self.comic_mode.setChecked(s.comic_mode)
+        self.subtitle_only = QCheckBox("Dịch cả cửa sổ: chỉ dịch phụ đề (tự tìm vùng phụ đề)")
+        self.subtitle_only.setToolTip(
+            "Cho phim, video, đoạn phim trong game: chỉ dịch dòng chữ căn giữa ở nửa dưới cửa sổ "
+            "(phụ đề), bỏ qua menu, nút và chữ ở góc màn hình. Vùng phụ đề tự dời theo chỗ phụ đề "
+            "hiện. Tắt khi muốn dịch cả menu game."
+        )
+        self.subtitle_only.setChecked(s.subtitle_only)
         self.watch_after_select = QCheckBox("Chọn vùng xong thì tự dịch lại khi chữ trong vùng đổi")
         self.watch_after_select.setToolTip(
             "Như bật tự đọc lại (theo dõi vùng): chuyển cảnh, câu thoại mới là dịch lại; chữ "
@@ -196,6 +203,7 @@ class SettingsDialog(QDialog):
         tr_form.addRow(self.learn_names)
         tr_form.addRow(self.fast_draft)
         tr_form.addRow(self.comic_mode)
+        tr_form.addRow(self.subtitle_only)
         tr_form.addRow(self.watch_after_select)
         tr_form.addRow("Model trên máy:", model_row)
         tr_form.addRow("", self.model_note)
@@ -359,6 +367,7 @@ class SettingsDialog(QDialog):
             learn_names=self.learn_names.isChecked(),
             fast_draft=self.fast_draft.isChecked(),
             comic_mode=self.comic_mode.isChecked(),
+            subtitle_only=self.subtitle_only.isChecked(),
             watch_after_select=self.watch_after_select.isChecked(),
             ollama_model=self.ollama_model.currentText().strip() or self._orig.ollama_model,
             window_min_call_ms=self.min_call.value() * 1000,

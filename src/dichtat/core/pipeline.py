@@ -36,6 +36,7 @@ from dichtat.core.presence import InkSignature, ink_signature, ink_verdict, wort
 from dichtat.core.scroll import STEP as SCROLL_STEP
 from dichtat.core.scroll import estimate_scroll, gray_small
 from dichtat.core.service import TranslationService
+from dichtat.core.subtitle_roi import SubtitleLocator, subtitle_boxes
 from dichtat.core.tracker import Presence, RegionTracker
 from dichtat.engines.ocr.base import OcrEngine
 
@@ -178,6 +179,9 @@ class ScreenPipeline:
         # Chế độ truyện tranh: dò vùng lời thoại rồi gom chữ theo vùng, chỉ khi trang đứng yên.
         self.comic: ComicDetector | None = None
         self._comic_dirty = True
+        # "Chỉ dịch phụ đề" (game, video): tự tìm vùng phụ đề, chỉ theo dõi chữ trong vùng đó.
+        self.subtitles: SubtitleLocator | None = None
+        self.clock: Callable[[], float] = time.monotonic
 
     def reset(self) -> list[int]:
         """Quên khung trước và mọi vùng (khi đổi cửa sổ hoặc tắt chế độ)."""
@@ -399,6 +403,10 @@ class ScreenPipeline:
             x1, y1 = min(w, r.right + PENDING_PAD), min(h, r.bottom + PENDING_PAD)
             if x1 > x0 and y1 > y0:
                 areas.append(Rect(x0, y0, x1 - x0, y1 - y0))
+        subs = self.subtitles
+        if subs is not None:  # chỉ đọc phần dưới khung hình, nơi tìm phụ đề
+            zone = subs.area(w, h)
+            areas = [part for a in areas if (part := a.intersection(zone)) is not None]
         t1 = time.perf_counter()
         if not areas:
             return ScanResult([], tuple(hidden_gone), [], {"diff": (t1 - t0) * 1000})
@@ -417,6 +425,10 @@ class ScreenPipeline:
         t2 = time.perf_counter()
 
         lines = [ln for ln in lines if worth_tracking(ln.text, self._ocr_lang)]
+        if subs is not None:
+            local = [ln.rect.offset(-origin.x, -origin.y) for ln in lines]
+            subs.feed(subtitle_boxes(local, w, h), self.clock())
+            lines = [ln for ln, r in zip(lines, local, strict=True) if subs.contains(r, w, h)]
         blocks = group_lines(lines, lang=self._ocr_lang, reading=self.follow_scroll)
         if hidden:
             blocks = [b for b in blocks if not touches_hidden(b.rect, hidden)]
