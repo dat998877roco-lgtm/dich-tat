@@ -1071,6 +1071,8 @@ class WindowScanner(QObject):
         idle = 0.5 if next_due is None else max(0.05, min(0.5, next_due - self._clock()))
         if not segments:
             return idle
+        if self._comic_on:  # chữ tượng thanh tiếng Nhật tra bảng (TranslationService.lookup)
+            ctx = replace(ctx, comic=True)
         # Bộ nhớ dịch tra ngay, không đợi chữ đứng yên: quay lại màn hình đã gặp (đóng mở menu,
         # chuyển qua lại các tab) là bản dịch hiện liền. Chỉ lượt gọi model mới đợi chữ đứng yên.
         cached, misses = service.lookup(segments, ctx)

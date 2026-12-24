@@ -197,3 +197,5 @@ class TranslationContext:
     known_names: list[str] = field(default_factory=list)
     # Lời nhắc thêm cho một lần dịch lại (bản trước còn sót chữ gốc); rỗng = không gửi
     retry_note: str = ""
+    # Đang đọc truyện tranh (dò bong bóng thoại): chữ tượng thanh tiếng Nhật tra bảng
+    comic: bool = False

@@ -1181,3 +1181,20 @@ def test_controller_subtitle_only_setting_reaches_scanner(qapp):
         assert scanner.subtitle_only and not scanner.follow_scroll
     finally:
         ctrl.stop()
+
+
+def test_comic_mode_translates_japanese_sound_effects_by_table(qapp):
+    """Đọc truyện tranh tiếng Nhật: "シーン" tra bảng chữ tượng thanh, không gửi model (Gemma 4 E2B
+    dịch thành "Cảnh"); lời thoại vẫn gửi model như cũ."""
+    scene = Scene()
+    scene.set({"シーン…": Rect(20, 60, 120, 30), "おはよう": Rect(20, 200, 200, 30)})
+    tr = MockTranslator()
+    scanner, _ = make_scanner(scene, tr)
+    scanner._comic_on = True
+    scanner.start(42, "ja", "mock")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {"Im phăng phắc", "[vi] おはよう"})
+        sent = {s.text for batch in tr.calls for s in batch}
+        assert "おはよう" in sent and "シーン…" not in sent
+    finally:
+        scanner.stop()
