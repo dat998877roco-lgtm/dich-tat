@@ -659,6 +659,33 @@ def test_faded_region_is_not_drawn():
     assert [v.text for v in scanner.snapshot()] == [f"[vi] {QUEST}"]
 
 
+def test_text_still_appearing_letter_by_letter_waits_for_model():
+    """Hội thoại chạy từng chữ: lần đọc sau dài hơn đang chờ xác nhận thì chưa gọi model (kết
+    quả cho câu dở dang sẽ bị bỏ, còn phí một lượt). Đọc lệch vài ký tự thì vẫn gọi như thường."""
+    from dichtat.app.window_mode import is_growing
+    from dichtat.core.models import TextBlock
+
+    scanner, _ = make_scanner(Scene(), MockTranslator())
+    tracker = scanner._tracker
+    box = Rect(20, 300, 500, 30)
+    (line,) = tracker.update([TextBlock((), box, "Welcome back,")]).changed
+    tracker.update([TextBlock((), box, "Welcome back, duelist!")])
+    assert line.pending_text == "Welcome back, duelist!" and is_growing(line)
+    segments, settled, next_due = scanner._ready_segments(100.0)
+    assert [s.text for s in segments] == ["Welcome back,"]
+    assert settled == set() and next_due is not None
+    # Câu chạy xong, thấy lại đúng câu đó: nhận câu đầy đủ, gọi model được.
+    tracker.update([TextBlock((), box, "Welcome back, duelist!")])
+    assert not is_growing(line)
+    segments, settled, _ = scanner._ready_segments(101.0)
+    assert [s.text for s in segments] == ["Welcome back, duelist!"]
+    assert settled == {(line.region_id, line.version)}
+    # Nhãn đọc lệch một ký tự (chờ xác nhận nhưng không dài thêm): không phải chữ đang hiện dần.
+    (label,) = tracker.update([TextBlock((), Rect(20, 20, 220, 30), "Gold Pass")]).changed
+    tracker.update([TextBlock((), Rect(20, 20, 220, 30), "Gold Pasa")])
+    assert label.pending_text is not None and not is_growing(label)
+
+
 def test_cover_pad_grows_with_text_size():
     from dichtat.app.window_mode import cover_pad
 

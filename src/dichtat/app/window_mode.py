@@ -33,7 +33,14 @@ from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
 from dichtat.core.chunks import LONG_TEXT_CHARS, split_chunks
-from dichtat.core.models import OcrLine, Rect, Segment, Translation, TranslationContext
+from dichtat.core.models import (
+    OcrLine,
+    Rect,
+    Segment,
+    TextRegion,
+    Translation,
+    TranslationContext,
+)
 from dichtat.core.pipeline import ComicDetector, ScreenPipeline
 from dichtat.core.service import TranslationService
 from dichtat.core.subtitle_roi import SubtitleLocator
@@ -196,6 +203,15 @@ class RateGate:
             delay = min(self._backoff_max, start * 2 ** (self._failures - 1))
         self._not_before = now + delay
         return delay
+
+
+def is_growing(region: TextRegion) -> bool:
+    """Lần đọc mới nhất của vùng (đang chờ xác nhận) là chữ cũ dài thêm: chữ đang hiện dần."""
+    pending = region.pending_text
+    if pending is None:
+        return False
+    old, new = loose_key(region.source_text), loose_key(pending)
+    return len(new) > len(old) and new.startswith(old)
 
 
 def worth_translating(text: str, min_letters: int = 2) -> bool:
@@ -1302,7 +1318,14 @@ class WindowScanner(QObject):
             out.append(Segment(r.region_id, r.version, text, r.kind))
             order[r.region_id] = (r.rect.y, r.rect.x)
             version, since = settle.get(r.region_id, (r.version, -math.inf))
-            if version == r.version and now - since < self._settle_s:
+            if is_growing(r):
+                # Chữ đang hiện dần (hội thoại chạy từng chữ): lần đọc sau dài hơn đang chờ xác
+                # nhận. Gọi model lúc này là phí một lượt cho câu dở dang mà kết quả sẽ bị bỏ;
+                # với Gemini (4 s một lượt) câu đầy đủ phải chờ thêm tới hết lượt đó và hết giờ
+                # hiện câu (cảnh game giả 24/12: câu thoại hiện 3 s không lần nào có bản dịch).
+                due = now + self._settle_s
+                next_due = due if next_due is None else min(next_due, due)
+            elif version == r.version and now - since < self._settle_s:
                 due = since + self._settle_s
                 next_due = due if next_due is None else min(next_due, due)
             else:
