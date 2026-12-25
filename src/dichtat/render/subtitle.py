@@ -37,6 +37,9 @@ class SubtitleLine:
     original: str
     translation: str | None
     updated_at: float
+    # Câu nói tiếp các mẩu trước (nghe giọng): có bản dịch cả câu thì bỏ các mẩu đó.
+    replaces: frozenset[int] = frozenset()
+    whole: str = ""
 
 
 class SubtitleBoard:
@@ -57,12 +60,24 @@ class SubtitleBoard:
         self._lines.append(SubtitleLine(line_id, text, None, now))
         del self._lines[: -self.max_lines]
 
+    def joined(self, line_id: int, before_id: int, whole: str) -> None:
+        """Câu `line_id` nói tiếp câu `before_id`: bản dịch của nó sẽ là của cả câu `whole`. Tới
+        lúc đó mới bỏ mẩu trước, để người xem không bị mất chữ đang đọc."""
+        known = {ln.line_id: ln for ln in self._lines}
+        if (line := known.get(line_id)) is not None:
+            before = known.get(before_id)
+            line.replaces = frozenset({before_id}) | (before.replaces if before else frozenset())
+            line.whole = whole
+
     def translated(self, line_id: int, text: str, now: float) -> bool:
         """Gắn bản dịch vào câu. False nếu câu đã trôi khỏi màn hình (bỏ qua)."""
         for line in self._lines:
             if line.line_id == line_id:
                 line.translation = text
                 line.updated_at = now
+                if line.whole:
+                    line.original = line.whole
+                    self._lines = [ln for ln in self._lines if ln.line_id not in line.replaces]
                 return True
         return False
 
@@ -215,6 +230,9 @@ class SubtitleWindow(QWidget):
     def on_heard(self, line_id: int, text: str) -> None:
         self.board.heard(line_id, text, self._now())
         self._changed()
+
+    def on_joined(self, line_id: int, before_id: int, whole: str) -> None:
+        self.board.joined(line_id, before_id, whole)
 
     def on_translated(self, line_id: int, text: str) -> None:
         if self.board.translated(line_id, text, self._now()):

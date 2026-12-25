@@ -126,6 +126,8 @@ class UtteranceSegmenter:
       đầu câu kế tiếp (ý tưởng quietest_cut của bilingual-subtitle-app, MIT, viết lại).
     - Bỏ câu ngắn hơn `min_speech_ms` (tiếng click, tiếng súng ngắn bị nhận nhầm).
     - Giữ `pad_ms` âm thanh trước khi bắt đầu để không mất âm đầu.
+    - `gaps`: với mỗi câu lượt `feed` vừa trả về, số giây lặng giữa nó và câu trước; 0 khi câu
+      trước bị cắt ép ngay chỗ đó, None khi là câu đầu.
     """
 
     def __init__(
@@ -156,6 +158,7 @@ class UtteranceSegmenter:
         self._min_frames = max(1, round(min_speech_ms / frame_ms))
         self._pad = deque(maxlen=max(0, round(pad_ms / frame_ms)))
         self._on_level = on_level
+        self.gaps: list[float | None] = []
         self.reset()
 
     def reset(self) -> None:
@@ -167,6 +170,8 @@ class UtteranceSegmenter:
         self._silence = 0
         self._active = False
         self._pad.clear()
+        self._quiet: int | None = None  # số khung lặng từ câu trước tới giờ
+        self._gap: float | None = None
 
     @property
     def active(self) -> bool:
@@ -175,6 +180,7 @@ class UtteranceSegmenter:
 
     def feed(self, audio: np.ndarray) -> list[np.ndarray]:
         """Đưa thêm âm thanh 16 kHz mono float32; trả về các câu vừa hoàn chỉnh."""
+        self.gaps = []
         if audio.size == 0:
             return []
         self._buf = np.concatenate([self._buf, audio.astype(np.float32).reshape(-1)])
@@ -206,8 +212,11 @@ class UtteranceSegmenter:
                 self._speech_frames = 1
                 self._silence = 0
                 self._pad.clear()
+                self._gap = None if self._quiet is None else self._quiet * WINDOW / SAMPLE_RATE
             else:
                 self._pad.append(frame)
+                if self._quiet is not None:
+                    self._quiet += 1
             return None
         self._frames.append(frame)
         self._probs.append(prob)
@@ -248,6 +257,7 @@ class UtteranceSegmenter:
         done = self._finish()
         if tail_frames:
             self._active = True
+            self._gap = None if done is None else 0.0
             self._frames, self._probs = tail_frames, tail_probs
             self._speech_frames = sum(1 for p in tail_probs if p >= self._off)
             silence = 0
@@ -259,12 +269,16 @@ class UtteranceSegmenter:
         return done
 
     def _finish(self) -> np.ndarray | None:
-        frames, speech = self._frames, self._speech_frames
+        frames, speech, silence = self._frames, self._speech_frames, self._silence
         self._frames = []
         self._probs = []
         self._speech_frames = 0
         self._silence = 0
         self._active = False
         if speech < self._min_frames or not frames:
+            if self._quiet is not None:
+                self._quiet += len(frames)
             return None
+        self.gaps.append(self._gap)
+        self._quiet = silence
         return np.concatenate(frames)

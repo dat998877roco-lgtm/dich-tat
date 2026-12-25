@@ -33,6 +33,7 @@ from PySide6.QtCore import QObject, Signal
 
 from dichtat.app.window_mode import RateGate
 from dichtat.context.address import AddressBook
+from dichtat.context.unfinished import MAX_GAP_S, fits, join_pieces, unfinished
 from dichtat.core.models import Address, ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.audio.capture import AudioSource
@@ -88,12 +89,17 @@ class VoiceLine:
     heard_at: float
     translated: str | None = None
     speaker: int | None = None  # số của người nói (nhận ra bằng giọng), None = không biết
+    # `text` là cả câu khi câu bị cắt thành mẩu rồi nối lại; `fresh` là phần chưa ghi vào
+    # AddressBook, `pieces` là số mẩu đã nối.
+    fresh: str = ""
+    pieces: int = 1
 
 
 class VoiceTranslator(QObject):
     """Điều khiển ba luồng. Giao diện chỉ nhận signal, không chạm vào luồng nền."""
 
     line_heard = Signal(int, str)  # id, chữ gốc
+    line_joined = Signal(int, int, str)  # id, id câu trước mà nó nói tiếp, chữ gốc cả câu
     line_translated = Signal(int, str)  # id, bản dịch
     notice = Signal(str, bool)  # nội dung, nghiêm trọng (True thì đã tự tắt hoặc cần xử lý)
     state_changed = Signal(str)  # "loading" | "listening" | "stopped"
@@ -134,10 +140,12 @@ class VoiceTranslator(QObject):
         self._address = AddressBook()
         self._address_seen = 0  # id câu cuối đã ghi vào self._address
         self._address_wait = 0  # số vòng dịch đã hoãn câu hỏi vì còn câu chờ dịch
-        # Câu âm thanh chờ nhận giọng: (lúc cắt xong, âm thanh). Không dùng queue.Queue vì
-        # cần lấy nhiều câu một lượt và xem tổng độ dài trước khi lấy.
+        # Câu âm thanh chờ nhận giọng: (lúc cắt xong, âm thanh, số giây lặng sau câu trước). Không
+        # dùng queue.Queue vì cần lấy nhiều câu một lượt và xem tổng độ dài trước khi lấy.
         self._max_pending_audio = max(1, max_pending_audio)
-        self._audio: deque[tuple[float, np.ndarray]] = deque()
+        self._audio: deque[tuple[float, np.ndarray, float | None]] = deque()
+        self._batch_gaps: list[float | None] = []  # của lượt _next_batch vừa trả
+        self._last_line: VoiceLine | None = None  # câu vừa nghe, để nối mẩu kế tiếp vào
         self._audio_cv = threading.Condition()
         self._last_drop_log = 0.0
         self._auto_lang: str | None = None  # tiếng đã khóa khi để "tự nhận"
@@ -165,6 +173,7 @@ class VoiceTranslator(QObject):
             "translated": 0,
             "stale": 0,
             "address_asked": 0,
+            "joined": 0,
         }
 
     # ----- điều khiển -----
@@ -193,6 +202,7 @@ class VoiceTranslator(QObject):
             self._audio.clear()
         self._auto_lang = None
         self._lang_votes.clear()
+        self._last_line = None
         self._asks_address = False
         self._address = AddressBook()
         self._address_wait = 0
@@ -325,8 +335,10 @@ class VoiceTranslator(QObject):
                     gap = min(now - last_audio, 1.0)
                     audio = np.zeros(int(gap * SAMPLE_RATE), dtype=np.float32)
                     last_audio = now
-                for utt in segmenter.feed(audio):
-                    self._push_audio(utt)
+                done = segmenter.feed(audio)
+                gaps = getattr(segmenter, "gaps", None) or [None] * len(done)
+                for utt, quiet in zip(done, gaps, strict=True):
+                    self._push_audio(utt, quiet)
                 if reopen is None or getattr(segmenter, "active", False):
                     continue
                 wait = REOPEN_AFTER_S[min(idle_step, len(REOPEN_AFTER_S) - 1)]
@@ -362,18 +374,25 @@ class VoiceTranslator(QObject):
             log.info("Loa mặc định đổi: '%s' -> '%s'", before, after)
             self.notice.emit(f"Đang nghe loa: {after}", False)
 
-    def _push_audio(self, utt: np.ndarray) -> None:
+    def _push_audio(self, utt: np.ndarray, gap: float | None = None) -> None:
         self.stats["utterances"] += 1
         dropped = 0
         with self._audio_cv:
-            self._audio.append((time.monotonic(), utt))
+            self._audio.append((time.monotonic(), utt, gap))
             # Câu được gộp khi nhận, nên chỉ bỏ khi dồn quá nhiều (máy treo, model đang nạp).
             while len(self._audio) > self._max_pending_audio:
-                self._audio.popleft()
+                self._drop_oldest()
                 dropped += 1
             self._audio_cv.notify()
         if dropped:
             self._note_dropped(dropped)
+
+    def _drop_oldest(self) -> None:
+        """Bỏ câu chờ lâu nhất (đang giữ _audio_cv). Câu sau nó không còn nối vào đâu."""
+        self._audio.popleft()
+        if self._audio:
+            at, utt, _ = self._audio[0]
+            self._audio[0] = (at, utt, None)
 
     def _note_dropped(self, n: int) -> None:
         self.stats["dropped_audio"] += n
@@ -397,16 +416,19 @@ class VoiceTranslator(QObject):
             now = time.monotonic()
             old = 0
             while self._audio and now - self._audio[0][0] > self._stale_s:
-                self._audio.popleft()
+                self._drop_oldest()
                 old += 1
             batch: list[np.ndarray] = []
+            self._batch_gaps = []
             total = 0.0
             while self._audio:
                 size = self._audio[0][1].size / SAMPLE_RATE
                 extra = size + (BATCH_GAP_S if batch else 0.0)
                 if batch and total + extra > max_s:
                     break
-                batch.append(self._audio.popleft()[1])
+                _, utt, gap = self._audio.popleft()
+                batch.append(utt)
+                self._batch_gaps.append(gap)
                 total += extra
         if old:
             self._note_dropped(old)
@@ -438,8 +460,16 @@ class VoiceTranslator(QObject):
             batch = self._next_batch(stop, max_s)
             if not batch:
                 continue
+            gaps = self._batch_gaps
             if self._speaker_id is not None and self._asks_address:
-                batch = [part for audio in batch for part in self._speaker_id.split(audio)]
+                parts = [self._speaker_id.split(audio) for audio in batch]
+                batch = [part for split in parts for part in split]
+                # Phần cắt thêm là lời người khác: không nối vào phần trước.
+                gaps = [
+                    gap if i == 0 else None
+                    for split, gap in zip(parts, gaps, strict=True)
+                    for i in range(len(split))
+                ]
             t0 = time.perf_counter()
             try:
                 results = transcribe_batch(engine, batch, self.language or self._auto_lang)
@@ -461,10 +491,11 @@ class VoiceTranslator(QObject):
                     ms,
                 )
             voted = False
-            for raw, audio in zip(results, batch, strict=True):
+            for raw, audio, gap in zip(results, batch, gaps, strict=True):
                 tr = clean_transcript(raw, limits)
                 if tr is None:
                     self.stats["filtered"] += 1
+                    self._last_line = None  # mất một mẩu ở giữa: câu sau không nối qua được
                     log.info(
                         "Bỏ câu nghi bịa: %r (%.1f s, no_speech %.2f, logprob %.2f)",
                         raw.text[:120],
@@ -479,7 +510,7 @@ class VoiceTranslator(QObject):
                 if not voted:  # cả lượt chỉ nhận ngôn ngữ một lần: một phiếu
                     voted = True
                     self._vote_language(tr)
-                self._add_line(tr.text, tr.language, self._who(audio))
+                self._add_line(tr.text, tr.language, self._who(audio), gap)
 
     def _who(self, audio: np.ndarray) -> int | None:
         """Người nói câu này. Chỉ tính khi bộ dịch đang dùng hỏi được cách xưng hô (model trên
@@ -506,14 +537,54 @@ class VoiceTranslator(QObject):
         self._auto_lang = top
         log.info("%s: tự nhận là tiếng '%s', từ giờ nghe theo tiếng này", self.label, top)
 
-    def _add_line(self, text: str, language: str | None, speaker: int | None = None) -> None:
-        """Câu vừa nghe được: hiện chữ gốc ngay, xếp hàng chờ dịch."""
-        line = VoiceLine(self._next_id, text.strip(), language, self._clock(), speaker=speaker)
+    def _continues(
+        self, text: str, language: str | None, speaker: int | None, gap: float | None
+    ) -> bool:
+        """`text` là phần tiếp của câu vừa nghe: bộ cắt câu cắt ép giữa lời, hay chỉ lặng một chút
+        mà câu trước còn dở. Khác người nói thì không."""
+        last = self._last_line
+        if last is None or gap is None or gap > MAX_GAP_S or last.language != language:
+            return False
+        forced = gap == 0.0
+        if last.speaker != speaker and not (forced and None in (last.speaker, speaker)):
+            return False
+        if not forced and not unfinished(last.text, text, language):
+            return False
+        return fits(join_pieces(last.text, text, language), last.pieces + 1)
+
+    def _add_line(
+        self,
+        text: str,
+        language: str | None,
+        speaker: int | None = None,
+        gap: float | None = None,
+    ) -> None:
+        """Câu vừa nghe được: hiện chữ gốc ngay, xếp hàng chờ dịch. `gap`: số giây lặng giữa nó và
+        câu trước, None khi không biết. Câu nói tiếp câu trước thì dịch lại cả câu đã nối."""
+        text = text.strip()
+        line = VoiceLine(self._next_id, text, language, self._clock(), speaker=speaker, fresh=text)
         self._next_id += 1
+        before = self._last_line if self._continues(text, language, speaker, gap) else None
+        self._last_line = line
+        if before is not None:
+            line.text = join_pieces(before.text, text, language)
+            line.pieces = before.pieces + 1
+            line.speaker = before.speaker if speaker is None else speaker
+            self.stats["joined"] += 1
         with self._pending_lock:
+            if before is not None:
+                waiting = [ln for ln in self._pending if ln.line_id == before.line_id]
+                if waiting:  # mẩu trước chưa kịp dịch: chỉ dịch cả câu
+                    self._pending.remove(waiting[0])
+                    if before.line_id > self._address_seen:
+                        line.fresh = join_pieces(before.fresh, text, language)
+                if self._recent and self._recent[-1][0] == before.line_id:
+                    self._recent.pop()
             self._recent.append((line.line_id, line.text, line.heard_at))
         self.stats["lines"] += 1
-        self.line_heard.emit(line.line_id, line.text)
+        self.line_heard.emit(line.line_id, text)
+        if before is not None:
+            self.line_joined.emit(line.line_id, before.line_id, line.text)
         if language == "vi":  # đã là tiếng Việt thì không cần dịch
             self.line_translated.emit(line.line_id, line.text)
             return
@@ -635,7 +706,7 @@ class VoiceTranslator(QObject):
         for ln in lines:
             if ln.line_id > self._address_seen:
                 self._address_seen = ln.line_id
-                self._address.heard(ln.speaker, ln.text, ln.heard_at)
+                self._address.heard(ln.speaker, ln.fresh, ln.heard_at)
         segments = [
             Segment(
                 ln.line_id,

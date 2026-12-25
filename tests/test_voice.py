@@ -537,7 +537,7 @@ def test_push_audio_drops_oldest_when_backlogged():
     for i in range(4):
         voice._push_audio(np.full(4, i, dtype=np.float32))
     assert voice.stats["dropped_audio"] == 2
-    assert [a[0] for _, a in voice._audio] == [2, 3]
+    assert [a[0] for _, a, _ in voice._audio] == [2, 3]
 
 
 def test_next_batch_groups_waiting_audio_and_drops_stale(monkeypatch):
