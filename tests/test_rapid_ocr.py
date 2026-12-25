@@ -165,7 +165,8 @@ class _Result:
 
 
 def _fake_engine(monkeypatch, tmp_path, fetch=None):
-    """RapidOcr với bộ đọc giả: model thường trả "thường", model viết tay trả "viết tay"."""
+    """RapidOcr với bộ đọc giả: mỗi model trả tên của nó. Model PP-OCRv6 tiếng Hàn coi như không
+    tải được (test riêng ở dưới)."""
     import dichtat.engines.ocr.rapid_ocr as mod
 
     monkeypatch.setattr(mod, "is_available", lambda: True)
@@ -173,10 +174,12 @@ def _fake_engine(monkeypatch, tmp_path, fetch=None):
 
     def engine(self, lang):
         built.append(lang)
-        return lambda image, **kw: _Result("viết tay" if lang == "ko-hw" else "thường")
+        return lambda image, **kw: _Result({"ko-hw": "viết tay", "ko-v6": "v6"}.get(lang, "thường"))
 
     monkeypatch.setattr(mod.RapidOcr, "_engine", engine)
-    return mod.RapidOcr("ko", hw_dir=tmp_path / "hw", fetch=fetch), built
+    ocr = mod.RapidOcr("ko", hw_dir=tmp_path / "hw", v6_dir=tmp_path / "v6", fetch=fetch)
+    ocr._v6.state = "failed"
+    return ocr, built
 
 
 def _fake_files(monkeypatch):
@@ -225,7 +228,7 @@ def test_comic_korean_uses_handwriting_model_once_downloaded(monkeypatch, tmp_pa
     assert [ln.text for ln in ocr.recognize_comic(img, "ko")] == ["thường"]
     gate.set()
     for _ in range(100):
-        if ocr._hw_state != "loading":
+        if ocr._hw.state != "loading":
             break
         threading.Event().wait(0.02)
     lines = ocr.recognize_comic(img, "ko")
@@ -244,12 +247,12 @@ def test_comic_korean_falls_back_when_download_fails(monkeypatch, tmp_path):
     img = np.zeros((40, 80, 3), np.uint8)
     assert [ln.text for ln in ocr.recognize_comic(img, "ko")] == ["thường"]
     for _ in range(100):
-        if ocr._hw_state != "loading":
+        if ocr._hw.state != "loading":
             break
         import time
 
         time.sleep(0.02)
-    assert ocr._hw_state == "failed"
+    assert ocr._hw.state == "failed"
     assert [ln.text for ln in ocr.recognize_comic(img, "ko")] == ["thường"]
     assert "ko-hw" not in built
 
@@ -263,7 +266,7 @@ def test_handwriting_model_load_is_logged(monkeypatch, tmp_path, caplog):
 
     made = []
     monkeypatch.setattr(rapidocr, "RapidOCR", lambda params: made.append(params) or object())
-    ocr = mod.RapidOcr("ko", hw_dir=tmp_path / "hw")
+    ocr = mod.RapidOcr("ko", hw_dir=tmp_path / "hw", v6_dir=tmp_path / "v6")
     with caplog.at_level(logging.INFO, logger=mod.log.name):
         ocr._engine("ko")
         assert "viết tay" not in caplog.text
@@ -271,6 +274,87 @@ def test_handwriting_model_load_is_logged(monkeypatch, tmp_path, caplog):
         ocr._engine("ko-hw")
     assert caplog.text.count("Đã nạp model chữ Hàn viết tay") == 1
     assert made[1]["Rec.model_path"].endswith("rec_korean_hw.onnx")
+
+
+def _v6_files(monkeypatch):
+    import hashlib
+
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    data = {
+        "model.onnx": b"model",
+        "inference.yml": "PostProcess:\n  character_dict: ['가', '1', '나', ' ']\n".encode(),
+    }
+    monkeypatch.setattr(
+        mod, "KO_V6_FILES", {n: hashlib.sha256(b).hexdigest() for n, b in data.items()}
+    )
+    return lambda url, dest: dest.write_bytes(data[url.rsplit("/", 1)[1]])
+
+
+def test_ko_v6_install_writes_character_table_and_checks_hash(monkeypatch, tmp_path):
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    target = tmp_path / "models" / "v6"
+    with pytest.raises(OSError, match="sai mã"):
+        mod.install_ko_v6(target, lambda url, dest: dest.write_bytes(b"x"))
+    assert list(target.parent.iterdir()) == []
+    fetch = _v6_files(monkeypatch)
+    urls = []
+    mod.install_ko_v6(target, lambda url, dest: (urls.append(url), fetch(url, dest)))
+    assert all(mod.KO_V6_COMMIT in u and u.startswith("https://huggingface.co/") for u in urls)
+    # Dấu cách cuối bảng bỏ đi: RapidOCR tự thêm, để lại là mọi dấu cách đọc sai một ký tự.
+    assert (target / mod.KO_V6_KEYS).read_text(encoding="utf-8") == "가\n1\n나\n"
+    assert mod.ko_v6_ready(target)
+
+
+def test_korean_games_switch_to_v6_once_downloaded(monkeypatch, tmp_path):
+    import threading
+    import time
+
+    gate = threading.Event()
+    fetch = _v6_files(monkeypatch)
+
+    def slow_fetch(url, dest):
+        gate.wait(5)
+        fetch(url, dest)
+
+    ocr, built = _fake_engine(monkeypatch, tmp_path, slow_fetch)
+    ocr._v6.state = None
+    img = np.zeros((40, 80, 3), np.uint8)
+    assert [ln.text for ln in ocr.recognize(img, "ko")] == ["thường"]  # đang tải, không chờ
+    gate.set()
+    for _ in range(100):
+        if ocr._v6.state != "loading":
+            break
+        time.sleep(0.02)
+    assert [(ln.text, ln.lang) for ln in ocr.recognize(img, "ko")] == [("v6", "ko")]
+    assert [ln.text for ln in ocr.recognize(img, "ja")] == ["thường"]
+    # Truyện tranh: chưa có model viết tay thì đọc bằng v6
+    ocr._hw.state = "failed"
+    assert [ln.text for ln in ocr.recognize_comic(img, "ko")] == ["v6"]
+    # Lần mở sau: đã có trên máy thì dùng ngay, không động tới model cũ
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    built.clear()
+    again = mod.RapidOcr("ko", hw_dir=tmp_path / "hw", v6_dir=tmp_path / "v6")
+    assert [ln.text for ln in again.recognize(img)] == ["v6"]
+    assert set(built) == {"ko-v6"}
+
+
+def test_broken_v6_model_falls_back_for_the_session(monkeypatch, tmp_path):
+    ocr, _ = _fake_engine(monkeypatch, tmp_path)
+    good = type(ocr)._engine
+
+    def engine(self, lang):
+        if lang == "ko-v6":
+            raise ValueError("tệp hỏng")
+        return good(self, lang)
+
+    monkeypatch.setattr(type(ocr), "_engine", engine)
+    ocr._v6.state = "ready"
+    img = np.zeros((40, 80, 3), np.uint8)
+    assert [ln.text for ln in ocr.recognize(img, "ko")] == ["thường"]
+    assert ocr._v6.state == "failed"
 
 
 def _char_strip(widths_gaps, height=30):

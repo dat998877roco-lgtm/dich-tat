@@ -5,8 +5,11 @@ còn RapidOCR chỉ cần `pip install rapidocr onnxruntime`.
 
 - Nhật, Trung giản thể, Trung phồn thể, Anh: mô hình PP-OCRv6 small, có sẵn trong gói pip
   rapidocr 3.10 (không tải gì thêm).
-- Hàn: PP-OCRv6 chưa hỗ trợ, dùng mô hình nhận dạng korean_PP-OCRv5_rec_mobile; RapidOCR tự
-  tải về (khoảng vài chục MB) ở lần dùng đầu, cần mạng.
+- Hàn: PaddleOCR chưa có PP-OCRv6 tiếng Hàn, dùng korean-ppocrv6-small-rec (Beeam9, Apache-2.0,
+  PP-OCRv6 small học thêm tiếng Hàn; dữ liệu học từ AI Hub và Wikipedia), 18 MB, app tải về lần
+  đầu cần. Trong lúc tải hoặc khi tải hỏng dùng korean_PP-OCRv5_rec_mobile do RapidOCR tự tải.
+  Thread nghiên cứu đo 25/12 trên 241 dòng chữ trong ảnh game giả: đúng cả dòng 200 -> 228, đúng
+  cả dấu cách 154 -> 222, 51 -> 38 ms mỗi dòng.
 
 Đo trên máy ảo Linux 23/12/2026 (vài lõi CPU, không GPU), ảnh chữ mẫu 2 dòng, chữ tối
 trên nền sáng và chữ sáng trên nền tối: Nhật/Trung đọc đúng 100% từ cỡ 12 px, cỡ 10 px sai
@@ -70,17 +73,39 @@ KO_HW_FILES = {
     "ppocrv5_korean_dict.txt": "94fc752de57272187764adaee70f02370ab6567feb9ea8ca0a03270835c707b1",
 }
 KO_HW_DIR = "korean-handwriting-rec"
+
+# Model chữ Hàn PP-OCRv6 cho game và web, cũng tải ở commit cố định.
+KO_V6_COMMIT = "d47e7e9279e7e403b66f61106b2b828e17255b43"
+KO_V6_URL = "https://huggingface.co/Beeam9/korean-ppocrv6-small-rec/resolve/{commit}/{name}"
+KO_V6_FILES = {
+    "model.onnx": "22727987388a77f450b1cef20bea435f427d3aca63ed5b52c9fe2687b077e941",
+    "inference.yml": "a494b6cdf5e864473644c54903bc56ceeb197486476230f361393704b5cab635",
+}
+KO_V6_DIR = "korean-ppocrv6-small-rec"
+KO_V6_KEYS = "keys.txt"  # bảng chữ RapidOCR cần, rút ra từ inference.yml lúc cài
 _CHUNK = 1 << 16
 
 
-def ko_hw_dir() -> Path:
+def _model_dir(name: str) -> Path:
     from dichtat.config import data_dir
 
-    return data_dir() / "models" / KO_HW_DIR
+    return data_dir() / "models" / name
+
+
+def ko_hw_dir() -> Path:
+    return _model_dir(KO_HW_DIR)
 
 
 def ko_hw_ready(folder: Path) -> bool:
     return all((folder / name).is_file() for name in KO_HW_FILES)
+
+
+def ko_v6_dir() -> Path:
+    return _model_dir(KO_V6_DIR)
+
+
+def ko_v6_ready(folder: Path) -> bool:
+    return all((folder / name).is_file() for name in (*KO_V6_FILES, KO_V6_KEYS))
 
 
 def _sha256(path: Path) -> str:
@@ -97,22 +122,106 @@ def _download(url: str, dest: Path) -> None:
         shutil.copyfileobj(resp, out, _CHUNK)
 
 
-def install_ko_hw(target: Path, fetch: Callable[[str, Path], None] = _download) -> None:
-    """Tải hai tệp model chữ Hàn viết tay, kiểm mã rồi mới đặt vào `target`. Thư mục tạm nằm
-    cạnh `target` (cùng ổ với dữ liệu app, không dùng Temp trên ổ C); lỗi thì không để lại gì."""
+def _install(
+    target: Path,
+    files: dict[str, str],
+    url: str,
+    label: str,
+    fetch: Callable[[str, Path], None],
+    finish: Callable[[Path], None] | None = None,
+) -> None:
+    """Tải các tệp của một model, kiểm mã rồi mới đặt vào `target`. `url` còn chỗ trống {name};
+    `finish` làm nốt việc trong thư mục tạm trước khi đặt. Thư mục tạm nằm cạnh `target` (cùng ổ
+    với dữ liệu app, không dùng Temp trên ổ C); lỗi thì không để lại gì."""
     target.parent.mkdir(parents=True, exist_ok=True)
     work = target.with_name(target.name + ".tai-ve")
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     try:
-        for name, digest in KO_HW_FILES.items():
-            fetch(KO_HW_URL.format(commit=KO_HW_COMMIT, name=name), work / name)
+        for name, digest in files.items():
+            fetch(url.format(name=name), work / name)
             if _sha256(work / name) != digest:
-                raise OSError(f"Tệp {name} của model chữ Hàn viết tay bị hỏng (sai mã kiểm tra)")
+                raise OSError(f"Tệp {name} của {label} bị hỏng (sai mã kiểm tra)")
+        if finish is not None:
+            finish(work)
         shutil.rmtree(target, ignore_errors=True)
         work.rename(target)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def install_ko_hw(target: Path, fetch: Callable[[str, Path], None] = _download) -> None:
+    """Tải model chữ Hàn viết tay."""
+    url = KO_HW_URL.format(commit=KO_HW_COMMIT, name="{name}")
+    _install(target, KO_HW_FILES, url, "model chữ Hàn viết tay", fetch)
+
+
+def install_ko_v6(target: Path, fetch: Callable[[str, Path], None] = _download) -> None:
+    """Tải model chữ Hàn PP-OCRv6 và rút bảng chữ của nó ra tệp riêng cho RapidOCR."""
+    url = KO_V6_URL.format(commit=KO_V6_COMMIT, name="{name}")
+    _install(target, KO_V6_FILES, url, "model chữ Hàn PP-OCRv6", fetch, _write_v6_keys)
+
+
+def _write_v6_keys(folder: Path) -> None:
+    import yaml  # có sẵn cùng rapidocr
+
+    config = yaml.safe_load((folder / "inference.yml").read_text(encoding="utf-8"))
+    keys = [str(c) for c in config["PostProcess"]["character_dict"]]
+    if keys and keys[-1] == " ":  # RapidOCR tự thêm dấu cách vào cuối bảng
+        keys.pop()
+    (folder / KO_V6_KEYS).write_text("\n".join(keys) + "\n", encoding="utf-8", newline="\n")
+
+
+class _ExtraModel:
+    """Model tải thêm: có rồi thì dùng, chưa có thì tải nền một lần. Trong lúc tải, hoặc khi hỏng,
+    phiên đó dùng model thường."""
+
+    def __init__(
+        self,
+        label: str,
+        folder: Callable[[], Path],
+        ready: Callable[[Path], bool],
+        install: Callable[[Path], None],
+    ) -> None:
+        self.label = label
+        self.folder = folder
+        self._ready = ready
+        self._install = install
+        self._lock = threading.Lock()
+        self.state: str | None = None  # None (chưa thử), "loading", "ready", "failed"
+
+    def available(self) -> bool:
+        with self._lock:
+            if self.state is None:
+                if self._ready(self.folder()):
+                    self.state = "ready"
+                else:
+                    self.state = "loading"
+                    threading.Thread(
+                        target=self._download, name="ocr-model-download", daemon=True
+                    ).start()
+            return self.state == "ready"
+
+    def installed(self) -> bool:
+        """Đã có trên máy (không tải)."""
+        return self._ready(self.folder())
+
+    def broken(self, error: Exception) -> None:
+        log.warning("Không nạp được %s: %s", self.label, error)
+        with self._lock:
+            self.state = "failed"
+
+    def _download(self) -> None:
+        try:
+            self._install(self.folder())
+        except Exception as e:  # noqa: BLE001 - mạng, ổ đầy, sai mã: dùng model thường
+            log.warning("Không tải được %s (%s), dùng model thường", self.label, e)
+            state = "failed"
+        else:
+            log.info("Đã tải %s vào %s", self.label, self.folder())
+            state = "ready"
+        with self._lock:
+            self.state = state
 
 
 def is_available() -> bool:
@@ -219,6 +328,7 @@ class RapidOcr:
         lang: str | None = "ja",
         min_score: float = 0.5,
         hw_dir: Path | None = None,
+        v6_dir: Path | None = None,
         fetch: Callable[[str, Path], None] | None = None,
     ) -> None:
         if not is_available():
@@ -230,11 +340,27 @@ class RapidOcr:
         self._min_score = min_score
         self._engines: dict[str, Any] = {}
         self._lock = threading.Lock()
-        self._hw_dir = hw_dir
-        self._fetch = fetch or _download
-        # Model chữ Hàn viết tay: None (chưa thử), "loading", "ready", "failed"
-        self._hw_state: str | None = None
-        self._engine(self._default_lang)  # tạo sớm để báo lỗi (thiếu mô hình) ngay khi mở
+        get = fetch or _download
+        self._hw = _ExtraModel(
+            "model chữ Hàn viết tay",
+            lambda: hw_dir or ko_hw_dir(),
+            ko_hw_ready,
+            lambda folder: install_ko_hw(folder, get),
+        )
+        self._v6 = _ExtraModel(
+            "model chữ Hàn PP-OCRv6",
+            lambda: v6_dir or ko_v6_dir(),
+            ko_v6_ready,
+            lambda folder: install_ko_v6(folder, get),
+        )
+        # Tạo sớm để báo lỗi (thiếu mô hình) ngay khi mở.
+        if self._default_lang == "ko" and self._v6.installed():
+            try:
+                self._engine("ko-v6")
+                return
+            except RuntimeError as e:
+                self._v6.broken(e)
+        self._engine(self._default_lang)
 
     @staticmethod
     def _check_lang(lang: str) -> str:
@@ -252,8 +378,8 @@ class RapidOcr:
                 return eng
             from rapidocr import LangDet, LangRec, ModelType, OCRVersion, RapidOCR
 
-            hw = lang == "ko-hw"
-            rec_lang, rec_version, rec_type = _REC_MODELS["ko" if hw else lang]
+            extra = {"ko-hw": self._hw, "ko-v6": self._v6}.get(lang)
+            rec_lang, rec_version, rec_type = _REC_MODELS["ko" if extra else lang]
             params = {
                 "Global.log_level": "warning",
                 "Global.use_cls": False,  # chữ game nằm ngang: bỏ bước xoay ảnh cho nhanh
@@ -265,65 +391,53 @@ class RapidOcr:
                 "Rec.ocr_version": OCRVersion(rec_version),
                 "Rec.model_type": ModelType(rec_type),
             }
-            if hw:
-                folder = self._hw_folder()
-                params["Rec.model_path"] = str(folder / "rec_korean_hw.onnx")
-                params["Rec.rec_keys_path"] = str(folder / "ppocrv5_korean_dict.txt")
+            if extra is not None:
+                folder = extra.folder()
+                model, keys = (
+                    ("rec_korean_hw.onnx", "ppocrv5_korean_dict.txt")
+                    if lang == "ko-hw"
+                    else ("model.onnx", KO_V6_KEYS)
+                )
+                params["Rec.model_path"] = str(folder / model)
+                params["Rec.rec_keys_path"] = str(folder / keys)
             try:
                 eng = RapidOCR(params=params)
             except Exception as e:
                 hint = " (lần đầu cần mạng để tải mô hình)" if lang not in BUNDLED_LANGS else ""
                 raise RuntimeError(f"Không nạp được mô hình đọc chữ {lang}{hint}: {e}") from e
-            if hw:  # để xem log biết truyện Hàn có dùng model viết tay không (laptop 24/12)
-                log.info("Đã nạp model chữ Hàn viết tay cho truyện tranh: %s", folder.name)
+            if extra is not None:  # để xem log biết đang đọc bằng model nào (laptop 24/12)
+                log.info("Đã nạp %s: %s", extra.label, folder.name)
             self._engines[lang] = eng
             return eng
 
-    def _hw_folder(self) -> Path:
-        return self._hw_dir or ko_hw_dir()
-
-    def _hw_available(self) -> bool:
-        """Model chữ Hàn viết tay dùng được chưa. Chưa có thì tải nền một lần (trong lúc tải,
-        truyện vẫn đọc bằng model thường); tải hỏng thì cả phiên dùng model thường."""
-        with self._lock:
-            state = self._hw_state
-            if state is None:
-                if ko_hw_ready(self._hw_folder()):
-                    self._hw_state = state = "ready"
-                else:
-                    self._hw_state = state = "loading"
-                    threading.Thread(
-                        target=self._download_hw, name="ko-hw-download", daemon=True
-                    ).start()
-        return state == "ready"
-
-    def _download_hw(self) -> None:
+    def _read_extra(
+        self, extra: _ExtraModel, engine: str, image: np.ndarray
+    ) -> list[OcrLine] | None:
+        """Đọc chữ Hàn bằng model tải thêm. None khi chưa có, hoặc hỏng: cả phiên bỏ model đó."""
+        if not extra.available():
+            return None
         try:
-            install_ko_hw(self._hw_folder(), self._fetch)
-        except Exception as e:  # noqa: BLE001 - mạng, ổ đầy, sai mã: dùng model thường
-            log.warning("Không tải được model chữ Hàn viết tay (%s), truyện dùng model thường", e)
-            state = "failed"
-        else:
-            log.info("Đã tải model chữ Hàn viết tay vào %s", self._hw_folder())
-            state = "ready"
-        with self._lock:
-            self._hw_state = state
+            return self._read(image, engine, "ko")
+        except Exception as e:  # noqa: BLE001 - RapidOCR nạp tệp model lúc đọc, lỗi đủ loại
+            extra.broken(e)
+            return None
 
     def recognize_comic(self, image: np.ndarray, lang: str | None = None) -> list[OcrLine]:
         """Đọc chữ trong bong bóng truyện tranh. Tiếng Hàn: model học thêm chữ viết tay nếu đã
         có (chữ in nhỏ kiểu game thì model này kém hơn, nên chỉ dùng ở đây)."""
         code = self._check_lang(lang) if lang else self._default_lang
-        if code == "ko" and self._hw_available():
-            try:
-                return self._read(image, "ko-hw", code)
-            except RuntimeError as e:  # tệp model hỏng: quay về model thường cả phiên
-                log.warning("Không nạp được model chữ Hàn viết tay: %s", e)
-                with self._lock:
-                    self._hw_state = "failed"
+        if code == "ko":
+            lines = self._read_extra(self._hw, "ko-hw", image)
+            if lines is not None:
+                return lines
         return self.recognize(image, code)
 
     def recognize(self, image: np.ndarray, lang: str | None = None) -> list[OcrLine]:
         code = self._check_lang(lang) if lang else self._default_lang
+        if code == "ko":
+            lines = self._read_extra(self._v6, "ko-v6", image)
+            if lines is not None:
+                return lines
         return self._read(image, code, code)
 
     def _read(self, image: np.ndarray, engine: str, code: str) -> list[OcrLine]:
