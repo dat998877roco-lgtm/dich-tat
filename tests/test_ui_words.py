@@ -21,6 +21,12 @@ from dichtat.context.ui_words_table import TABLE
         ("装备", "zh", "Trang bị"),
         ("裝備", "zh-TW", "Trang bị"),
         ("Now Loading...", "en", "Đang tải..."),
+        ("Find Match", "en", "Tìm trận"),  # model nhỏ: "Tìm kiếm sự tương thích"
+        ("DRAW PHASE", "en", "GIAI ĐOẠN RÚT BÀI"),  # "Giai đoạn vẽ"
+        ("降参", "ja", "Bỏ cuộc"),  # "giảm tham gia"
+        ("消費MP", "ja", "Mana tiêu hao"),
+        ("창 모드", "ko", "Chế độ cửa sổ"),  # "chế độ sáng"
+        ("首通奖励", "zh", "Thưởng qua màn lần đầu"),
         ("ロード中…", "ja", "Đang tải..."),
     ],
 )
@@ -37,6 +43,10 @@ def test_translates_a_word_standing_alone(text, source, vi):
         ("Save the world", "en"),
         ("Right", "en"),  # "phải" hay "đúng rồi"
         ("ミス", "ja"),  # "đánh hụt" hay "cô"
+        ("Draw", "en"),  # "rút bài", "hòa" hay "vẽ"
+        ("Pity", "en"),
+        ("충전", "ko"),  # "nạp tiền" hay "sạc pin"
+        ("除外", "ja"),
         ("Options", "fr"),
         ("", None),
         ("-", None),

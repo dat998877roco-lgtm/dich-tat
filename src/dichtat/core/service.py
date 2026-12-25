@@ -20,6 +20,7 @@ from dataclasses import replace
 
 from dichtat.context.address import enforce
 from dichtat.context.cache_key import make_cache_key
+from dichtat.context.chat_slang import slang_translation
 from dichtat.context.headings import heading_translation
 from dichtat.context.names_ja import find_ja_names
 from dichtat.context.names_ko import find_ko_names
@@ -27,10 +28,11 @@ from dichtat.context.normalize import (
     clean_display_text,
     fix_sentence_case,
     fix_vi_spelling,
-    loose_key,
+    meaning_key,
     normalize_text,
 )
 from dichtat.context.numbers import fill_template, make_template, template_key
+from dichtat.context.pairs import fix_pairs
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.context.repetition import trim_repetition
 from dichtat.context.sound_effects import translate_sfx
@@ -150,18 +152,20 @@ class TranslationService:
     ) -> str | None:
         """Khóa bộ nhớ dịch phụ theo chữ đã bỏ dấu câu, khoảng trắng, dấu lạ: cùng một dòng chữ
         game mà OCR đọc lệch chút ít ("Duel Pass." / "Duel Pass" / "Duel Pas s") dùng lại bản dịch
-        đã có, không tốn thêm lượt gọi model. Chữ quá ngắn thì không dùng (dễ trùng nhầm)."""
-        key = loose_key(text, fold_case=False)
+        đã có, không tốn thêm lượt gọi model. Dấu làm đổi nghĩa thì giữ (meaning_key).
+        Chữ quá ngắn thì không dùng (dễ trùng nhầm)."""
+        key = meaning_key(text)
         if len(key) < 4:
             return None
-        return self._key("\u241f" + key, ctx, speaker)
+        # "2": khóa trước vòng 49 bỏ cả dấu hỏi, dấu trừ, dấu kana nên có thể đang giữ bản dịch sai.
+        return self._key("\u241f2" + key, ctx, speaker)
 
     def _template_key(
         self, text: str, ctx: TranslationContext, speaker: Address | None = None
     ) -> str | None:
         """Khóa mẫu theo con số: "Gold 3,450" và "Gold 12,800" cùng khóa."""
         key = template_key(text)
-        return None if key is None else self._key("\u2400" + key, ctx, speaker)
+        return None if key is None else self._key("\u24002" + key, ctx, speaker)
 
     def lookup(
         self, segments: Sequence[Segment], ctx: TranslationContext
@@ -193,6 +197,8 @@ class TranslationService:
                 rule = translate_sfx(norm)  # "シーン": model nhỏ dịch thành "Cảnh"
             if rule is None and not ctx.comic:  # nút "SHOP": model nhỏ dịch thành "TÔI MUA"
                 rule = ui_word_translation(norm, ctx.source_lang, ctx.target_lang, ctx.glossary)
+                if rule is None and ctx.target_lang == "vi":  # "gg wp": model nhỏ để nguyên
+                    rule = slang_translation(norm, ctx.glossary)
             if rule is not None:
                 self.stats["rules"] += 1
                 results.append(Translation(seg.region_id, seg.version, rule, from_cache=True))
@@ -444,8 +450,11 @@ class TranslationService:
             text = None if raw is None else _display(seg.text, raw)
             if text is None:
                 continue
-            if seg.speaker is not None and ctx.target_lang == "vi":
-                text = enforce(text, seg.speaker)
+            if ctx.target_lang == "vi":
+                if seg.speaker is not None:
+                    text = enforce(text, seg.speaker)
+                elif not ctx.address:  # hồ sơ game đã ghi cách xưng hô thì theo hồ sơ
+                    text = fix_pairs(seg.text, text)
             done.add(seg.region_id)
             translated_by_norm[_same(seg)] = text
             if not cacheable:

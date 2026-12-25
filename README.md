@@ -195,6 +195,7 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | Dự án | Giấy phép | Dùng vào |
 | --- | --- | --- |
 | [MORT](https://github.com/kmonkeyhead/MORT) | MIT | Ý tưởng nền "phục hồi" dưới chữ: `render/style.py` (`background_patch`) |
+| [cs2-chat-translator](https://github.com/tibrusjer/cs2-chat-translator) (tibrusjer) | MIT | Cách xử lý tiếng lóng trong chat game, vài mục tiếng Trung, `context/chat_slang.py`; mã và bảng viết riêng |
 | [LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator) | Apache-2.0 | Cách đọc cửa sổ Live Captions (tên lớp, AutomationId, ẩn cửa sổ), cách tách câu: `engines/stt/live_captions.py` |
 | [whisper_streaming](https://github.com/ufal/whisper_streaming) | MIT | Tham khảo cho hướng phụ đề hiện dần từng chữ (chưa làm) |
 | [Textractor](https://github.com/Artikash/Textractor) | GPL-3.0 | Chỉ tham khảo ý tưởng (không lấy code): tiện ích "Copy to Clipboard" để nối với app, cách gỡ ký tự/câu lặp trong `app/clipboard_mode.py` |
@@ -219,12 +220,16 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [korean-ppocrv6-small-rec](https://huggingface.co/Beeam9/korean-ppocrv6-small-rec) (Beeam9, commit d47e7e9) | Apache-2.0 | Model đọc chữ Hàn trong game và trang web `engines/ocr/rapid_ocr.py` (`recognize`); tải về lần đầu cần (18 MB). PP-OCRv6 small của PaddleOCR học thêm trên dữ liệu AI Hub số 81 (aihub.or.kr, Bộ Khoa học và CNTT Hàn Quốc và NIA) và Wikipedia tiếng Hàn (CC BY-SA 4.0) |
 | [mecab-ipadic](https://github.com/taku910/mecab) (NAIST, ICOT) | Giấy phép NAIST/ICOT, cho phép phát hành lại kèm thông báo bản quyền | Cách đọc họ, tên người Nhật trong `context/ten_nhat.tsv.gz`; thông báo đầy đủ ở `context/ten_nhat.NGUON.txt` |
 | [japanese-personal-name-dataset](https://github.com/shuheilocale/japanese-personal-name-dataset) (shuheilocale) | MIT | Thêm tên gọi mới hơn và thứ tự cách đọc cho cùng bảng đó |
-| [wordfreq](https://github.com/rspeer/wordfreq) 3.1.1 (Robyn Speer) | Dữ liệu CC BY-SA 4.0 | Danh sách từ thường tiếng Hàn hai âm tiết `context/tu_han.txt` (cũng CC BY-SA 4.0, nguồn và thay đổi ghi trong `tu_han.NGUON.txt`), để bộ dò tên người Hàn `context/names_ko.py` không nhận nhầm từ thường thành tên |
+| [wordfreq](https://github.com/rspeer/wordfreq) 3.1.1 (Robyn Speer) | Dữ liệu CC BY-SA 4.0 | Danh sách từ thường tiếng Hàn hai âm tiết `context/tu_han.txt` (cũng CC BY-SA 4.0, nguồn và thay đổi ghi trong `tu_han.NGUON.txt`), để bộ dò tên người Hàn `context/names_ko.py` không nhận nhầm từ thường thành tên; 6.000 từ thường tiếng Anh `context/tu_thuong_en.txt` (cùng giấy phép, nguồn trong `tu_thuong_en.NGUON.txt`), để `context/heard_names.py` không đổi nhầm từ thường thành tên riêng; 3.000 từ katakana tiếng Nhật `context/tu_thuong_ja.txt` và 10.000 từ thường tiếng Trung `context/tu_thuong_zh.txt` (cùng giấy phép, nguồn trong `tu_thuong_cjk.NGUON.txt`) cho `context/heard_names_cjk.py` |
+| [pinyin-data](https://github.com/mozillazg/pinyin-data) (mozillazg, commit 5294a27) | MIT; dữ liệu gốc Unihan theo Unicode License v3 | Bảng âm đọc chữ Hán `context/am_han.txt`, thông báo đầy đủ ở `context/am_han.NGUON.txt` |
+| [zASR-zh-context](https://github.com/PassByYou888/zASR-zh-context) (PassByYou888, commit ddd2fba) | Apache-2.0 | Cách so tên tiếng Trung theo âm và gộp âm hay lẫn trong `context/heard_names_cjk.py`, viết lại |
 | [PolyglotUnity](https://github.com/agens-no/PolyglotUnity) (agens-no, bảng Polyglot Gamedev) | MIT | Danh sách ý chữ giao diện game cần có cho bảng nút Anh, Nhật, Hàn, Trung `context/ui_words_table.py`; bảng tự soạn |
 | [yumemiru](https://github.com/Aashay-Git/yumemiru) (Aashay-Git) | MIT | Cách làm bảng chữ menu dịch cố định, không gọi model (`context/ui_words.py`); mã viết lại |
 | [MangaTranslator](https://github.com/meangrinch/MangaTranslator) | Apache-2.0 | Ý tưởng tự nhớ tên riêng theo từng bộ truyện: model đề nghị tên mới, app chỉ nhận tên có trong chữ gốc (`core/service.py`, bảng `learned_names`); mã viết lại |
 | OverSub | Giữ mọi quyền (chỉ học ý tưởng, không lấy mã) | Câu chỉ đổi con số dùng lại bản dịch theo mẫu (`context/numbers.py`) |
 | [TA-LiveSub](https://github.com/AnhNgo18/TA-LiveSub) | MIT | Ý tưởng chặn lặp chữ vô tận (`context/repetition.py`), bỏ ngữ cảnh giọng nói cũ quá 45 s; cách tự tìm vùng phụ đề và các ngưỡng (`core/subtitle_roi.py`, viết lại theo `talivesub/autoroi.py`) |
+| [vietgame-localizer](https://github.com/NhatJiroC/vietgame-localizer) (NhatJiroC) | MIT | Ý tưởng dò cặp xưng hô lệch trong một câu, `context/pairs.py`; mã viết riêng |
+| [Live-Trans](https://github.com/wew571/Live-Trans) (wew571) | Apache-2.0 | Ý tưởng so câu cũ mà vẫn giữ dấu kana, dấu hỏi, con số, `meaning_key` trong `context/normalize.py`; mã viết riêng |
 
 ## Cấu trúc
 

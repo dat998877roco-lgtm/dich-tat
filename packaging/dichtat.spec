@@ -35,6 +35,13 @@ datas += [
     (str(SRC / "dichtat/context/ten_nhat.NGUON.txt"), "dichtat/context"),
     (str(SRC / "dichtat/context/tu_han.txt"), "dichtat/context"),
     (str(SRC / "dichtat/context/tu_han.NGUON.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/tu_thuong_en.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/tu_thuong_en.NGUON.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/tu_thuong_ja.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/tu_thuong_zh.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/am_han.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/tu_thuong_cjk.NGUON.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/am_han.NGUON.txt"), "dichtat/context"),
 ]
 
 # Windows OCR (winrt), chụp cửa sổ (windows_capture), thu tiếng loa (pyaudiowpatch),

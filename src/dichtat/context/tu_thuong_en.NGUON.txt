@@ -1,0 +1,6 @@
+tu_thuong_en.txt: 6.000 từ thường gặp nhất trong tiếng Anh, để không đổi nhầm từ thường thành tên riêng.
+
+Lấy từ danh sách từ tiếng Anh của wordfreq 3.1.1 (Robyn Speer), https://github.com/rspeer/wordfreq
+Dữ liệu wordfreq theo giấy phép CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+Thay đổi: chỉ giữ từ viết bằng chữ cái, xếp theo bảng chữ cái, bỏ tần suất.
+Tệp tu_thuong_en.txt cũng theo giấy phép CC BY-SA 4.0.
