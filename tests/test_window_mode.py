@@ -709,6 +709,32 @@ def test_faded_region_is_not_drawn():
     assert [v.text for v in scanner.snapshot()] == [f"[vi] {QUEST}"]
 
 
+def test_views_carry_source_alignment():
+    """Bản dịch vẽ căn như chữ gốc; menu mất bớt mục thì mục còn lại không dời ngang."""
+    from dichtat.core.models import TextBlock, Translation
+
+    scanner, _ = make_scanner(Scene(), MockTranslator())
+    frame = np.zeros((400, 600, 4), np.uint8)
+    scanner._frame, scanner._origin = frame, Rect(0, 0, 600, 400)
+    subtitle = (
+        OcrLine("I waited here for you", Rect(300, 20, 280, 20)),
+        OcrLine("all afternoon.", Rect(380, 48, 120, 20)),
+    )
+    menu = [
+        TextBlock((), Rect(20, 100, 120, 20), "Start the game"),
+        TextBlock((), Rect(20, 150, 60, 20), "Settings"),
+    ]
+    joined = TextBlock(subtitle, Rect(300, 20, 280, 48), "I waited here for you all afternoon.")
+    for region in scanner._tracker.update([joined, *menu]).changed:
+        assert scanner._tracker.accept(
+            Translation(region.region_id, region.version, f"[vi] {region.source_text}")
+        )
+    assert [v.align for v in scanner.snapshot()] == ["center", "left", "left"]
+    gone = scanner._tracker.regions()[-1].region_id
+    scanner._tracker.remove([gone])
+    assert [v.align for v in scanner.snapshot()] == ["center", "left"]
+
+
 def test_text_still_appearing_letter_by_letter_waits_for_model():
     """Hội thoại chạy từng chữ: lần đọc sau dài hơn đang chờ xác nhận thì chưa gọi model (kết
     quả cho câu dở dang sẽ bị bỏ, còn phí một lượt). Đọc lệch vài ký tự thì vẫn gọi như thường."""

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from dichtat.context.normalize import loose_key, normalize_text
+from dichtat.core.alignment import lines_align
 from dichtat.core.models import Rect, TextBlock, TextRegion, Translation
 
 
@@ -409,7 +410,11 @@ class RegionTracker:
 
     def _add(self, block: TextBlock) -> TextRegion:
         region = TextRegion(
-            region_id=self._next_id, rect=block.rect, source_text=block.text, lang=block.lang
+            region_id=self._next_id,
+            rect=block.rect,
+            source_text=block.text,
+            lang=block.lang,
+            align=lines_align(block.lines),
         )
         self._next_id += 1
         self._regions[region.region_id] = region
@@ -582,6 +587,7 @@ class RegionTracker:
         if ocr_key(block.text) == ocr_key(region.source_text):
             # Cùng chữ, chỉ khác ở ký tự OCR hay đọc lẫn: giữ chữ và bản dịch đang có.
             region.pending_text, region.pending_count = None, 0
+            region.align = region.align or lines_align(block.lines)
             if rect_moved(region.rect, block.rect, tight=tight):
                 region.rect = block.rect
             return False
@@ -611,6 +617,7 @@ class RegionTracker:
             region.stale_text = None
         region.source_text = block.text
         region.lang = block.lang
+        region.align = lines_align(block.lines)
         region.rect = block.rect
         region.version += 1
         region.translated_text = None

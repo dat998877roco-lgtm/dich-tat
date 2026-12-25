@@ -147,6 +147,8 @@ class TextRegion:
     rolling: bool = False
     partial: bool = False
     shown_version: int = 0
+    # Chữ gốc căn trái, giữa hay phải (core/alignment.py); None: một dòng, chữ dọc, chưa biết.
+    align: str | None = None
 
     @property
     def needs_translation(self) -> bool:

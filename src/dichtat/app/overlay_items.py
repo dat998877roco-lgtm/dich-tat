@@ -29,6 +29,9 @@ def build_overlay_items(
     patches = list(ocr.block_patches) or [None] * len(rects)
     if len(patches) != len(rects):
         patches = [None] * len(rects)
+    aligns = list(ocr.block_aligns)
+    if len(aligns) != len(rects):
+        aligns = [None] * len(rects)
     if len(parts) != len(rects):
         union = rects[0]
         for r in rects[1:]:
@@ -36,8 +39,9 @@ def build_overlay_items(
         rects, parts = [union], ["\n".join(p for p in parts if p.strip())]
         colors = colors[:1]
         patches = [None]  # khung gộp: dùng nền màu trơn
+        aligns = [None]
     items = []
-    for r, text, (bg, fg), patch in zip(rects, parts, colors, patches, strict=False):
+    for r, text, (bg, fg), patch, align in zip(rects, parts, colors, patches, aligns, strict=False):
         if not text.strip():
             continue
         x0, y0 = screen.to_logical(region.x + r.x, region.y + r.y)
@@ -52,6 +56,7 @@ def build_overlay_items(
                 bg=bg,
                 fg=fg,
                 bg_image=patch,
+                align=align,
             )
         )
     return items
@@ -85,6 +90,7 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
                 fg=r.fg,
                 bg_image=getattr(r, "bg_patch", None),
                 text_box=text_box,
+                align=getattr(r, "align", None),
             )
         )
     return items

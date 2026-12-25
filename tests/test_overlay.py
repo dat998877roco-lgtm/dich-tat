@@ -299,3 +299,49 @@ def test_layout_uses_text_box_inside_round_bubble(qapp):
     assert _inside(inner, lay)
     plain = OverlayItem(100, 100, 200, 140, text)
     assert text_item(plain) is plain and _inside(plain, layout_replace_all([plain], base, 48)[0])
+
+
+@pytest.mark.parametrize("align", ["left", "center", "right", None])
+def test_translation_follows_source_alignment(qapp, align):
+    """Câu dịch hai dòng và nhãn ngắn hơn khung đều sát mép (hoặc tâm) mà chữ gốc thẳng theo."""
+    from PySide6.QtGui import QFont, QImage
+
+    from dichtat.render.overlay import OverlayItem, OverlayWindow
+
+    para = OverlayItem(
+        50, 20, 300, 60, "Tôi đã đợi cậu ở đây suốt cả buổi chiều.", (0, 0, 0), align=align
+    )
+    label = OverlayItem(50, 120, 300, 30, "Chơi", (0, 0, 0), align=align)
+    win = OverlayWindow()
+    win.base_font = QFont("DejaVu Sans")
+    win.max_font_px = 20
+    win.resize(400, 200)
+    win.set_items([para, label])
+    image = QImage(400, 200, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    win.render(image)
+
+    def ink(y0, y1):
+        xs = [
+            x
+            for y in range(y0, y1)
+            for x in range(50, 350)
+            if image.pixelColor(x, y).red() > 128 and image.pixelColor(x, y).alpha() > 128
+        ]
+        return min(xs), max(xs)
+
+    last_line = ink(52, 80)  # dòng cuối ngắn hơn khung
+    short = ink(120, 150)
+    middle = (last_line[0] + last_line[1]) / 2
+    if align in ("left", None):
+        assert last_line[0] < 60 and last_line[1] < 330
+    elif align == "right":
+        assert last_line[1] > 340 and last_line[0] > 70
+    else:
+        assert abs(middle - 200) <= 3
+    if align == "left":
+        assert short[0] < 60
+    elif align == "right":
+        assert short[1] > 340
+    else:  # chưa biết: nhãn một dòng vẫn nằm giữa khung như trước
+        assert abs((short[0] + short[1]) / 2 - 200) <= 3

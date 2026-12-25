@@ -21,6 +21,7 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
+from dichtat.core.alignment import CENTER, LEFT, RIGHT
 from dichtat.render.text_style import (
     DEFAULT_FONT,
     STYLE_BOX,
@@ -52,6 +53,7 @@ class OverlayItem:
     bg_image: np.ndarray | None = field(default=None, compare=False, repr=False)
     # (x, y, w, h) chỗ đặt chữ khi che chữ gốc nếu hẹp hơn khung (lòng bong bóng tròn); None: khung
     text_box: tuple[float, float, float, float] | None = None
+    align: str | None = None  # căn như chữ gốc: "left", "center", "right"; None: chưa biết
 
 
 def text_item(item: OverlayItem) -> OverlayItem:
@@ -153,12 +155,24 @@ class ReplaceLayout:
 _SINGLE_FLAGS = (
     int(Qt.AlignmentFlag.AlignLeft) | int(Qt.AlignmentFlag.AlignTop) | int(Qt.TextFlag.TextDontClip)
 )
-_WRAP_FLAGS = (
-    int(Qt.TextFlag.TextWordWrap)
-    | int(Qt.AlignmentFlag.AlignLeft)
-    | int(Qt.AlignmentFlag.AlignVCenter)
-    | int(Qt.TextFlag.TextDontClip)
-)
+_H_ALIGN = {
+    LEFT: int(Qt.AlignmentFlag.AlignLeft),
+    CENTER: int(Qt.AlignmentFlag.AlignHCenter),
+    RIGHT: int(Qt.AlignmentFlag.AlignRight),
+}
+
+
+def wrap_flags(align: str | None) -> int:
+    """Cờ vẽ chữ tự xuống dòng, căn ngang như chữ gốc (chưa biết thì căn trái).
+
+    TextDontClip: chữ hoa nhiều dấu (Ặ, Ỗ) ở phông có khoảng dòng hẹp không bị Qt cắt mất dấu.
+    """
+    return (
+        int(Qt.TextFlag.TextWordWrap)
+        | _H_ALIGN.get(align or LEFT, _H_ALIGN[LEFT])
+        | int(Qt.AlignmentFlag.AlignVCenter)
+        | int(Qt.TextFlag.TextDontClip)
+    )
 
 
 def _font_px(base: QFont, px: int) -> QFont:
@@ -206,15 +220,39 @@ def fit_single_line(
     return best
 
 
-def _single_rect(font: QFont, ink: QRectF, inner: QRectF) -> QRectF:
-    """Vùng vẽ một dòng (căn trái) sao cho nét chữ nằm giữa khung theo cả hai chiều.
+def _edge_indent(inner: QRectF, text_w: float) -> float:
+    """Lùi chữ vào từ mép khung cho trùng mép chữ gốc, nếu còn chỗ.
+
+    Khung che đã nới 3-6 pixel ra quanh chữ gốc (cover_pad trong app/window_mode.py)."""
+    return max(0.0, min(inner.width() - text_w - 1, max(2.0, 0.1 * inner.height()), 6.0))
+
+
+def _wrap_rect(font: QFont, text: str, inner: QRectF, align: str | None) -> QRectF:
+    """Vùng vẽ đoạn tự xuống dòng, lùi vào ở phía chữ gốc thẳng mép."""
+    if align not in (LEFT, RIGHT):
+        return inner
+    flags = int(Qt.TextFlag.TextWordWrap)
+    space = QRectF(0, 0, inner.width(), 1e6)
+    indent = _edge_indent(inner, QFontMetricsF(font).boundingRect(space, flags, text).width())
+    return inner.adjusted(indent if align == LEFT else 0, 0, -indent if align == RIGHT else 0, 0)
+
+
+def _single_rect(font: QFont, ink: QRectF, inner: QRectF, align: str | None) -> QRectF:
+    """Vùng vẽ một dòng sao cho nét chữ nằm giữa khung theo chiều dọc, còn chiều ngang thì sát
+    mép mà chữ gốc thẳng theo (chưa biết thì nằm giữa).
 
     Căn theo nét chữ chứ không theo bề rộng chữ (advance): nét chữ nghiêng, chữ có đuôi
     thò ra ngoài advance vài pixel, căn theo advance thì lòi ra mép khung.
     """
     fm = QFontMetricsF(font)
     baseline = inner.center().y() - (ink.top() + ink.bottom()) / 2
-    x0 = inner.center().x() - (ink.left() + ink.right()) / 2
+    indent = _edge_indent(inner, ink.width())
+    if align == LEFT:
+        x0 = inner.left() + indent - ink.left()
+    elif align == RIGHT:
+        x0 = inner.right() - indent - ink.right()
+    else:
+        x0 = inner.center().x() - (ink.left() + ink.right()) / 2
     width = max(fm.horizontalAdvance(" ") + ink.right(), inner.right() - x0)
     return QRectF(x0, baseline - fm.ascent(), width, fm.height())
 
@@ -354,18 +392,23 @@ def _layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) ->
     wrap_ok = needed <= item.h + 2 * PADDING + 0.5
     if single is not None and (not wrap_ok or single[0].pixelSize() >= wrap_font.pixelSize()):
         font, ink = single
-        return ReplaceLayout(font, text, box, _single_rect(font, ink, inner), _SINGLE_FLAGS, True)
+        where = _single_rect(font, ink, inner, item.align)
+        return ReplaceLayout(font, text, box, where, _SINGLE_FLAGS, True)
+    flags = wrap_flags(item.align)
     if wrap_ok:
-        return ReplaceLayout(wrap_font, text, box, inner, _WRAP_FLAGS, False)
+        where = _wrap_rect(wrap_font, text, inner, item.align)
+        return ReplaceLayout(wrap_font, text, box, where, flags, False)
     # Cỡ nhỏ nhất vẫn không vừa: rút gọn.
     font = _font_px(base, REPLACE_MIN_PX)
     fm = QFontMetricsF(font)
     if inner.height() < 2 * fm.height():
         short = fm.elidedText(text, Qt.TextElideMode.ElideRight, inner.width())
         ink = fm.tightBoundingRect(short or "…")
-        return ReplaceLayout(font, short, box, _single_rect(font, ink, inner), _SINGLE_FLAGS, True)
+        where = _single_rect(font, ink, inner, item.align)
+        return ReplaceLayout(font, short, box, where, _SINGLE_FLAGS, True)
     short = _elide_wrapped(font, text, inner.width(), inner.height())
-    return ReplaceLayout(font, short, box, inner, _WRAP_FLAGS, False)
+    where = _wrap_rect(font, short, inner, item.align)
+    return ReplaceLayout(font, short, box, where, flags, False)
 
 
 def place_box(item: OverlayItem, needed: float, mode: DisplayMode, area_h: float) -> QRectF:
@@ -435,14 +478,6 @@ class OverlayWindow(QWidget):
     def paintEvent(self, event) -> None:  # noqa: ANN001, ARG002, N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        # Chữ canh giữa theo chiều dọc: bản dịch ngắn hơn khung gốc vẫn nằm đúng dòng chữ gốc.
-        # TextDontClip: chữ hoa nhiều dấu (Ặ, Ỗ) ở phông có khoảng dòng hẹp không bị Qt cắt mất dấu.
-        flags = (
-            int(Qt.TextFlag.TextWordWrap)
-            | int(Qt.AlignmentFlag.AlignLeft)
-            | int(Qt.AlignmentFlag.AlignVCenter)
-            | int(Qt.TextFlag.TextDontClip)
-        )
         lays = (
             layout_replace_all(self._items, self.base_font, self.max_font_px)
             if self.mode is DisplayMode.REPLACE
@@ -455,7 +490,8 @@ class OverlayWindow(QWidget):
             # Song ngữ (khung tự cao theo chữ): không để từ cuối ngắn như "à?”" đứng một mình.
             # Che chữ gốc thì khung chật, giữ nguyên để không phải co chữ nhỏ hơn.
             text = item.text if self.mode is DisplayMode.REPLACE else keep_last_words(item.text)
-            item_flags = flags
+            # Chữ canh giữa theo chiều dọc: bản dịch ngắn hơn khung gốc vẫn nằm đúng dòng chữ gốc.
+            item_flags = wrap_flags(item.align)
             if self.mode is DisplayMode.REPLACE:
                 lay = lays[idx] or layout_replace(
                     text_item(item), text, self.base_font, self.max_font_px

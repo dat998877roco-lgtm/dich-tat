@@ -32,6 +32,7 @@ from dichtat.app.trace import WindowTrace
 from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
+from dichtat.core.alignment import CENTER, column_aligns
 from dichtat.core.chunks import CHUNK_CHARS, LONG_TEXT_CHARS, split_chunks
 from dichtat.core.comic import BoxReader
 from dichtat.core.models import (
@@ -580,6 +581,7 @@ class RegionView:
     pad: int = 0  # nới khung che ra mỗi phía bấy nhiêu pixel vật lý (bg_patch đã tính cả phần nới)
     # chỗ đặt chữ nếu hẹp hơn khung che (lòng bong bóng tròn, pixel vật lý trên màn hình)
     text_rect: Rect | None = None
+    align: str | None = None  # căn chữ như chữ gốc (core/alignment.py)
 
 
 def cover_pad(h: int) -> int:
@@ -832,7 +834,16 @@ class WindowScanner(QObject):
         out = []
         keep: dict[int, tuple] = {}
         shown = []
-        for r in self._tracker.regions():
+        regions = self._tracker.regions()
+        # Xét cả vùng chưa có bản dịch, để chữ không dời ngang khi các nhãn cạnh nó dịch xong.
+        aligns = dict(
+            zip(
+                (r.region_id for r in regions),
+                column_aligns([r.rect for r in regions], [r.align for r in regions]),
+                strict=True,
+            )
+        )
+        for r in regions:
             text = r.display_text
             if not text or r.faded:  # chữ bị bảng trong mờ đè, đang mờ dần: không vẽ đè lên
                 continue
@@ -847,7 +858,7 @@ class WindowScanner(QObject):
             key = (r.version, rect, origin)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
-                bg, fg, patch, room = cached[1]
+                bg, fg, patch, room, kept = cached[1]
             else:
                 local = rect.offset(-origin.x, -origin.y)
                 fill = flat_fill(frame, local, pad) if self._comic_on else None
@@ -862,8 +873,12 @@ class WindowScanner(QObject):
                     bg = border_color(frame, local)
                     patch = background_patch(frame, local, inflate=pad)
                 fg = text_color(frame, local, bg)
-            keep[r.region_id] = (key, (bg, fg, patch, room))
-            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room))
+                kept = None
+            # Truyện tranh: lời thoại căn giữa bong bóng, trừ khi thấy rõ chữ gốc căn kiểu khác.
+            # Nhãn thẳng cột với nó vừa biến mất thì giữ kiểu căn đã biết, chữ không dời ngang.
+            align = aligns[r.region_id] or kept or (CENTER if self._comic_on else None)
+            keep[r.region_id] = (key, (bg, fg, patch, room, align))
+            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align))
         self._looks = keep
         return drop_overlapping(out)
 
