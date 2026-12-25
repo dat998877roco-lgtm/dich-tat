@@ -72,6 +72,11 @@ ABSORB_INSIDE = (
 )
 
 
+def _same_row(a: Rect, b: Rect) -> bool:
+    """Hai khung nằm trên cùng một hàng chữ (chồng nhau theo chiều dọc từ nửa chiều cao)."""
+    return min(a.bottom, b.bottom) - max(a.y, b.y) >= 0.5 * min(a.h, b.h)
+
+
 def ocr_key(text: str) -> str:
     """Khóa lỏng coi các ký tự OCR hay lẫn là một: "LP BOOO" và "LP 8000" cùng khóa."""
     return loose_key(text).translate(_CONFUSABLE)
@@ -417,7 +422,10 @@ class RegionTracker:
             if region.needs_translation and r.display_text is None:
                 continue  # cả hai chưa có gì để hiện: bản dịch của dòng này có thể đang về
             if 2 <= len(own) < len(key) and holds_text(key, own):
-                shown.append((r.rect.y, r.display_text))
+                # Mẩu cùng hàng là nửa từ OCR đọc vỡ ('Mi' + 'Ions' của 'Missions', laptop 25/12):
+                # bỏ vùng nhưng không ghép bản dịch của nó, ghép ra chữ vô nghĩa.
+                if not _same_row(r.rect, old_rect):
+                    shown.append((r.rect.y, r.display_text))
                 del self._regions[r.region_id]
                 removed_now.append(r.region_id)
         if len(shown) > 1 and region.translated_text is None:

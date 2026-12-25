@@ -522,3 +522,19 @@ def test_label_inside_a_merged_block_stays_when_seen_on_its_own():
     t.update([block("Exit now or press Cancel", big), block("Cancel", small)])
     t.update([block("Exit now or press Cancel", big), block("Cancel", small)])
     assert len(t.regions()) == 2
+
+
+def test_broken_word_pieces_on_one_row_are_absorbed_without_a_joined_translation():
+    """Laptop 25/12, vết Master Duel B: OCR đọc 'Missions' thành 'Mi' và 'Ions', lần sau đọc trọn.
+    Vùng mẩu thừa bị bỏ, nhưng bản dịch tạm không ghép hai mẩu thành chữ vô nghĩa."""
+    t = RegionTracker()
+    left, right = Rect(100, 100, 24, 20), Rect(128, 100, 52, 20)
+    one, two = t.update([block("Mi", left), block("Ions", right)]).changed
+    t.accept(Translation(one.region_id, 1, "[vi] Mi"))
+    t.accept(Translation(two.region_id, 1, "[vi] Ions"))
+    word = Rect(100, 100, 80, 20)
+    t.update([block("Missions", word)])
+    t.update([block("Missions", word)])
+    (only,) = t.regions()
+    assert only.source_text == "Missions"
+    assert only.display_text in (None, "[vi] Mi", "[vi] Ions")
