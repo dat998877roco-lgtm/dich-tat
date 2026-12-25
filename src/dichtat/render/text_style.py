@@ -34,6 +34,9 @@ log = logging.getLogger(__name__)
 DEFAULT_FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 # Phông hay có sẵn trên Windows và đủ dấu tiếng Việt, đưa lên đầu danh sách chọn.
 PREFERRED_FONTS = ("Segoe UI", "Arial", "Tahoma", "Verdana", "Times New Roman", "Calibri")
+# Phông có chân cho bản dịch khi chữ game có chân. Times New Roman đứng đầu: đã soi trên laptop,
+# chữ hai dấu (Ỗ, Ẫ) rõ từ 14 px. Hai phông cuối cho máy Linux chạy kiểm thử.
+SERIF_FONTS = ("Times New Roman", "Cambria", "Georgia", "DejaVu Serif", "Liberation Serif")
 VI_SAMPLE = "Xin chào lữ khách! Ặ ẵ ễ ộ ữ ỹ"
 
 
@@ -88,6 +91,13 @@ def vietnamese_fonts() -> list[str]:
     ]
     first = [f for f in PREFERRED_FONTS if f in found]
     return first + sorted(f for f in found if f not in first)
+
+
+@functools.cache
+def serif_font() -> str | None:
+    """Phông có chân đủ chữ tiếng Việt có sẵn trên máy; None: không có. Cần QApplication."""
+    installed = set(QFontDatabase.families())
+    return next((f for f in SERIF_FONTS if f in installed and covers_vietnamese(f)), None)
 
 
 def tune_font(font: QFont) -> QFont:

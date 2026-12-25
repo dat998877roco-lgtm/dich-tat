@@ -93,6 +93,7 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
                 bg_image=getattr(r, "bg_patch", None),
                 text_box=text_box,
                 align=getattr(r, "align", None),
+                serif=getattr(r, "serif", None),
                 src_px=ink.px * scale if ink else None,
                 insets=(
                     ((ink.left + grow) * scale + extra, (ink.right + grow) * scale + extra)

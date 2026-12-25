@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 from dichtat.app.settings import Settings
 from dichtat.platform.hotkey import parse_hotkey
-from dichtat.render.text_style import VI_SAMPLE, make_font, vietnamese_fonts
+from dichtat.render.text_style import DEFAULT_FONT, VI_SAMPLE, make_font, vietnamese_fonts
 
 log = logging.getLogger(__name__)
 
@@ -248,7 +248,11 @@ class SettingsDialog(QDialog):
         )
         fonts = vietnamese_fonts()
         self.font_box = _combo([(f, f) for f in fonts], s.overlay_font)
-        self.font_box.setToolTip("Chỉ liệt kê phông có đủ dấu tiếng Việt trên máy này")
+        self.font_box.setToolTip(
+            "Chỉ liệt kê phông có đủ dấu tiếng Việt trên máy này.\n"
+            f"Để {DEFAULT_FONT}: chữ game có chân thì bản dịch cũng dùng phông có chân.\n"
+            "Chọn phông khác: mọi bản dịch dùng đúng phông đó."
+        )
         self.bold_box = QCheckBox("In đậm")
         self.bold_box.setChecked(s.overlay_bold)
         self.style_box = _combo(STYLE_CHOICES, s.text_style)
