@@ -63,6 +63,9 @@ class Settings:
     # Nhận ra ai đang nói (model CAM++ 28 MB, tải lần đầu) để xưng hô đúng vai khi hai người nói
     # chuyện. Chỉ dùng khi dịch bằng model trên máy (Ollama).
     voice_speakers: bool = True
+    # Phụ đề giọng nói hiện bản nháp của bộ dịch nhanh ngay khi nghe xong câu, bản dịch của bộ dịch
+    # chính thay vào sau. Dùng chung model với fast_draft.
+    voice_draft: bool = True
     # tự nhớ tên riêng (người, nơi, chiêu thức) model đã dịch, giữ cách viết thống nhất
     learn_names: bool = True
     # Đọc web: hiện ngay bản nháp của model dịch Firefox (chạy trên máy, tải ~32 MB lần đầu; Trung

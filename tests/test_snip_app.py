@@ -724,6 +724,10 @@ def test_draft_translator_per_source_language_with_a_real_translator(qapp):
         assert zh is not None and zh.model_id == "hachimi2-30-qt-zh-vi"
         assert tw is not None and tw is not zh and c._draft_translator("zh-TW") is tw
         assert c._draft_translator("vi") is None
+        # Phụ đề giọng nói dùng chung bộ dịch, riêng tiếng Trung nói thì qua tiếng Anh.
+        assert c._load_draft("en", spoken=True) is d
+        assert c._load_draft("zh", spoken=True).model_id == "firefox-zh-en-vi"
+        assert c._draft_translator("zh") is zh
         c.settings.fast_draft = False
         assert c._draft_translator("en") is None
         c.settings.fast_draft, c.settings.translator = True, "mock"

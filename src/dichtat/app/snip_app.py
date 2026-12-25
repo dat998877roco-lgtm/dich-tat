@@ -375,6 +375,7 @@ class SnipController(QObject):
         self._denoise_failed = False  # đã thử tải model lọc nhạc mà không được (mất mạng...)
         # bộ dịch nháp khi đọc web theo tiếng nguồn (nạp model một lần mỗi tiếng)
         self._drafts: dict[str, Translator] = {}
+        self._drafts_lock = threading.Lock()  # luồng quét màn hình và luồng nghe dùng chung
         self._comic = None  # bộ cấp model dò bong bóng thoại (tạo khi bật lần đầu)
         self._manga = None  # bộ cấp model đọc chữ truyện Nhật (tạo khi đọc truyện Nhật lần đầu)
         self.voice = voice or VoiceTranslator(
@@ -385,7 +386,9 @@ class SnipController(QObject):
             segmenter_factory=self._voice_segmenter,
             min_call_s=self._clip_min_call_s(settings),
             speaker_id=SpeakerId(),
+            draft_factory=lambda lang: self._load_draft(lang, spoken=True),
         )
+        self.voice.line_drafted.connect(self._on_voice_drafted)
         self.voice.line_heard.connect(self._on_voice_heard)
         self.voice.line_joined.connect(self._on_voice_joined)
         self.voice.line_translated.connect(self._on_voice_translated)
@@ -910,37 +913,51 @@ class SnipController(QObject):
         return self._voice_on
 
     def _draft_translator(self, lang: str) -> Translator | None:
-        """Bộ dịch nháp khi đọc trang (gọi từ luồng dịch nháp của bộ quét). None khi tắt trong
-        Cài đặt, tiếng chưa có model, hoặc bộ dịch giả.
+        """Bộ dịch nháp khi đọc trang (gọi từ luồng dịch nháp của bộ quét). None khi tắt
+        trong Cài đặt, tiếng chưa có model, hoặc bộ dịch giả."""
+        s = self.settings
+        if not s.fast_draft or s.translator == "mock":
+            return None
+        return self._load_draft(lang)
+
+    def _load_draft(self, lang: str, spoken: bool = False) -> Translator | None:
+        """Bộ dịch nháp của một tiếng, dùng chung cho quét màn hình và phụ đề giọng nói. None khi
+        tiếng đó chưa có model.
 
         Tiếng Trung (giản thể và phồn thể, đổi sang giản thể trước): HachimiMT dịch thẳng sang
         tiếng Việt, ít sai nghĩa hơn hẳn đường Firefox qua tiếng Anh (thread nghiên cứu 25/12: 5 so
-        với 21 trên 60 lời thoại truyện); tải lỗi thì giản thể lùi về Firefox."""
+        với 21 trên 60 lời thoại truyện); tải lỗi thì giản thể lùi về Firefox. Lời nói (`spoken`)
+        thì ngược lại: HachimiMT xưng "ta - ngươi" kiểu truyện cổ cả khi người ta rủ nhau đi xem
+        phim, Firefox xưng "tôi - anh"."""
         from dichtat.engines.translate.firefox_mt import SOURCE_LANGS, FirefoxDraftTranslator
         from dichtat.engines.translate.hachimi_mt import (
             FallbackDraftTranslator,
             HachimiDraftTranslator,
         )
 
-        s = self.settings
-        if not s.fast_draft or s.translator == "mock":
-            return None
         code = (lang or "").lower()
         source = code.split("-")[0]
         key = "zh-tw" if code == "zh-tw" else source
-        draft = self._drafts.get(key)
-        if draft is not None:
+        if spoken and source == "zh":
+            key = "zh-spoken"
+        with self._drafts_lock:
+            draft = self._drafts.get(key)
+            if draft is not None:
+                return draft
+            if key == "zh-spoken":
+                draft = FallbackDraftTranslator(
+                    FirefoxDraftTranslator(source="zh"), HachimiDraftTranslator
+                )
+            elif source == "zh":
+                # Phồn thể: model Firefox Trung-Anh đọc sai nghĩa, không dùng làm đường lùi.
+                fallback = None if key == "zh-tw" else lambda: FirefoxDraftTranslator(source="zh")
+                draft = FallbackDraftTranslator(HachimiDraftTranslator(), fallback)
+            elif source in SOURCE_LANGS:
+                draft = FirefoxDraftTranslator(source=source)
+            else:
+                return None
+            self._drafts[key] = draft
             return draft
-        if source == "zh":
-            # Phồn thể: model Firefox Trung-Anh đọc sai nghĩa, không dùng làm đường lùi.
-            fallback = None if key == "zh-tw" else lambda: FirefoxDraftTranslator(source="zh")
-            draft = FallbackDraftTranslator(HachimiDraftTranslator(), fallback)
-        elif source in SOURCE_LANGS:
-            draft = FirefoxDraftTranslator(source=source)
-        else:
-            return None
-        self._drafts[key] = draft
-        return draft
 
     def _comic_detector(self):  # noqa: ANN202 - gọi từ luồng quét
         """Bộ dò bong bóng thoại khi bật Đọc truyện tranh; None khi tắt hoặc model đang tải (tải
@@ -1040,6 +1057,7 @@ class SnipController(QObject):
         self.subtitles.set_area(self._subtitle_area())
         self.subtitles.show()
         self.voice.speakers_on = self.settings.voice_speakers
+        self.voice.drafts_on = self.settings.voice_draft and self.settings.translator != "mock"
         self.voice.start(
             self.settings.translator,
             self._voice_context(),
@@ -1087,6 +1105,10 @@ class SnipController(QObject):
     def _on_voice_translated(self, line_id: int, text: str) -> None:
         if self._voice_on:
             self.subtitles.on_translated(line_id, text)
+
+    def _on_voice_drafted(self, line_id: int, text: str) -> None:
+        if self._voice_on:
+            self.subtitles.on_drafted(line_id, text)
 
     def _on_voice_notice(self, text: str, serious: bool) -> None:
         if self._voice_on:

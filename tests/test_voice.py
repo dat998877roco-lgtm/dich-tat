@@ -1072,3 +1072,103 @@ def test_listening_status_names_sensevoice_languages(qapp):
     finally:
         c._voice_on = False
         c.stop()
+
+
+# ----------------------------------------------------------------- bản nháp
+
+
+class SlowMock:
+    model_id = "mock"
+
+    def __init__(self, delay=0.0, error=None):
+        self.delay, self.error, self.sent = delay, error, []
+
+    def translate(self, segments, ctx):
+        self.sent.append([s.text for s in segments])
+        time.sleep(self.delay)
+        if self.error is not None:
+            raise self.error
+        return {s.region_id: f"[vi] {s.text}" for s in segments}
+
+
+class Drafter(SlowMock):
+    model_id = "nhap"
+    last_cacheable = False
+
+    def translate(self, segments, ctx):
+        return {k: v.replace("[vi]", "[nháp]") for k, v in super().translate(segments, ctx).items()}
+
+
+def start_with_drafts(translator, drafter, langs, on=True):
+    from dichtat.app.voice_mode import SOURCE_TEXT
+    from dichtat.core.models import TranslationContext
+
+    voice, _ = make_voice(
+        None, None, translator, draft_factory=lambda lang: langs.append(lang) or drafter
+    )
+    voice.drafts_on = on
+    shown = []
+    voice.line_drafted.connect(lambda i, t: shown.append((i, t)))
+    voice.line_translated.connect(lambda i, t: shown.append((i, t)))
+    voice.start("x", TranslationContext(source_lang="en"), None, source=SOURCE_TEXT)
+    return voice, shown
+
+
+def test_draft_subtitle_shows_before_the_main_translation(qapp):
+    langs = []
+    voice, shown = start_with_drafts(SlowMock(0.5), Drafter(), langs)
+    try:
+        voice.add_text("Watch out!", "en")
+        assert wait_for(qapp, lambda: len(shown) == 2, timeout=3.0)
+        assert shown == [(1, "[nháp] Watch out!"), (1, "[vi] Watch out!")]
+        voice.add_text("Behind you.")  # Live Captions không báo tiếng: dùng tiếng của hồ sơ
+        assert wait_for(qapp, lambda: len(shown) == 4, timeout=3.0)
+        assert langs == ["en"] and voice.stats["drafts"] == 2
+    finally:
+        voice.stop()
+
+
+def test_draft_stays_when_the_main_translator_is_blocked(qapp):
+    from dichtat.engines.translate.base import TranslationError
+
+    voice, shown = start_with_drafts(
+        SlowMock(error=TranslationError("hết lượt", fatal=True)), Drafter(), []
+    )
+    try:
+        voice.add_text("Watch out!", "en")
+        assert wait_for(qapp, lambda: shown == [(1, "[nháp] Watch out!")], timeout=3.0)
+    finally:
+        voice.stop()
+
+
+def test_broken_or_disabled_drafts_leave_the_main_translation_alone(qapp):
+    broken = Drafter(error=RuntimeError("không có mạng"))
+    for drafter, on, tried in ((broken, True, 1), (None, True, 0), (Drafter(), False, 0)):
+        voice, shown = start_with_drafts(SlowMock(), drafter, [], on)
+        try:
+            voice.add_text("One line.", "en")
+            voice.add_text("Two lines.", "en")
+            assert wait_for(qapp, lambda s=shown: len(s) == 2, timeout=3.0)
+            assert [t for _, t in sorted(shown)] == ["[vi] One line.", "[vi] Two lines."]
+            time.sleep(0.05)
+            assert drafter is None or len(drafter.sent) == tried  # lỗi một lần thì thôi hẳn
+        finally:
+            voice.stop()
+
+
+def test_board_keeps_the_real_translation_when_the_draft_comes_late():
+    from dichtat.render.subtitle import SubtitleBoard
+
+    board = SubtitleBoard()
+    board.heard(1, "Hello", 0.0)
+    assert board.drafted(1, "Xin chào (nháp)", 0.1)
+    assert board.lines()[0].draft
+    assert board.translated(1, "Chào cậu", 1.0)
+    assert not board.lines()[0].draft
+    assert not board.drafted(1, "Xin chào (nháp)", 1.1)
+    assert board.lines()[0].translation == "Chào cậu"
+    board.heard(2, "there", 2.0)
+    board.joined(2, 1, "Hello there")
+    assert board.drafted(2, "Chào đằng ấy", 2.1)  # bản nháp cả câu thay các mẩu
+    assert [(ln.line_id, ln.original) for ln in board.lines()] == [(2, "Hello there")]
+    assert not board.drafted(9, "x", 3.0)

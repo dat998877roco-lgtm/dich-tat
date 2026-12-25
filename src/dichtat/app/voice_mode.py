@@ -56,6 +56,7 @@ SOURCE_TEXT = "text"  # chữ đưa vào bằng add_text() (chép từ game, cô
 SILENCE_FILL_S = 0.3  # loa không gửi mẫu nào quá lâu chừng này: bơm im lặng cho VAD
 SOUND_FLOOR = 1e-4  # mẫu nhỏ hơn mức này coi là im lặng (loa vẫn gửi mẫu toàn số 0)
 REOPEN_AFTER_S = (4.0, 8.0, 16.0, 30.0)  # im lặng bấy lâu thì mở lại loa mặc định, lùi dần
+DRAFT_WAITING = 8  # câu chờ dịch nháp nhiều hơn chừng này (đang tải model) thì bỏ câu cũ
 LANG_VOTES = 5  # tự nhận ngôn ngữ: xét chừng ấy lượt gần nhất
 LANG_LOCK_HITS = 3  # ... cùng một tiếng từ chừng ấy lượt thì khóa luôn tiếng đó
 # Câu nghe trước câu đang dịch quá chừng này giây thì không gửi kèm làm ngữ cảnh nữa: thường
@@ -105,6 +106,7 @@ class VoiceTranslator(QObject):
     line_heard = Signal(int, str)  # id, chữ gốc
     line_joined = Signal(int, int, str)  # id, id câu trước mà nó nói tiếp, chữ gốc cả câu
     line_translated = Signal(int, str)  # id, bản dịch
+    line_drafted = Signal(int, str)  # id, bản dịch nháp (bộ dịch nhanh), bản dịch thật tới sau
     notice = Signal(str, bool)  # nội dung, nghiêm trọng (True thì đã tự tắt hoặc cần xử lý)
     state_changed = Signal(str)  # "loading" | "listening" | "stopped"
     finished = Signal(str)  # luồng tự dừng vì lỗi, kèm lý do
@@ -124,6 +126,7 @@ class VoiceTranslator(QObject):
         clock: Callable[[], float] = time.monotonic,
         label: str = "Giọng nói",
         speaker_id: SpeakerId | None = None,
+        draft_factory: Callable[[str], Translator | None] | None = None,
     ) -> None:
         super().__init__()
         self.label = label  # tên chế độ trong nhật ký ("Giọng nói", "Clipboard")
@@ -140,6 +143,11 @@ class VoiceTranslator(QObject):
         # Nhận ra ai đang nói để xưng hô đúng vai; None = không dùng.
         self._speaker_id = speaker_id
         self.speakers_on = True  # tắt trong Cài đặt thì giao diện đặt False trước start()
+        # Bộ dịch nhanh theo tiếng nguồn cho bản nháp, hiện trong lúc chờ bộ dịch chính.
+        self._draft_factory = draft_factory
+        self.drafts_on = True  # tắt trong Cài đặt thì giao diện đặt False trước start()
+        self._to_draft: deque[VoiceLine] = deque(maxlen=DRAFT_WAITING)
+        self._draft_wake = threading.Event()
         self._asks_address = False  # bộ dịch đang dùng hỏi được cách xưng hô
         self._address = AddressBook()
         self._address_seen = 0  # id câu cuối đã ghi vào self._address
@@ -178,6 +186,7 @@ class VoiceTranslator(QObject):
             "stale": 0,
             "address_asked": 0,
             "joined": 0,
+            "drafts": 0,
         }
 
     # ----- điều khiển -----
@@ -202,6 +211,8 @@ class VoiceTranslator(QObject):
         self.gate.reset()
         self._stop = stop = threading.Event()
         self._wake = threading.Event()
+        self._draft_wake = threading.Event()
+        self._to_draft.clear()
         with self._audio_cv:
             self._audio.clear()
         self._auto_lang = None
@@ -253,6 +264,15 @@ class VoiceTranslator(QObject):
                 daemon=True,
             ),
         ]
+        if self._draft_factory is not None and self.drafts_on:
+            self._threads.append(
+                threading.Thread(
+                    target=self._draft_loop,
+                    args=(stop, self._draft_wake),
+                    name="voice-draft",
+                    daemon=True,
+                )
+            )
         for t in self._threads:
             t.start()
         if source == SOURCE_TEXT:
@@ -273,6 +293,7 @@ class VoiceTranslator(QObject):
         was_running = self.running
         self._stop.set()
         self._wake.set()
+        self._draft_wake.set()
         with self._audio_cv:
             self._audio_cv.notify_all()
         deadline = time.monotonic() + join_s
@@ -596,6 +617,8 @@ class VoiceTranslator(QObject):
         with self._pending_lock:
             self._pending.append(line)
         self._wake.set()
+        self._to_draft.append(line)
+        self._draft_wake.set()
 
     # ----- nguồn nghe: Live Captions của Windows -----
     def _captions_loop(self, stop: threading.Event, poll_s: float = 0.1) -> None:
@@ -621,6 +644,44 @@ class VoiceTranslator(QObject):
                     reader.stop()
                 except Exception:  # noqa: BLE001
                     log.exception("Lỗi khi tắt Live Captions")
+
+    # ----- luồng dịch nháp -----
+    def _draft_loop(self, stop: threading.Event, wake: threading.Event) -> None:
+        """Câu vừa nghe có bản nháp ngay, không đợi lượt gọi bộ dịch chính (một đến vài giây; hết
+        hạn mức thì không có). Bộ dịch nháp lỗi thì chỉ tắt bản nháp của tiếng đó."""
+        services: dict[str, TranslationService | None] = {}
+        while not stop.is_set():
+            wake.wait(0.5)
+            wake.clear()
+            while self._to_draft and not stop.is_set():
+                self.draft_step(services, stop)
+
+    def draft_step(
+        self, services: dict[str, TranslationService | None], stop: threading.Event
+    ) -> None:
+        """Dịch nháp câu chờ lâu nhất. `services`: bộ dịch nháp theo tiếng, None = không có."""
+        line = self._to_draft.popleft()
+        lang = line.language or self.language or self.ctx.source_lang
+        try:
+            if lang not in services:
+                services[lang] = None
+                drafter = self._draft_factory(lang)
+                if drafter is not None:
+                    services[lang] = TranslationService(drafter, self._db_factory(), batch_size=1)
+            service = services[lang]
+            if service is None or self._clock() - line.heard_at > self._stale_s:
+                return
+            found = service.translate(
+                [Segment(line.line_id, 1, line.text, ContentKind.DIALOGUE)], self.ctx
+            )
+        except Exception as e:  # noqa: BLE001 - lỗi bản nháp không được làm hỏng dịch chính
+            log.warning("%s: bộ dịch nháp lỗi, tắt bản nháp tiếng %s: %s", self.label, lang, e)
+            services[lang] = None
+            return
+        for t in found:
+            if not stop.is_set():
+                self.stats["drafts"] += 1
+                self.line_drafted.emit(t.region_id, t.text)
 
     # ----- luồng dịch -----
     def _translate_loop(self, translator: str, stop: threading.Event) -> None:

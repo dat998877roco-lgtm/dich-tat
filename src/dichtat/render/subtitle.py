@@ -40,6 +40,7 @@ class SubtitleLine:
     # Câu nói tiếp các mẩu trước (nghe giọng): có bản dịch cả câu thì bỏ các mẩu đó.
     replaces: frozenset[int] = frozenset()
     whole: str = ""
+    draft: bool = False  # `translation` là bản nháp, bản dịch thật tới sau
 
 
 class SubtitleBoard:
@@ -71,8 +72,18 @@ class SubtitleBoard:
 
     def translated(self, line_id: int, text: str, now: float) -> bool:
         """Gắn bản dịch vào câu. False nếu câu đã trôi khỏi màn hình (bỏ qua)."""
+        return self._set(line_id, text, now, draft=False)
+
+    def drafted(self, line_id: int, text: str, now: float) -> bool:
+        """Gắn bản nháp. False nếu câu đã trôi mất, hoặc bản dịch thật đã tới trước."""
+        return self._set(line_id, text, now, draft=True)
+
+    def _set(self, line_id: int, text: str, now: float, draft: bool) -> bool:
         for line in self._lines:
             if line.line_id == line_id:
+                if draft and line.translation is not None:
+                    return False
+                line.draft = draft
                 line.translation = text
                 line.updated_at = now
                 if line.whole:
@@ -236,6 +247,10 @@ class SubtitleWindow(QWidget):
 
     def on_translated(self, line_id: int, text: str) -> None:
         if self.board.translated(line_id, text, self._now()):
+            self._changed()
+
+    def on_drafted(self, line_id: int, text: str) -> None:
+        if self.board.drafted(line_id, text, self._now()):
             self._changed()
 
     def clear(self) -> None:

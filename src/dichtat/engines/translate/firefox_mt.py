@@ -524,7 +524,7 @@ class FirefoxDraftTranslator:
     """Bộ dịch nháp (giao diện base.Translator). Nạp model lần đầu dùng, tự tải nếu chưa có.
 
     last_cacheable = False: TranslationService không ghi bản nháp vào bộ nhớ dịch hay lịch sử.
-    Dùng từ một luồng (luồng dịch nháp của bộ quét); khoá chỉ để nạp model một lần.
+    Luồng quét màn hình và luồng nghe giọng dùng chung một bộ: mỗi lúc chỉ dịch một lượt.
     """
 
     last_cacheable = False
@@ -557,6 +557,7 @@ class FirefoxDraftTranslator:
                 lambda target: install_model(target, base_url=url, files=files)
             )
         self._lock = threading.Lock()
+        self._busy = threading.Lock()
 
     @property
     def model_id(self) -> str:
@@ -630,6 +631,10 @@ class FirefoxDraftTranslator:
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:  # noqa: ARG002
         if not segments:
             return {}
+        with self._busy:
+            return self._translate(segments)
+
+    def _translate(self, segments: Sequence[Segment]) -> dict[int, str]:
         texts = [s.text for s in segments]
         pivot = self.load_pivot()
         if pivot is not None:  # Trung/Nhật/Hàn: sang tiếng Anh trước
