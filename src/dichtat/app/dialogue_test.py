@@ -250,7 +250,11 @@ def _run_once(  # noqa: ANN001
     translated: dict[int, tuple[str, float]] = {}
     states: list[str] = []
     finished: list[str] = []
+    joined: dict[int, str] = {}  # câu nói tiếp câu trước: chữ của cả câu
     voice.line_heard.connect(lambda i, t: heard.__setitem__(i, (t, time.monotonic())))
+    voice.line_joined.connect(lambda i, before, whole: joined.__setitem__(i, whole))
+    merged: set[int] = set()  # mẩu đã gộp vào câu sau: có thể không có bản dịch riêng
+    voice.line_joined.connect(lambda i, before, whole: merged.add(before))
     voice.line_translated.connect(lambda i, t: translated.__setitem__(i, (t, time.monotonic())))
     voice.state_changed.connect(states.append)
     voice.finished.connect(finished.append)
@@ -272,7 +276,12 @@ def _run_once(  # noqa: ANN001
             ended = source.t0 is not None and now > source.t0 + source.length_s + 3.0
             idle = not voice._audio and not voice._pending
             last = max((t for _, t in heard.values()), default=0.0)
-            if ended and idle and now > last + 2.0 and all(i in translated for i in heard):
+            if (
+                ended
+                and idle
+                and now > last + 2.0
+                and all(i in translated or i in merged for i in heard)
+            ):
                 break
             time.sleep(0.05)
         end_at = source.t0 + source.length_s if source.t0 is not None else time.monotonic()
@@ -281,14 +290,16 @@ def _run_once(  # noqa: ANN001
         voice.stop()
     return {
         "lines": [heard[i][0] for i in sorted(heard)],
-        "translated": sum(1 for i in heard if i in translated),
+        "translated": sum(1 for i in heard if i in translated or i in merged),
         "dropped": voice.stats["dropped_audio"],
         "filtered": voice.stats["filtered"],
         "stt_calls": voice.stats["stt_calls"],
         "utterances": voice.stats["utterances"],
         "max_backlog": max_backlog,
         "tail": max(0.0, last_tr - end_at),
-        "samples": [(heard[i][0], translated.get(i, ("", 0))[0]) for i in sorted(heard)][:4],
+        "samples": [
+            (joined.get(i, heard[i][0]), translated.get(i, ("", 0))[0]) for i in sorted(heard)
+        ][:4],
     }
 
 

@@ -34,7 +34,7 @@ from PySide6.QtCore import QObject, Signal
 from dichtat.app.window_mode import RateGate
 from dichtat.context.address import AddressBook
 from dichtat.context.unfinished import MAX_GAP_S, fits, join_pieces, unfinished
-from dichtat.core.models import Address, ContentKind, Segment, TranslationContext
+from dichtat.core.models import Address, ContentKind, Segment, Translation, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.audio.capture import AudioSource
 from dichtat.engines.audio.speaker import SpeakerId
@@ -90,9 +90,13 @@ class VoiceLine:
     translated: str | None = None
     speaker: int | None = None  # số của người nói (nhận ra bằng giọng), None = không biết
     # `text` là cả câu khi câu bị cắt thành mẩu rồi nối lại; `fresh` là phần chưa ghi vào
-    # AddressBook, `pieces` là số mẩu đã nối.
+    # AddressBook, `parts` là chữ của từng mẩu.
     fresh: str = ""
-    pieces: int = 1
+    parts: tuple[str, ...] = ()
+
+    @property
+    def pieces(self) -> int:
+        return max(1, len(self.parts))
 
 
 class VoiceTranslator(QObject):
@@ -563,12 +567,13 @@ class VoiceTranslator(QObject):
         câu trước, None khi không biết. Câu nói tiếp câu trước thì dịch lại cả câu đã nối."""
         text = text.strip()
         line = VoiceLine(self._next_id, text, language, self._clock(), speaker=speaker, fresh=text)
+        line.parts = (text,)
         self._next_id += 1
         before = self._last_line if self._continues(text, language, speaker, gap) else None
         self._last_line = line
         if before is not None:
             line.text = join_pieces(before.text, text, language)
-            line.pieces = before.pieces + 1
+            line.parts = before.parts + (text,)
             line.speaker = before.speaker if speaker is None else speaker
             self.stats["joined"] += 1
         with self._pending_lock:
@@ -698,6 +703,30 @@ class VoiceTranslator(QObject):
             )
         return True
 
+    def _translate_parts(
+        self, service: TranslationService, line: VoiceLine, ctx: TranslationContext
+    ) -> None:
+        """Model bỏ sót câu đã nối: các mẩu trước đã rút khỏi hàng chờ nên sẽ không có bản dịch nào.
+        Dịch từng mẩu rồi ghép lại, thà rời rạc còn hơn mất cả câu."""
+        speaker = self._address.of(line.speaker, line.heard_at)
+        parts = [
+            Segment(i, 1, part, ContentKind.DIALOGUE, speaker=speaker)
+            for i, part in enumerate(line.parts)
+        ]
+        self.stats["model_calls"] += 1
+        self.gate.on_call(self._clock())
+        try:
+            found = {t.region_id: t.text for t in service.translate(parts, ctx)}
+        except TranslationError as e:
+            log.warning("%s: dịch từng mẩu lỗi: %s", self.label, e)
+            self.gate.on_error(self._clock(), e)
+            return
+        if found:
+            text = " ".join(found[i] for i in sorted(found))
+            self._remember([Translation(line.line_id, 1, text)])
+            self.line_translated.emit(line.line_id, text)
+            self.stats["translated"] += 1
+
     def translate_step(self, service: TranslationService, stop: threading.Event) -> float:
         """Một vòng dịch. Trả về số giây nên chờ trước vòng sau (nếu không bị đánh thức)."""
         lines = self._take_pending()
@@ -761,6 +790,11 @@ class VoiceTranslator(QObject):
         for t in results:
             self.line_translated.emit(t.region_id, t.text)
         self.stats["translated"] += len(results)
+        got = {t.region_id for t in results}
+        lost = {s.region_id for s in batch} - got
+        for ln in lines:
+            if ln.line_id in lost and ln.pieces > 1 and not stop.is_set():
+                self._translate_parts(service, ln, ctx)
         # Câu model bỏ sót cũng thôi chờ: phụ đề trễ thì vô ích.
         self._done({s.region_id for s in batch})
         log.info(

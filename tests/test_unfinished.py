@@ -167,3 +167,20 @@ def test_dropped_audio_breaks_the_chain(voice):
     voice._push_audio(np.zeros(16000, np.float32), None)
     voice._push_audio(np.zeros(16000, np.float32), 0.0)
     assert [gap for *_, gap in voice._audio] == [None]
+
+
+def test_whole_sentence_the_model_skips_is_translated_piece_by_piece(voice):
+    whole = "ほとんどの標識が日本語で表示されています。"
+    answer = voice.engine.translate
+    voice.engine.translate = lambda segments, ctx: {
+        s.region_id: t
+        for s, t in zip(segments, answer(segments, ctx).values(), strict=True)
+        if s.text != whole
+    }
+    shown = []
+    voice.line_translated.connect(lambda *a: shown.append(a))
+    voice._add_line("ほとんどの標識が。", "ja")
+    voice._add_line("日本語で表示されています。", "ja", None, 0.0)
+    voice.step()
+    assert voice.engine.sent == [[whole], ["ほとんどの標識が。", "日本語で表示されています。"]]
+    assert shown == [(2, "Bản dịch 0 Bản dịch 1")] and not voice._pending

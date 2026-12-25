@@ -763,6 +763,7 @@ def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> 
     states: list[str] = []
     finished: list[str] = []
     notices: list[str] = []
+    joined: dict[int, str] = {}  # câu nói tiếp câu trước: chữ của cả câu
     voice.line_heard.connect(lambda i, t: heard.__setitem__(i, (t, time.perf_counter())))
     voice.line_translated.connect(lambda i, t: translated.__setitem__(i, (t, time.perf_counter())))
     voice.state_changed.connect(states.append)
@@ -774,6 +775,10 @@ def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> 
     if screen is not None:
         sub.set_area(screen.geometry())
     voice.line_heard.connect(sub.on_heard)
+    voice.line_joined.connect(sub.on_joined)
+    voice.line_joined.connect(lambda i, before, whole: joined.__setitem__(i, whole))
+    merged: set[int] = set()  # mẩu đã gộp vào câu sau: có thể không có bản dịch riêng
+    voice.line_joined.connect(lambda i, before, whole: merged.add(before))
     voice.line_translated.connect(sub.on_translated)
     sub.show()
 
@@ -805,7 +810,9 @@ def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> 
             now = time.perf_counter()
             last_heard = max((t for _, t in heard.values()), default=play_end)
             quiet = now > play_end + 3.0 and now > last_heard + 1.0
-            return quiet and bool(heard) and all(i in translated for i in list(heard))
+            return (
+                quiet and bool(heard) and all(i in translated or i in merged for i in list(heard))
+            )
 
         wait_until(app, settled, int((length_s + 30) * 1000))
     finally:
@@ -815,6 +822,8 @@ def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> 
     lines = [heard[i][0] for i in sorted(heard)]
     for i in sorted(heard):
         r.info(f"Nghe: {heard[i][0]}")
+        if i in joined:
+            r.info(f"Nối với câu trước: {joined[i]}")
         if i in translated:
             r.info(f"Dịch: {translated[i][0]}")
     for t in notices:
@@ -833,8 +842,9 @@ def _voice_test_body(app: QApplication, settings: Settings, r: _Report, tmp) -> 
         acc = word_accuracy(" ".join(lines), " ".join(VOICE_SAMPLES))
         r.check("Chuyển giọng nói thành chữ", acc >= 0.85, f"đúng {acc:.0%} số từ")
         r.check("Tách thành từng câu", len(lines) >= len(VOICE_SAMPLES), f"{len(lines)} câu")
-        ok = [i for i in heard if i in translated and translated[i][0] != heard[i][0]]
-        r.check("Dịch sang tiếng Việt", len(ok) == len(heard), f"{len(ok)}/{len(heard)} câu")
+        whole = [i for i in heard if i not in merged]
+        ok = [i for i in whole if i in translated and translated[i][0] != heard[i][0]]
+        r.check("Dịch sang tiếng Việt", len(ok) == len(whole), f"{len(ok)}/{len(whole)} câu")
         if translated:
             last = max(t for _, t in translated.values())
             r.info(
