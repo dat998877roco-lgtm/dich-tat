@@ -14,10 +14,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import reduce
 
 import numpy as np
 
 from dichtat.context.headings import is_chapter_heading
+from dichtat.core.item_list import split_items
 from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.page_layout import LeadingMemory, PageLayout, other_size, text_units
 
@@ -377,6 +379,12 @@ def group_lines(
             target.lines.append(line)
             target.rect = target.rect.union(line.rect)
 
+    if page is None and ink is not None:
+        blocks = [
+            _OpenBlock(lines=part, rect=reduce(Rect.union, (ln.rect for ln in part)))
+            for block in blocks
+            for part in split_items(block.lines)
+        ]
     blocks.sort(key=lambda b: (b.rect.y, b.rect.x))
     result: list[TextBlock] = []
     for block in blocks:

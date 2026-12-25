@@ -1,0 +1,101 @@
+"""Menu, nhật ký nhặt đồ trong game tách từng mục; câu thoại ngắt dòng vẫn là một câu."""
+
+from __future__ import annotations
+
+import pytest
+
+from dichtat.core.grouping import group_lines
+from dichtat.core.models import OcrLine, Rect
+from dichtat.core.page_layout import text_units
+
+SIZE = 26
+
+
+def _blocks(texts: list[str], step: float = 1.4, lang: str | None = None, **kw) -> list[str]:
+    lines = [
+        OcrLine(t, Rect(300, round(200 + i * step * SIZE), round(text_units(t) * SIZE), 36))
+        for i, t in enumerate(texts)
+    ]
+    kw.setdefault("ink", lambda ln: (255, 255, 255))  # noqa: ARG005
+    return [b.text for b in group_lines(lines, lang=lang, **kw)]
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        ["获得治疗草药", "获得生锈的钥匙"],
+        ["获得狼牙", "等级提升"],
+        ["薬草を手に入れた", "錆びた鍵を手に入れた"],
+        ["약초를 획득했습니다", "녹슨 열쇠를 획득했습니다"],
+        ["Obtained Healing Herb", "Obtained Rusty Key"],
+        ["はじめから", "つづきから", "設定", "ゲーム終了"],
+        ["New Game", "Load Game", "Settings", "Quit"],
+        ["Attack 120", "Defense 85", "Speed 40"],
+        ["好的，我来帮你。", "现在不行。", "你是谁？"],
+    ],
+)
+def test_items_are_separate(items):
+    assert _blocks(items) == items
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["旧桥去年冬天塌了，", "我们得另找一条路过去。"],
+        ["この先の洞窟には", "恐ろしい魔物が", "住んでいるという。"],
+        ["앞쪽 동굴에는", "무서운 괴물이", "살고 있대."],
+        ["Tell Master Hiro that the", "Dragon Temple has fallen."],
+        ["I never said", "that you could take the sword with you."],
+        ["NOBODY HAS RETURNED", "FROM THE SILENT", "FOR"],  # chữ hoa, đang hiện dần
+        ["今晚我们可以在村里", "休息，天亮之前再出", "发"],
+    ],
+)
+def test_wrapped_sentences_stay_whole(lines):
+    assert len(_blocks(lines)) == 1
+
+
+def test_widely_spaced_lines_are_items():
+    menu = ["대장장이와 대화하기", "낡은 다리를 고치기"]
+    assert len(_blocks(menu, step=1.4)) == 1  # sát nhau, không có dấu hiệu nào: để nguyên
+    assert _blocks(menu, step=2.3) == menu
+
+
+def test_only_for_games():
+    pick = ["获得治疗草药", "获得生锈的钥匙"]
+    assert len(_blocks(pick, ink=None)) == 1
+    assert len(_blocks(pick, reading=True)) == 1
+
+
+def _at(*lines: tuple[str, int, int, int, int]) -> list[str]:
+    ocr = [OcrLine(t, Rect(x, y, w, h)) for t, x, y, w, h in lines]
+    blocks = group_lines(ocr, lang="en", ink=lambda ln: (255, 255, 255))  # noqa: ARG005
+    return [b.text for b in blocks]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # Vị trí đo trong game thật (Master Duel, 25/12): nhãn nút ngắt dòng, căn giữa.
+        [("CARD", 1071, 863, 80, 21), ("DECODER", 1042, 895, 138, 22)],
+        [("CARP", 1071, 863, 80, 21), ("OFcoDER", 1042, 895, 138, 22)],
+        [("Cannot", 276, 882, 64, 15), ("Dismantle", 264, 905, 89, 14)],
+        [("Dark", 278, 698, 38, 14), ("Idier", 264, 717, 33, 14)],
+        [
+            ('Extended art cards are here! "Magician of Dark', 299, 698, 379, 17),
+            ('Chaos — Black Chaos" "Black Luster Soldier', 299, 717, 359, 14),
+            ('Soldier of Light and Darkness"', 299, 736, 242, 17),
+        ],
+    ],
+)
+def test_button_labels_and_notices_stay_whole(lines):
+    assert len(_at(*lines)) == 1
+
+
+def test_centred_menu_is_still_a_list():
+    menu = [
+        ("New Game", 460, 300, 120, 24),
+        ("Load Game", 455, 336, 130, 24),
+        ("Settings", 470, 372, 100, 24),
+        ("Quit", 495, 408, 50, 24),
+    ]
+    assert _at(*menu) == [t for t, *_ in menu]
