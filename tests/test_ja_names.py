@@ -102,7 +102,7 @@ def test_missing_table_only_turns_the_lookup_off(monkeypatch, tmp_path):
 class Recorder(MockTranslator):
     def __init__(self, needs):
         super().__init__()
-        self.needs_name_readings = needs
+        self.name_reading_langs = ("ja",) if needs else ()
         self.known = []
 
     def translate(self, segments, ctx):

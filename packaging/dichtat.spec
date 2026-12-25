@@ -33,6 +33,8 @@ datas += [(str(SRC / "dichtat/engines/translate/phon_gian.txt"), "dichtat/engine
 datas += [
     (str(SRC / "dichtat/context/ten_nhat.tsv.gz"), "dichtat/context"),
     (str(SRC / "dichtat/context/ten_nhat.NGUON.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/tu_han.txt"), "dichtat/context"),
+    (str(SRC / "dichtat/context/tu_han.NGUON.txt"), "dichtat/context"),
 ]
 
 # Windows OCR (winrt), chụp cửa sổ (windows_capture), thu tiếng loa (pyaudiowpatch),

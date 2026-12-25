@@ -63,7 +63,7 @@ def predict_cap(segments: Sequence[Segment]) -> int:
 
 
 class OllamaTranslator:
-    needs_name_readings = True  # hay đọc sai tên người Nhật: service gửi kèm cách đọc tra bảng
+    name_reading_langs = ("ja",)  # hay đọc sai tên người Nhật: service gửi kèm cách đọc tra bảng
 
     def __init__(
         self,

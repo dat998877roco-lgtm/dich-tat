@@ -529,7 +529,7 @@ class FirefoxDraftTranslator:
     """
 
     last_cacheable = False
-    needs_name_readings = True  # dịch tên người Nhật theo nghĩa: service gửi kèm cách đọc tra bảng
+    name_reading_langs = ("ja", "ko")  # dịch tên theo nghĩa: service gửi kèm cách viết
 
     def __init__(
         self,

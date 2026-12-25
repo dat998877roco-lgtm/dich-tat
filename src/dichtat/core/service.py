@@ -22,6 +22,7 @@ from dichtat.context.address import enforce
 from dichtat.context.cache_key import make_cache_key
 from dichtat.context.headings import heading_translation
 from dichtat.context.names_ja import find_ja_names
+from dichtat.context.names_ko import find_ko_names
 from dichtat.context.normalize import (
     clean_display_text,
     fix_sentence_case,
@@ -41,6 +42,7 @@ from dichtat.storage.db import Database
 log = logging.getLogger(__name__)
 
 _KANA = re.compile("[\u3041-\u30fa]")
+_HANGUL = re.compile("[\uac00-\ud7a3]")
 
 
 def _display(source: str, raw: str) -> str | None:
@@ -116,8 +118,9 @@ class TranslationService:
         # Tên riêng đã nhớ theo hồ sơ: (lúc nạp từ DB, tên gốc -> tên đã dịch).
         self._names: dict[str, tuple[float, dict[str, str]]] = {}
         self._names_lock = threading.Lock()
-        # Tên người Nhật đã gặp cùng họ hay kính ngữ, theo hồ sơ (context/names_ja.py).
-        self._ja_names: dict[str, dict[str, str]] = {}
+        # Tên người Nhật, Hàn đã gặp cùng họ hay kính ngữ, theo hồ sơ và tiếng nguồn
+        # (context/names_ja.py, names_ko.py).
+        self._read_seen: dict[tuple[str, str], dict[str, str]] = {}
 
     def _key(self, text: str, ctx: TranslationContext, speaker: Address | None = None) -> str:
         return make_cache_key(
@@ -305,7 +308,7 @@ class TranslationService:
         if not ctx.learn_names:
             return ctx
         names = self._profile_names(ctx.profile_name)
-        read = self._read_ja_names(batch, ctx, names)
+        read = self._read_names(batch, ctx, names)
         if not names:
             return replace(ctx, known_names=read) if read else ctx
         text = "\n".join(_fold(s.text) for s in batch)
@@ -318,24 +321,30 @@ class TranslationService:
         known = [f"{src} => {names[src]}" for src in found] + read
         return replace(ctx, known_names=known[: self.MAX_KNOWN_NAMES])
 
-    def _read_ja_names(
+    def _read_names(
         self, batch: Sequence[Segment], ctx: TranslationContext, names: dict[str, str]
     ) -> list[str]:
-        """Cách đọc tên người Nhật tra từ bảng trong app, cho bộ dịch hay đọc sai (model trên máy).
-        Tên đã nhớ và tên trong từ điển của người dùng luôn được dùng trước."""
-        if not getattr(self._translator, "needs_name_readings", False) or ctx.target_lang != "vi":
+        """Cách viết tên người Nhật, Hàn dò được trong đoạn, cho bộ dịch hay đọc sai (model trên
+        máy, bộ dịch nhanh). Tên đã nhớ và tên trong từ điển của người dùng luôn được dùng trước."""
+        langs = getattr(self._translator, "name_reading_langs", ())
+        if not langs or ctx.target_lang != "vi":
             return []
         lang = (ctx.source_lang or "").split("-")[0].lower()
-        texts = [s.text for s in batch]
-        # Không rõ tiếng nguồn: chỉ tra đoạn có kana, chữ Hán không kana có thể là tiếng Trung.
-        if lang != "ja":
-            texts = [] if lang else [t for t in texts if _KANA.search(t)]
-        if not texts:
-            return []
-        with self._names_lock:
-            seen = self._ja_names.setdefault(ctx.profile_name, {})
-            found = find_ja_names(texts, seen)
-        return [f"{a} => {b}" for a, b in found if a not in names and a not in ctx.glossary]
+        read: list[tuple[str, str]] = []
+        for code, script, finder in (
+            # Không rõ tiếng nguồn: chỉ tra đoạn có kana, chữ Hán không kana có thể là tiếng Trung.
+            ("ja", _KANA, find_ja_names),
+            ("ko", _HANGUL, find_ko_names),
+        ):
+            if code not in langs or (lang and lang != code):
+                continue
+            texts = [s.text for s in batch if lang or script.search(s.text)]
+            if not texts:
+                continue
+            with self._names_lock:
+                seen = self._read_seen.setdefault((ctx.profile_name, code), {})
+                read += finder(texts, seen)
+        return [f"{a} => {b}" for a, b in read if a not in names and a not in ctx.glossary]
 
     def _learn_names(
         self, batch: Sequence[Segment], out: dict[int, str], ctx: TranslationContext
