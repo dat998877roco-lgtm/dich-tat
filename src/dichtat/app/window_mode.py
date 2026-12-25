@@ -51,6 +51,7 @@ from dichtat.core.subtitle_roi import SubtitleLocator
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.render.erase import erased_patch
 from dichtat.render.style import (
     SourceInk,
     background_patch,
@@ -589,6 +590,9 @@ class RegionView:
     ink: SourceInk | None = None  # cỡ chữ và mép chữ gốc của nhãn một dòng; None: không đo
 
 
+SAME_TEXT_OVERLAP = 0.3  # phần chung so với khung nhỏ hơn
+
+
 def cover_pad(h: int) -> int:
     """Nới khung che quanh khung OCR: khung OCR ôm sát lõi nét chữ, còn viền, bóng của chữ game
     thò ra ngoài (soi ảnh Master Duel 24/12 thấy lộ 'L', 'O', 'P' cạnh chữ dịch)."""
@@ -893,8 +897,17 @@ class WindowScanner(QObject):
                     room = None if inner is None else inner.offset(origin.x, origin.y)
                 else:
                     bg = border_color(frame, local)
-                    patch = background_patch(frame, local, inflate=pad)
-                fg = text_color(frame, local, bg)
+                    # Khung chồng nhiều lên khung này là cùng một chữ OCR đọc thành hai vùng.
+                    others = [
+                        o.rect.offset(-origin.x, -origin.y)
+                        for o in regions
+                        if o is not r and overlap(o.rect, rect) < SAME_TEXT_OVERLAP
+                    ]
+                    patch = erased_patch(frame, local, r.rows, pad, others)
+                    if patch is None:
+                        patch = background_patch(frame, local, inflate=pad, avoid=others)
+                under = patch if fill is None else None
+                fg = text_color(frame, local, bg, under, pad)
                 # Trong bong bóng thoại chữ dịch được to hết chỗ; nhãn game thì theo cỡ chữ gốc.
                 single = r.rows == 1 and not self._comic_on
                 ink = source_ink(frame, local, r.source_text) if single else None

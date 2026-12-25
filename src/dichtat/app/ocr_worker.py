@@ -21,13 +21,14 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 from dichtat.context.normalize import strip_footnotes
 from dichtat.context.profiles import DEFAULT_GLOSSARY, DEFAULT_GLOSSARY_VERSION
 from dichtat.context.recent import RecentPairs
-from dichtat.core.alignment import column_aligns, lines_align
+from dichtat.core.alignment import column_aligns, lines_align, row_count
 from dichtat.core.grouping import group_lines
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.core.spot_language import AUTO
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.render.erase import erased_patch
 from dichtat.render.style import background_patch, border_color, text_color
 from dichtat.storage.db import Database
 
@@ -76,8 +77,12 @@ def lines_to_result(
     if image is not None:
         for b in groups:
             bg = border_color(image, b.rect)
-            colors.append((bg, text_color(image, b.rect, bg)))
-            patches.append(background_patch(image, b.rect))
+            others = [o.rect for o in groups if o is not b]
+            patch = erased_patch(image, b.rect, row_count(b.lines), avoid=others)
+            if patch is None:
+                patch = background_patch(image, b.rect, avoid=others)
+            patches.append(patch)
+            colors.append((bg, text_color(image, b.rect, bg, patch, 3)))
     return OcrResult(
         "\n\n".join(blocks),
         blocks,

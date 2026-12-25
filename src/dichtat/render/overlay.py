@@ -22,6 +22,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
 from dichtat.core.alignment import CENTER, LEFT, RIGHT
+from dichtat.render.style import needs_outline
 from dichtat.render.text_style import (
     DEFAULT_FONT,
     STYLE_BOX,
@@ -467,6 +468,7 @@ class OverlayWindow(QWidget):
         self.text_style = STYLE_BOX  # kiểu chữ ở chế độ song ngữ: nền tối hoặc chữ viền
         self.bg_mode = BG_BLEND  # nền khi che chữ gốc: hoà theo ảnh gốc hoặc màu trơn
         self._images: list[QImage | None] = []
+        self._edged: list[bool] = []
         self.items_changed.connect(self.set_items)
         self.capture_excluded: bool | None = None
 
@@ -488,6 +490,11 @@ class OverlayWindow(QWidget):
         self._images = [
             patch_to_qimage(i.bg_image) if i.bg_image is not None and i.bg_image.size else None
             for i in self._items
+        ]
+        # Chữ in thẳng lên tranh, cảnh game: chỗ sáng chỗ tối, thêm viền mới đọc được.
+        self._edged = [
+            image is not None and item.text_box is None and needs_outline(item.bg_image, item.fg)
+            for item, image in zip(self._items, self._images, strict=True)
         ]
         self.update()
 
@@ -545,7 +552,10 @@ class OverlayWindow(QWidget):
             if self.mode is DisplayMode.REPLACE and self.bg_mode == BG_BLEND and image is not None:
                 # Nền dựng lại từ ảnh gốc: khớp màu chuyển của khung thoại, trông như chữ in sẵn.
                 painter.drawImage(QRectF(item.x, item.y, item.w, item.h), image)
-                draw_text(painter, inner, item_flags, text, QColor(*item.fg))
+                fg = QColor(*item.fg)
+                edge = outline_color_for(fg) if self._edged[idx] else None
+                px = max(1.0, font.pixelSize() / 16) if edge is not None else 0.0
+                draw_text(painter, inner, item_flags, text, fg, edge, px)
                 continue
             painter.fillRect(box, bg)
             draw_text(painter, inner, item_flags, text, QColor(*item.fg))
