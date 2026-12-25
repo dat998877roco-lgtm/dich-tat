@@ -20,6 +20,7 @@ from dataclasses import replace
 
 from dichtat.context.address import enforce
 from dichtat.context.cache_key import make_cache_key
+from dichtat.context.chat_slang import slang_translation
 from dichtat.context.headings import heading_translation
 from dichtat.context.names_ja import find_ja_names
 from dichtat.context.names_ko import find_ko_names
@@ -193,6 +194,8 @@ class TranslationService:
                 rule = translate_sfx(norm)  # "シーン": model nhỏ dịch thành "Cảnh"
             if rule is None and not ctx.comic:  # nút "SHOP": model nhỏ dịch thành "TÔI MUA"
                 rule = ui_word_translation(norm, ctx.source_lang, ctx.target_lang, ctx.glossary)
+                if rule is None and ctx.target_lang == "vi":  # "gg wp": model nhỏ để nguyên
+                    rule = slang_translation(norm, ctx.glossary)
             if rule is not None:
                 self.stats["rules"] += 1
                 results.append(Translation(seg.region_id, seg.version, rule, from_cache=True))
