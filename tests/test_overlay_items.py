@@ -88,10 +88,11 @@ def test_source_size_is_scaled_to_the_screen():
 
     look = ((0, 0, 0), (255, 255, 255), None)
     label = RegionView(
-        1, Rect(-1420, 200, 100, 50), "Mời", *look, pad=5, ink=SourceInk(40.0, 5, 10)
+        1, Rect(-1420, 200, 100, 50), "Mời", *look, pad=5, ink=SourceInk(40.0, 5, 10), weight=0.9
     )
     plain = RegionView(2, Rect(-1420, 400, 100, 50), "Chơi", *look)
     items = items_for_regions([label, plain], SCREEN)
     assert items[0].src_px == pytest.approx(32.0, abs=0.6)
     assert items[0].insets == pytest.approx((8.0, 12.0), abs=0.6)
     assert items[1].src_px is None and items[1].insets is None
+    assert [it.weight for it in items] == [0.9, None]

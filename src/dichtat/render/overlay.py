@@ -15,6 +15,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from statistics import median_low
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
@@ -31,6 +32,7 @@ from dichtat.render.text_style import (
     outline_color_for,
     tune_font,
 )
+from dichtat.render.weight import BOLD_SCORE
 
 
 class DisplayMode(StrEnum):
@@ -55,6 +57,7 @@ class OverlayItem:
     text_box: tuple[float, float, float, float] | None = None
     src_px: float | None = None  # cỡ chữ gốc của nhãn một dòng (render/style.py); None: chưa đo
     insets: tuple[float, float] | None = None  # nét chữ gốc cách mép trái, mép phải khung
+    weight: float | None = None  # chữ gốc: 0 như chữ thường, 1 như chữ đậm (render/weight.py)
     align: str | None = None  # căn như chữ gốc: "left", "center", "right"; None: chưa biết
 
 
@@ -304,6 +307,40 @@ def _size_cap(item: OverlayItem, max_px: float) -> float:
     return max(float(REPLACE_MIN_PX), min(max_px, round(item.src_px)))
 
 
+def _same_column(a: OverlayItem, b: OverlayItem) -> bool:
+    """Cùng cột (mục menu dọc) hoặc cùng hàng (các tab nằm ngang) và cao gần bằng nhau."""
+    if a.src_px and b.src_px:
+        if abs(a.src_px - b.src_px) > SAME_SIZE * min(a.src_px, b.src_px):
+            return False
+    elif abs(a.h - b.h) > 2:
+        return False
+    if abs((a.y + a.h / 2) - (b.y + b.h / 2)) <= 3:
+        return True
+    return abs(a.x - b.x) <= 4 or abs((a.x + a.w / 2) - (b.x + b.w / 2)) <= 4
+
+
+def _bases(items: list[OverlayItem], base: QFont) -> list[QFont]:
+    """Phông cho từng khung: đậm khi chữ gốc đậm. Các nhãn nối nhau theo cột hay hàng và cùng cỡ
+    quyết chung theo số đo ở giữa, nên một menu không có mục đậm mục thường lẫn lộn."""
+    out = [base] * len(items)
+    if base.bold():  # người dùng đã chọn in đậm cho mọi chữ
+        return out
+    heavy = QFont(base)
+    heavy.setBold(True)
+    left = [i for i, it in enumerate(items) if it.src_px]  # đoạn văn, bong bóng thoại: không đo
+    while left:
+        group = [left.pop()]
+        for i in group:  # group dài thêm trong lúc duyệt: nhãn kề của nhãn kề cũng vào nhóm
+            near = [j for j in left if _same_column(items[i], items[j])]
+            group += near
+            left = [j for j in left if j not in near]
+        votes = [items[i].weight for i in group if items[i].weight is not None]
+        if votes and median_low(votes) > BOLD_SCORE:
+            for i in group:
+                out[i] = heavy
+    return out
+
+
 def layout_replace_all(
     items: list[OverlayItem], base: QFont, max_px: float
 ) -> list[ReplaceLayout | None]:
@@ -315,31 +352,21 @@ def layout_replace_all(
     hơn; nhãn nhỏ hơn giữ cỡ của nó (không phóng to để khỏi tràn).
     """
     items = [text_item(it) for it in items]  # bố cục theo chỗ đặt chữ (lòng bong bóng)
+    fonts = _bases(items, base)
     lays: list[ReplaceLayout | None] = [
-        layout_replace(it, it.text, base, _size_cap(it, max_px)) if it.text else None
-        for it in items
+        layout_replace(it, it.text, font, _size_cap(it, max_px)) if it.text else None
+        for it, font in zip(items, fonts, strict=True)
     ]
     singles = [i for i, lay in enumerate(lays) if lay is not None and lay.single]
 
-    def same_column(a: OverlayItem, b: OverlayItem) -> bool:
-        """Cùng cột (mục menu dọc) hoặc cùng hàng (các tab nằm ngang) và cao gần bằng nhau."""
-        if a.src_px and b.src_px:
-            if abs(a.src_px - b.src_px) > SAME_SIZE * min(a.src_px, b.src_px):
-                return False
-        elif abs(a.h - b.h) > 2:
-            return False
-        if abs((a.y + a.h / 2) - (b.y + b.h / 2)) <= 3:
-            return True
-        return abs(a.x - b.x) <= 4 or abs((a.x + a.w / 2) - (b.x + b.w / 2)) <= 4
-
     for i in singles:
-        group = [j for j in singles if same_column(items[i], items[j])]
+        group = [j for j in singles if _same_column(items[i], items[j])]
         if len(group) < 3:
             continue
         sizes = sorted(lays[j].font.pixelSize() for j in group)
         median = sizes[len(sizes) // 2]
         if lays[i].font.pixelSize() > median:
-            lays[i] = layout_replace(items[i], items[i].text, base, median)
+            lays[i] = layout_replace(items[i], items[i].text, fonts[i], median)
 
     # Đoạn văn trên trang web (tự xuống dòng) cùng một cột: cùng cỡ chữ gốc, nhưng mỗi bản dịch
     # dài ngắn khác nhau nên mỗi đoạn co một cỡ, đoạn 15 px cạnh đoạn 12 px nhìn lổn nhổn. Đoạn to
@@ -359,7 +386,7 @@ def layout_replace_all(
         if lays[i].font.pixelSize() > lower:
             wanted[i] = lower
     for i, px in wanted.items():
-        lays[i] = layout_replace(items[i], items[i].text, base, px)
+        lays[i] = layout_replace(items[i], items[i].text, fonts[i], px)
     return lays
 
 

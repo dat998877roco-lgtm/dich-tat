@@ -59,6 +59,7 @@ from dichtat.render.style import (
     source_ink,
     text_color,
 )
+from dichtat.render.weight import bold_score
 from dichtat.storage.db import Database
 
 log = logging.getLogger("dichtat.window")
@@ -585,6 +586,7 @@ class RegionView:
     text_rect: Rect | None = None
     align: str | None = None  # căn chữ như chữ gốc (core/alignment.py)
     ink: SourceInk | None = None  # cỡ chữ và mép chữ gốc của nhãn một dòng; None: không đo
+    weight: float | None = None  # chữ gốc: 0 như chữ thường, 1 như chữ đậm
 
 
 def cover_pad(h: int) -> int:
@@ -861,7 +863,7 @@ class WindowScanner(QObject):
             key = (r.version, rect, origin)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
-                bg, fg, patch, room, ink, kept = cached[1]
+                bg, fg, patch, room, ink, weight, kept = cached[1]
             else:
                 local = rect.offset(-origin.x, -origin.y)
                 fill = flat_fill(frame, local, pad) if self._comic_on else None
@@ -879,12 +881,15 @@ class WindowScanner(QObject):
                 # Trong bong bóng thoại chữ dịch được to hết chỗ; nhãn game thì theo cỡ chữ gốc.
                 single = r.rows == 1 and not self._comic_on
                 ink = source_ink(frame, local, r.source_text) if single else None
+                weight = bold_score(r.source_text, ink)
                 kept = None
             # Truyện tranh: lời thoại căn giữa bong bóng, trừ khi thấy rõ chữ gốc căn kiểu khác.
             # Nhãn thẳng cột với nó vừa biến mất thì giữ kiểu căn đã biết, chữ không dời ngang.
             align = aligns[r.region_id] or kept or (CENTER if self._comic_on else None)
-            keep[r.region_id] = (key, (bg, fg, patch, room, ink, align))
-            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink))
+            keep[r.region_id] = (key, (bg, fg, patch, room, ink, weight, align))
+            out.append(
+                RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink, weight)
+            )
         self._looks = keep
         return drop_overlapping(out)
 

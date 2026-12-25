@@ -164,6 +164,7 @@ class SourceInk(NamedTuple):
     px: float  # cỡ chữ (em)
     left: int  # mép trái khung OCR cách nét chữ đầu tiên
     right: int  # nét chữ cuối cùng cách mép phải khung OCR
+    stroke: float = 0.0  # bề dày nét chia cỡ chữ (render/weight.py dùng để biết chữ đậm)
 
 
 def source_ink(frame: np.ndarray, rect: Rect, text: str) -> SourceInk | None:
@@ -177,22 +178,32 @@ def source_ink(frame: np.ndarray, rect: Rect, text: str) -> SourceInk | None:
     patch = frame[max(0, rect.y) : min(h, rect.bottom), max(0, rect.x) : min(w, rect.right), :3]
     if share <= 0 or patch.shape[0] < 6 or patch.shape[1] < 6:
         return None
-    patch = patch.astype(np.int16)
+    patch = patch.astype(np.float32)
     back = np.median(np.concatenate([patch[0], patch[-1]]), axis=0)
     far = np.abs(patch - back).sum(axis=2)
     peak = float(np.percentile(far, 98))
     if peak < 120:
         return None
-    rows = np.flatnonzero((far >= 0.45 * peak).sum(axis=1) >= 2)
-    if not len(rows):
+    # Độ phủ của màu chữ ở từng điểm ảnh, 0-1. Viền và bóng đổ khác màu chữ nên không tính, nếu
+    # không chữ có viền đo ra to hơn và đậm hơn thật.
+    axis = np.median(patch[far >= 0.8 * peak], axis=0) - back
+    length = float(axis @ axis)
+    cover = np.clip((patch - back) @ axis / length, 0.0, 1.0)
+    stray = np.linalg.norm(patch - back - cover[..., None] * axis, axis=2)
+    cover[(stray > 0.35 * length**0.5) | (cover < 0.1)] = 0.0
+    solid = cover >= 0.45
+    rows = np.flatnonzero(solid.sum(axis=1) >= 2)
+    cols = np.flatnonzero(solid.sum(axis=0) >= 2)
+    if not len(rows) or not len(cols):
         return None
     height = int(rows[-1] - rows[0]) + 1
     if height < 0.35 * patch.shape[0]:
         return None  # nét chỉ chiếm một dải mỏng (vệt sáng, gạch chân): đo nhầm
-    cols = np.flatnonzero((far >= 0.45 * peak).sum(axis=0) >= 2)
-    if not len(cols):
-        return None
-    return SourceInk(height / share, int(cols[0]), patch.shape[1] - 1 - int(cols[-1]))
+    px = height / share
+    edged = np.pad(cover, 1)
+    border = np.hypot(np.diff(edged, axis=1)[1:, :], np.diff(edged, axis=0)[:, 1:]).sum()
+    stroke = 2.0 * float(cover.sum()) / float(border) / px
+    return SourceInk(px, int(cols[0]), patch.shape[1] - 1 - int(cols[-1]), stroke)
 
 
 # Nền trơn của bong bóng thoại: màu trung vị trong khung, nếu ít nhất chừng này phần điểm ảnh gần
@@ -402,8 +413,8 @@ def text_color(frame: np.ndarray, rect: Rect, bg: tuple[int, int, int]) -> tuple
     nền, vùng quá nhỏ, quá ít hoặc quá nhiều điểm khác nền) hoặc màu đo được không đủ tương
     phản với nền thì dùng đen/trắng như trước.
 
-    Độ đậm của chữ thì không đo: thử trên chữ dựng sẵn (DejaVu, Liberation, Carlito; thường và
-    đậm, 14-48 px), các cách đo nét chồng lấn nhau giữa chữ thường và chữ đậm, dễ đoán sai.
+    Độ đậm của chữ đo riêng ở render/weight.py: chỉ nhìn bề dày nét thì chữ thường và chữ đậm chồng
+    lấn nhau, phải so với chính chữ đó dựng thường và đậm.
     """
     fallback = text_color_for(bg)
     h, w = frame.shape[:2]
