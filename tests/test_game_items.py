@@ -50,6 +50,23 @@ def test_dialogue_broken_by_hand_stays_whole():
     assert len(_texts(lines, {})) == 1
 
 
+def test_status_value_under_its_label_stands_alone():
+    """Laptop 25/12, Master Duel vết B khung f000119: Windows OCR trả 'Currently Set' (1175,128,
+    133x20) và 'Not Set' (1176,158,74x16), cùng màu. App gom thành 'Currently Set Not Set'."""
+    label = OcrLine("Currently Set", Rect(1175, 128, 133, 20))
+    value = OcrLine("Not Set", Rect(1176, 158, 74, 16))
+    next_label = OcrLine("Deck Name", Rect(1175, 186, 110, 20))
+    assert _texts([label, value, next_label], {}) == ["Currently Set", "Not Set", "Deck Name"]
+    for word in ("ON", "Off", "None", "Locked"):
+        assert _texts([_line("Auto-Skip", 100, 90), _line(word, 126, 40)], {}) == [
+            "Auto-Skip",
+            word,
+        ]
+    # Dòng cuối của câu bị ngắt (chữ thường, có dấu câu) vẫn dính với câu.
+    wrapped = [_line("Remember to turn the light", 100, 240), _line("on.", 126, 30)]
+    assert len(_texts(wrapped, {})) == 1
+
+
 def test_line_ink_reads_text_colour_and_gives_up_on_faint_text():
     frame = np.full((60, 200, 4), 30, np.uint8)
     frame[20:40, 10:190:6, :3] = GOLD

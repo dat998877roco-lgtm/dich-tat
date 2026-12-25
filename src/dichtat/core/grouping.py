@@ -163,6 +163,23 @@ def _new_paragraph(block: _OpenBlock, line: OcrLine, page: PageLayout) -> bool:
 INK_DIFFERENCE = 100
 _LABEL = re.compile(r"^(?:【[^】]+】|［[^］]+］|\[[^\]]+\]|<[^>]+>|[?？]{2,}|.{1,20}[:：])$")
 
+# Chữ trạng thái đứng riêng dưới nhãn của nó trong bảng thông tin game. Laptop 25/12, Master Duel:
+# Windows OCR trả 'Currently Set' và 'Not Set' thành hai dòng cách nhau 10 px, cùng màu, cùng cỡ,
+# và app gom thành một câu 'Currently Set Not Set'. Chỉ nhận dòng viết hoa chữ đầu, không dấu câu:
+# dòng cuối của một câu bị ngắt ("...turn the light / on.") không bị tách.
+_STATUS_VALUE = re.compile(
+    r"(?:not set|unset|none|n/a|on|off|yes|no|locked|unlocked|enabled|disabled|default|auto|"
+    r"unknown|empty|owned|not owned|cleared|not cleared|completed?|incomplete|available|"
+    r"unavailable|not available|equipped|not equipped)",
+    re.IGNORECASE,
+)
+
+
+def _is_status_value(text: str) -> bool:
+    text = text.strip()
+    return text[:1].isupper() and _STATUS_VALUE.fullmatch(text) is not None
+
+
 # Tên hay tiêu đề viết hoa từng từ, tối đa ba từ: "Old Merchant", "Princess Lila".
 _LATIN_NAME = re.compile(r"^[A-Z][\w.'’-]*(?: (?:of|the|[A-Z][\w.'’-]*)){0,3}$")
 
@@ -195,6 +212,8 @@ def _new_item(block: _OpenBlock, line: OcrLine, ink: Callable[[OcrLine], Ink | N
     lời thoại, tên món đồ với mô tả). Dính nhau thì tên bị dịch như một phần của câu."""
     prev = block.last
     text = prev.text.strip()
+    if _is_status_value(line.text) or _is_status_value(text):
+        return True
     if len(block.lines) == 1:
         if _LABEL.match(text):
             return True
