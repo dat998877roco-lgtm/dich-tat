@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from dichtat.engines.translate import firefox_mt, marian_onnx
-from dichtat.engines.translate.marian_onnx import OnnxMarian
+from dichtat.engines.translate.marian_onnx import OnnxMarian, Packed, _quantize
 
 DIM, VOCAB, EOS = 16, 40, 0
 CONFIG = {
@@ -58,13 +58,9 @@ def _weights(two_tables: bool) -> dict[str, np.ndarray]:
 
 def _numpy_model(w: dict[str, np.ndarray]) -> firefox_mt.MarianModel:
     m = firefox_mt.MarianModel.__new__(firefox_mt.MarianModel)
-    m._w, m._eos, m._fast = w, EOS, None
+    m._eos, m._fast = EOS, None
     m._dim, m._heads, m._enc, m._dec, m._ffn_depth = DIM, 2, 2, 2, 2
-    m._tgt = w["Wemb"] if "Wemb" in w else w["decoder_Wemb"]
-    m._src = w.get("encoder_Wemb", m._tgt)
-    m._out_t = m._tgt.T.copy()
-    m._out_b = w["decoder_ff_logit_out_b"].reshape(-1).copy()
-    m._out_b[1] = -np.inf
+    m._use_numpy(w)
     m._freq = 1e-4 ** (np.arange(DIM // 2, dtype=np.float32) / (DIM // 2 - 1))
     return m
 
@@ -118,8 +114,27 @@ def test_falls_back_to_numpy_when_the_graph_cannot_be_built(monkeypatch):
         raise RuntimeError("op lạ")
 
     monkeypatch.setattr(firefox_mt, "OnnxMarian", broken)
-    m = _numpy_model(_weights(False))
-    m._fast = m._load_fast(CONFIG)
+    w = _weights(False)
+    m = _numpy_model(w)
+    m._fast = m._load_fast(w, CONFIG)
     assert m._fast is None
     assert m._decode([[5, EOS]], None, [[3, EOS]])[0] == [[3]]
     assert m._best(np.zeros((2, DIM), np.float32)).shape == (2,)
+
+
+def test_eight_bit_weights_from_the_file_are_used_as_they_are():
+    plain = _weights(True)
+    packed = {
+        k: Packed(*_quantize(v, 127)) if "Wemb" in k or v.shape[0] > 1 else v
+        for k, v in plain.items()
+    }
+    table = packed["decoder_Wemb"]
+    assert _quantize(table, 127)[0] is table.value
+    small, scale = _quantize(table, 63)
+    assert np.abs(small).max() <= 63
+    assert np.abs(small * scale - table.unpack()).max() <= 0.51 * scale
+    batch = [[5, 6, 7, EOS]]
+    a, b = (OnnxMarian(w, CONFIG, EOS).decode(batch, None, [[]]) for w in (plain, packed))
+    assert a[0] == b[0] and np.allclose(a[1][0], b[1][0])
+    slow = _numpy_model(packed)  # đường lùi numpy tự đổi ra số thực
+    assert slow._decode(batch, None, [[]])[0][0][:3] == b[0][0][:3]

@@ -37,7 +37,7 @@ import numpy as np
 from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError
-from dichtat.engines.translate.marian_onnx import OnnxMarian
+from dichtat.engines.translate.marian_onnx import OnnxMarian, Packed, Weight
 
 log = logging.getLogger(__name__)
 
@@ -182,7 +182,8 @@ def install_model(
 _FLOAT32, _INTGEMM8, _CHAR = 0x404, 0x4101, 0x101
 
 
-def _read_model(path: Path) -> tuple[dict[str, np.ndarray], dict[str, str]]:
+def _read_model(path: Path) -> tuple[dict[str, Weight], dict[str, str]]:
+    """Trọng số và cấu hình. Ma trận 8 bit giữ nguyên 8 bit (đổi ra số thực tốn gấp 4 bộ nhớ)."""
     data = path.read_bytes()
     if len(data) < 16:
         raise ValueError("Tệp model Marian bị cụt")
@@ -200,7 +201,7 @@ def _read_model(path: Path) -> tuple[dict[str, np.ndarray], dict[str, str]]:
         shapes.append(struct.unpack_from(f"<{rank}i", data, pos))
         pos += 4 * rank
     pos += 8 + struct.unpack_from("<Q", data, pos)[0]
-    weights: dict[str, np.ndarray] = {}
+    weights: dict[str, Weight] = {}
     config: dict[str, str] = {}
     for (_, kind, _, size), name, shape in zip(heads, names, shapes, strict=True):
         n = int(np.prod(shape))
@@ -213,11 +214,10 @@ def _read_model(path: Path) -> tuple[dict[str, np.ndarray], dict[str, str]]:
             weights[name] = np.frombuffer(data, "<f4", n, pos).reshape(shape).copy()
         elif kind == _INTGEMM8:
             scale = struct.unpack_from("<f", data, pos + n)[0]
-            value = np.frombuffer(data, np.int8, n, pos).astype(np.float32) / scale
+            value = np.frombuffer(data, np.int8, n, pos)
             # Ma trận nhân được lưu đã chuyển vị, riêng bảng nhúng thì không.
-            weights[name] = (
-                value.reshape(shape) if "Wemb" in name else value.reshape(shape[::-1]).T.copy()
-            )
+            value = value.reshape(shape) if "Wemb" in name else value.reshape(shape[::-1]).T
+            weights[name] = Packed(value, np.float32(1 / scale))
         else:
             raise ValueError(f"Kiểu dữ liệu chưa hỗ trợ: {kind:#x} ({name})")
         pos += size
@@ -270,22 +270,17 @@ class MarianModel:
         import sentencepiece as spm
 
         root = Path(model_dir)
-        self._w, cfg = _read_model(next(root.glob("model.*.bin")))
+        weights, cfg = _read_model(next(root.glob("model.*.bin")))
         self._sp = spm.SentencePieceProcessor(model_file=str(next(root.glob("*.spm"))))
         self._eos = self._sp.eos_id()
         self._dim, self._heads = int(cfg["dim-emb"]), int(cfg["transformer-heads"])
         self._enc, self._dec = int(cfg["enc-depth"]), int(cfg["dec-depth"])
         self._ffn_depth = int(cfg["transformer-ffn-depth"])
-        w = self._w
-        self._tgt = w["Wemb"] if "Wemb" in w else w["decoder_Wemb"]
-        self._src = w.get("encoder_Wemb", self._tgt)
-        self._out_t = self._tgt.T.copy()
-        self._out_b = w["decoder_ff_logit_out_b"].reshape(-1).copy()
-        self._out_b[1] = -np.inf  # không cho ra <unk>
-        self._vocab = self._tgt.shape[0]
-        self._fast = self._load_fast(cfg)
-        if self._fast is not None:  # không dùng tới nữa: trả lại khoảng 150 MB RAM
-            del self._w, self._tgt, self._src, self._out_t, self._out_b, w
+        self._vocab = weights["Wemb" if "Wemb" in weights else "decoder_Wemb"].shape[0]
+        self._fast = self._load_fast(weights, cfg)
+        if self._fast is None:
+            self._use_numpy(weights)
+        del weights
         self._shortlist: tuple[int, np.ndarray, np.ndarray] | None = None
         lex = next(root.glob("lex.*.s2t.bin"), None)
         if lex is not None:
@@ -298,10 +293,18 @@ class MarianModel:
         half = self._dim // 2
         self._freq = 1e-4 ** (np.arange(half, dtype=np.float32) / (half - 1))
 
-    def _load_fast(self, cfg: dict[str, str]) -> OnnxMarian | None:
+    def _use_numpy(self, weights: dict[str, Weight]) -> None:
+        self._w = w = {k: v.unpack() if isinstance(v, Packed) else v for k, v in weights.items()}
+        self._tgt = w["Wemb"] if "Wemb" in w else w["decoder_Wemb"]
+        self._src = w.get("encoder_Wemb", self._tgt)
+        self._out_t = self._tgt.T.copy()
+        self._out_b = w["decoder_ff_logit_out_b"].reshape(-1).copy()
+        self._out_b[1] = -np.inf  # không cho ra <unk>
+
+    def _load_fast(self, weights: dict[str, Weight], cfg: dict[str, str]) -> OnnxMarian | None:
         """Bản chạy bằng onnxruntime (nhanh gấp 2-4 lần). None thì dịch bằng numpy như trước."""
         try:
-            return OnnxMarian(self._w, cfg, self._eos)
+            return OnnxMarian(weights, cfg, self._eos)
         except Exception as e:  # noqa: BLE001 - onnxruntime cũ, thiếu op, thiếu RAM
             log.warning("Không dựng được bản dịch nháp nhanh (%s), dùng numpy", e)
             return None

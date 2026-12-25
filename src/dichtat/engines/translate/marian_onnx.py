@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Iterable, Mapping, Sequence
+from typing import NamedTuple
 
 import numpy as np
 
@@ -127,12 +128,38 @@ class _Graph:
 
 
 # ----- số nguyên 8 bit -----
-def _quantize(value: np.ndarray, top: int) -> tuple[np.ndarray, np.float32]:
+class Packed(NamedTuple):
+    """Ma trận để nguyên số nguyên 8 bit như trong tệp model: giá trị thật là `value` x `scale`."""
+
+    value: np.ndarray
+    scale: np.float32
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self.value.shape
+
+    @property
+    def T(self) -> Packed:  # noqa: N802 - cùng tên với numpy
+        return Packed(self.value.T, self.scale)
+
+    def unpack(self) -> np.ndarray:
+        return self.value.astype(np.float32) * self.scale
+
+
+Weight = np.ndarray | Packed
+
+
+def _quantize(value: Weight, top: int) -> tuple[np.ndarray, np.float32]:
+    if isinstance(value, Packed):
+        if top >= 127:
+            return value
+        small = np.round(value.value * np.float32(top / 127)).astype(np.int8)
+        return small, np.float32(value.scale * 127 / top)
     scale = np.float32(max(float(np.abs(value).max()), 1e-9) / top)
     return np.round(value / scale).clip(-top, top).astype(np.int8), scale
 
 
-def _matmul8(g: _Graph, x: str, name: str, weight: np.ndarray, top: int, bias: str | None) -> str:
+def _matmul8(g: _Graph, x: str, name: str, weight: Weight, top: int, bias: str | None) -> str:
     quantized, scale = _quantize(weight, top)
     inputs = [x, g.const(name, quantized), g.const(name + "_scale8", scale)]
     inputs += [g.const("zero8", np.int8(0))] + ([] if bias is None else [bias])
@@ -169,7 +196,7 @@ class OnnxMarian:
 
     def __init__(
         self,
-        weights: Mapping[str, np.ndarray],
+        weights: Mapping[str, Weight],
         config: Mapping[str, str],
         eos: int,
         threads: int = 1,
@@ -231,7 +258,7 @@ class OnnxMarian:
         return g.op("Mul", row, g.number(float(scale) * float(np.sqrt(self._dim))))
 
     # ----- hai đồ thị -----
-    def _translator(self, target: np.ndarray, bias: np.ndarray) -> bytes:
+    def _translator(self, target: Weight, bias: np.ndarray) -> bytes:
         """ids, mask, words, prefix, steps -> từ được chọn và trạng thái ở mỗi bước, mỗi câu."""
         g = _Graph()
         half = self._dim // 2
@@ -308,7 +335,7 @@ class OnnxMarian:
             [("tokens", _INT64, 2), ("states", _FLOAT, 3)],
         )
 
-    def _picker(self, target: np.ndarray, bias: np.ndarray) -> bytes:
+    def _picker(self, target: Weight, bias: np.ndarray) -> bytes:
         """state -> từ có điểm cao nhất. Nhân 8 bit cả bảng để lấy vài từ đứng đầu, rồi tính lại
         điểm của chúng y như vòng giải mã: hai từ gần bằng điểm thì hai nơi vẫn chọn một từ."""
         g = _Graph()
