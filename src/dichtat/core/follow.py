@@ -3,8 +3,8 @@ gần đó bằng ảnh, để bản dịch đi theo ngay mà không phải xoá
 
 Trang web có cách riêng (core/scroll.py: cả trang trôi cùng một đoạn). Trong game chỉ một phần màn
 hình di chuyển, mỗi thứ một hướng, nên tìm riêng từng vùng chữ. Ý tưởng từ
-StevenLi-phoenix/liveTranslation (MIT): giữ ảnh của chữ lúc đọc, so khớp quanh chỗ cũ. Mã viết
-riêng.
+StevenLi-phoenix/liveTranslation (MIT): giữ ảnh của chữ lúc đọc, so khớp quanh chỗ cũ; và từ
+mortrop/glossover (MIT): thử lại đoạn dời của chữ khác. Mã viết riêng.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from dichtat.core.tracker import overlap
 REACH = 220  # tìm xa nhất chừng này điểm ảnh quanh chỗ cũ
 SCALE = 0.5  # tìm trên ảnh thu nhỏ, rồi chỉnh lại trên ảnh gốc
 FOUND = 0.8  # nét chữ giống từ mức này mới coi là đúng chữ đó
-PART = 0.15  # khúc nào cũng không được kém cả dòng quá mức này: "Potion x3" khác "Potion x5"
+PART = 0.2  # khúc nào cũng không được kém cả dòng quá mức này: "Potion x3" khác "Potion x5"
 ROUGH = 0.4  # trên ảnh thu nhỏ: chữ nhỏ lệch nửa điểm ảnh cũng chỉ còn giống chừng này
 PEAKS = 3  # số chỗ trên ảnh thu nhỏ được xem lại bằng ảnh gốc
 FAINT = 0.3  # chỗ có nét chìm hơn chữ gốc quá mức này (so độ lệch chuẩn) coi như không có chữ
@@ -38,6 +38,7 @@ class Look:
 
     full: np.ndarray
     small: np.ndarray
+    mask: np.ndarray  # chỗ có nét chữ: nền trôi phía sau chữ không được tính
     numbered: bool = False  # chữ có con số: "Potion x3" và "Potion x5" gần như một ảnh
 
 
@@ -67,7 +68,10 @@ def take_look(gray: np.ndarray, rect: Rect, text: str = "") -> Look | None:
     detail = _detail(gray, rect.x, rect.y, rect.right, rect.bottom)
     if float(detail.std()) < 4:
         return None
-    return Look(detail, _shrink(detail), any(c.isdigit() for c in text))
+    strength = np.abs(detail)
+    core = (strength > np.percentile(strength, 70)).astype(np.uint8)
+    mask = cv2.dilate(core, np.ones((3, 3), np.uint8)).astype(np.float32)
+    return Look(detail, _shrink(detail), mask, any(c.isdigit() for c in text))
 
 
 def _peaks(scores: np.ndarray, block: tuple[int, int]) -> list[tuple[int, int]]:
@@ -94,17 +98,23 @@ def _match(area: np.ndarray, look: np.ndarray) -> np.ndarray:
     return scores
 
 
-def _parts_match(look: np.ndarray, here: np.ndarray, least: float) -> bool:
+def _alike(a: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float:
+    am = a * mask
+    power = float((a * am).sum()) * float((b * b * mask).sum())
+    return float((am * b).sum()) / (power**0.5 + 1e-6)
+
+
+def _parts_match(look: Look, here: np.ndarray, least: float) -> bool:
     """Khúc nào của chữ cũng giống, để không nhầm hai dòng chỉ khác một con số."""
-    h, w = look.shape
+    full, mask = look.full, look.mask
+    h, w = full.shape
     size = max(10, round(0.6 * h))
-    strong = 0.35 * float((look * look).mean())
+    strong = 0.35 * float((full * full * mask).sum()) / w
     for x in range(0, w - size // 2, size // 2):
-        a, b = look[:, x : x + size], here[:, x : x + size]
-        aa = float((a * a).mean())
-        if aa < strong:
+        a, m = full[:, x : x + size], mask[:, x : x + size]
+        if float((a * a * m).sum()) / a.shape[1] < strong:
             continue  # khoảng trống giữa hai chữ
-        if float((a * b).mean()) < least * (aa * float((b * b).mean()) + 1e-6) ** 0.5:
+        if _alike(a, here[:, x : x + size], m) < least:
             return False
     return True
 
@@ -122,7 +132,7 @@ def _score_at(
     area = _detail(gray, x0, y0, x1, y1)
     scores = _match(area, look.full)
     _, best, _, (x, y) = cv2.minMaxLoc(scores)
-    if best < found:
+    if best < ROUGH:
         return None
     # Chữ trôi lẻ nửa điểm ảnh: kéo ảnh về đúng chỗ rồi mới so từng khúc.
     fx = _fraction(scores[y], x)
@@ -135,9 +145,10 @@ def _score_at(
         flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
         borderMode=cv2.BORDER_REPLICATE,
     )
-    if not _parts_match(look.full, here, best - part):
+    best = _alike(look.full, here, look.mask)
+    if best < found or not _parts_match(look, here, best - part):
         return None
-    return float(best), x - slack, y - slack
+    return best, x - slack, y - slack
 
 
 def _fraction(scores: np.ndarray, i: int) -> float:

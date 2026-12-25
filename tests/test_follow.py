@@ -6,8 +6,9 @@ import cv2
 import numpy as np
 import pytest
 
+from dichtat.app.window_mode import MOVING_HOLD_S, MOVING_TICK_S, WindowScanner
 from dichtat.core.follow import find, find_all, take_look, to_gray
-from dichtat.core.models import OcrLine, Rect
+from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.pipeline import ScreenPipeline
 
 SIZE = (500, 800)
@@ -90,9 +91,15 @@ class ScriptedOcr:
         self.rows: list[tuple[str, int, int]] = []
 
     def recognize(self, image, lang=None):  # noqa: ANN001, ANN201, ARG002
-        if image.shape[:2] != SIZE:
-            return []
-        return [OcrLine(t, box(t, x, y), 1.0, "en") for t, x, y in self.rows]
+        # Ảnh cắt là một phần của khung hình: tính ra chỗ cắt để trả về đúng các dòng nằm trong đó.
+        whole = image if image.base is None else image.base
+        start = image.__array_interface__["data"][0] - whole.__array_interface__["data"][0]
+        top, left = start // image.strides[0], start % image.strides[0] // image.strides[1]
+        part = Rect(left, top, image.shape[1], image.shape[0])
+        lines = [(t, box(t, x, y)) for t, x, y in self.rows]
+        return [
+            OcrLine(t, r.offset(-left, -top), 1.0, "en") for t, r in lines if r.intersection(part)
+        ]
 
 
 def pipeline_with(rows, **kwargs) -> tuple[ScreenPipeline, Rect]:
@@ -141,3 +148,56 @@ def test_reset_forgets_looks():
     assert pipe._looks
     pipe.reset()
     assert not pipe._looks and pipe.followed == []
+
+
+def test_full_scan_follows_too_and_drops_a_wrong_move():
+    pipe, origin = pipeline_with(ROWS)
+    moved = [(t, x, y - 70) for t, x, y in ROWS]
+    pipe._ocr.rows = moved
+    result = pipe.scan(screen(*moved), origin)
+    assert result.segments == [] and result.removed == () and len(pipe.followed) == 2
+    # OCR đọc chỗ mới không ra chữ của vùng: dời nhầm, bỏ vùng.
+    again = [(t, x, y - 140) for t, x, y in ROWS]
+    pipe._ocr.rows = []
+    result = pipe.scan(screen(*again), origin)
+    assert len(result.removed) == 2 and pipe.tracker.regions() == []
+
+
+def test_full_scan_does_not_count_as_a_quick_look():
+    pipe, origin = pipeline_with(ROWS)
+    pipe._low_ncc = {1: 1}
+    pipe._follow_lost(screen(*ROWS), origin)
+    assert pipe._low_ncc == {1: 1}
+
+
+def scanner_at(now: list[float]) -> WindowScanner:
+    return WindowScanner(
+        lambda _: None, lambda _: None, lambda: None, settle_s=0.5, clock=lambda: now[0]
+    )
+
+
+def test_looks_more_often_while_text_moves(qapp):
+    scanner = scanner_at([10.0])
+    assert scanner._tick(0.25, 10.0) == 0.25
+    scanner._followed_t = 9.8
+    assert scanner._tick(0.25, 10.0) == MOVING_TICK_S
+    assert scanner._tick(0.25, 11.0) == 0.25
+
+
+def test_lines_scrolling_in_are_sent_together(qapp):
+    """Dòng đầu vừa đứng yên, dòng sau còn đang lộ ra: đợi nhau, nhưng không đợi mãi."""
+    scanner = scanner_at([10.0])
+    blocks = [TextBlock((), Rect(0, 0, 200, 30), "Find the lost key before the gate closes")]
+    blocks.append(
+        TextBlock((), Rect(0, 200, 200, 30), "Close the gate behind you and light the fire")
+    )
+    scanner._tracker.update(blocks, scanned_areas=[Rect(0, 0, 400, 400)])
+    first, second = (r.region_id for r in scanner._tracker.regions())
+    scanner._settle = {first: (1, 9.4), second: (1, 9.8)}
+    assert {rid for rid, _ in scanner._ready_segments(10.0)[1]} == {first}
+    scanner._followed_t = 9.8
+    _, settled, due = scanner._ready_segments(10.0)
+    assert settled == set() and due == pytest.approx(10.3)
+    assert len(scanner._ready_segments(10.3)[1]) == 2
+    scanner._settle[first] = (1, 10.0 - MOVING_HOLD_S)
+    assert {rid for rid, _ in scanner._ready_segments(10.0)[1]} == {first}

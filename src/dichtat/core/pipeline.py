@@ -563,6 +563,26 @@ class ScreenPipeline:
             self._set_ink(region.region_id, frame, local)
             self._low_ncc.pop(region.region_id, None)
             moved.append(region.region_id)
+            # Lần quét tới đọc lại đúng chỗ mới: OCR không thấy chữ đó thì bỏ vùng (dời nhầm).
+            if (part := _padded(local, *frame.shape[1::-1])) is not None:
+                self._force.append(part)
+        self._doubt.update(moved)
+        return moved
+
+    def _follow_lost(self, frame: np.ndarray, origin: Rect) -> list[int]:
+        """Lúc quét đầy đủ: chữ đã rời chỗ từ lần xem nhanh trước thì dời khung theo. Vùng không
+        thấy ở đâu để cho lần quét này quyết định."""
+        if self.follow_scroll:
+            return []
+        # Số lần liền tương quan thấp là của kiểm tra nhanh: xem thêm ở đây không được tính vào.
+        counts = dict(self._low_ncc)
+        check = self._presence(frame, origin)
+        lost = [r for r in self.tracker.regions() if not r.rolling and check(r) is Presence.GONE]
+        self._low_ncc = counts
+        old = {r.region_id: r.rect.offset(-origin.x, -origin.y) for r in lost}
+        moved = self._follow_moved(frame, origin, list(old))
+        h, w = frame.shape[:2]
+        self._force.extend(p for rid in moved if (p := _padded(old[rid], w, h)) is not None)
         return moved
 
     def _drop_covered(self, origin: Rect, hidden: Sequence[Rect]) -> list[int]:
@@ -647,6 +667,7 @@ class ScreenPipeline:
         hidden_gone += self._drop_covered(origin, hidden)
         uncovered = self._take_uncovered(origin, hidden)
         self._screen_dim(frame, origin)
+        self.followed = self._follow_lost(frame, origin)
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
         )

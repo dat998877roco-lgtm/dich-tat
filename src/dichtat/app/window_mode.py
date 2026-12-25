@@ -243,6 +243,9 @@ SPEAKER_HOLD_S = 4.0
 # lộ ra tiếp để gửi cùng lô, không đợi quá chừng này giây. Gửi ngay dòng đầu thì các dòng sau phải
 # đợi hết RateGate (cảnh "scroll" 25/12: 6 s thay vì 2,5 s).
 MOVING_HOLD_S = 1.5
+# Chữ đang di chuyển thì xem nhanh dày hơn, tới khi đứng yên MOVING_TICK_FOR_S giây.
+MOVING_TICK_S = 0.1
+MOVING_TICK_FOR_S = 1.0
 
 
 def speaker_of(label: Rect, body: Rect) -> bool:
@@ -921,7 +924,7 @@ class WindowScanner(QObject):
                         self._scan_once(pipeline, grabber, hwnd, rect, last_rect, wake)
                         last_full = t0
                     last_rect = rect
-                stop.wait(max(0.02, tick - (self._clock() - t0)))
+                stop.wait(max(0.02, self._tick(tick, t0) - (self._clock() - t0)))
         except Exception as e:  # noqa: BLE001 - báo lên giao diện thay vì chết lặng
             log.exception("Luồng quét cửa sổ lỗi")
             self._finish(stop, f"Lỗi khi quét cửa sổ game: {e}")
@@ -932,6 +935,10 @@ class WindowScanner(QObject):
                         res.close()
                     except Exception:  # noqa: BLE001
                         log.exception("Đóng tài nguyên quét lỗi")
+
+    def _tick(self, tick: float, now: float) -> float:
+        """Số giây tới lần xem kế tiếp: ngắn hơn khi chữ trong game đang di chuyển."""
+        return min(tick, MOVING_TICK_S) if now - self._followed_t < MOVING_TICK_FOR_S else tick
 
     def _comic_detector(self) -> ComicDetector | None:
         try:
@@ -989,7 +996,7 @@ class WindowScanner(QObject):
         rect: Rect,
         wake: threading.Event,
     ) -> bool:
-        """Xem nhanh, không OCR. True nếu có chữ đã biến mất hoặc trang vừa cuộn (nên quét
+        """Xem nhanh, không OCR. True nếu có chữ đã biến mất hoặc trang web vừa cuộn (nên quét
         đầy đủ ngay: đọc phần chữ mới lộ ra)."""
         if not self._tracker.regions():
             return False
@@ -1021,7 +1028,8 @@ class WindowScanner(QObject):
             self.trace.write({"ev": "quick", "rm": removed, "mv": moved})
         self.regions_changed.emit()
         wake.set()
-        return True
+        # Chữ trong game chỉ dời chỗ thì bản dịch đã đi theo: để OCR cho nhịp quét thường.
+        return bool(removed) or bool(pipeline.last_moved)
 
     def _scan_once(
         self,
@@ -1046,6 +1054,8 @@ class WindowScanner(QObject):
         now = self._clock()
         if pipeline.last_moved or pipeline.last_dy:
             self._saw_scroll(now, pipeline.last_dy)
+        if pipeline.followed:
+            self._followed_t = now
         with self._lock:
             self._frame, self._origin = frame, origin
             for rid in dropped:
@@ -1073,7 +1083,7 @@ class WindowScanner(QObject):
                 len(res.segments),
                 {k: round(v) for k, v in res.timings_ms.items()},
             )
-        if res.segments or res.removed or moved:
+        if res.segments or res.removed or moved or pipeline.followed:
             self.regions_changed.emit()
             wake.set()
         elif pipeline.fade_changed:
