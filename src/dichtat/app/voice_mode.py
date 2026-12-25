@@ -24,7 +24,7 @@ import math
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -34,6 +34,7 @@ from PySide6.QtCore import QObject, Signal
 from dichtat.app.window_mode import RateGate
 from dichtat.context.address import AddressBook
 from dichtat.context.heard_names import HeardNames
+from dichtat.context.heard_names_cjk import HeardHanNames, HeardKanaNames
 from dichtat.context.live_text import LiveText
 from dichtat.context.unfinished import MAX_GAP_S, fits, join_pieces, unfinished
 from dichtat.core.models import Address, ContentKind, Segment, Translation, TranslationContext
@@ -73,7 +74,17 @@ LANG_LOCK_HITS = 3  # ... cùng một tiếng từ chừng ấy lượt thì kh�
 # Câu nghe trước câu đang dịch quá chừng này giây thì không gửi kèm làm ngữ cảnh nữa: thường
 # đã sang cảnh khác, video khác, người nói khác (ý tưởng từ TA-LiveSub, MIT).
 CONTEXT_MAX_AGE_S = 45.0
+# Bộ sửa tên riêng nghe sai của từng tiếng. Tiếng Hàn nghe tên gần như luôn đúng nên không cần.
+NAME_FIXERS: dict[str, Callable[[Iterable[str]], NameFixer]] = {
+    "en": HeardNames,
+    "ja": HeardKanaNames,
+    "zh": HeardHanNames,
+}
 ADDRESS_WAIT = 3  # hoãn hỏi cách xưng hô tối đa chừng này vòng dịch khi đang có câu chờ
+
+
+class NameFixer(Protocol):
+    def fix(self, text: str) -> str: ...
 
 
 class CaptionReader(Protocol):
@@ -203,7 +214,7 @@ class VoiceTranslator(QObject):
         self._recent_vi: dict[int, str] = {}
         self.ctx = TranslationContext()
         # Tên trong từ điển đang dùng, đã đổi ra cách đọc (luồng nhận giọng).
-        self._heard_names: tuple[dict[str, str], HeardNames] | None = None
+        self._heard_names: tuple[str, dict[str, str], NameFixer] | None = None
         self.language: str | None = None
         self.stats = {
             "utterances": 0,
@@ -633,13 +644,13 @@ class VoiceTranslator(QObject):
                 self._add_line(text, tr.language, self._who(audio), gap)
 
     def _right_names(self, text: str, language: str | None) -> str:
-        """Viết lại đúng tên trong từ điển hồ sơ mà bộ nhận giọng nghe sai (chỉ tiếng Anh)."""
-        if language != "en" or not self.ctx.glossary:
-            return text
+        """Viết lại đúng tên trong từ điển hồ sơ mà bộ nhận giọng nghe sai (Anh, Nhật, Trung)."""
         glossary = self.ctx.glossary
-        if self._heard_names is None or self._heard_names[0] != glossary:
-            self._heard_names = (dict(glossary), HeardNames(glossary))
-        fixed = self._heard_names[1].fix(text)
+        if language not in NAME_FIXERS or not glossary:
+            return text
+        if self._heard_names is None or self._heard_names[:2] != (language, glossary):
+            self._heard_names = (language, dict(glossary), NAME_FIXERS[language](glossary))
+        fixed = self._heard_names[2].fix(text)
         if fixed != text:
             self.stats["names_fixed"] += 1
             log.info("Sửa tên nghe sai: %r -> %r", text, fixed)

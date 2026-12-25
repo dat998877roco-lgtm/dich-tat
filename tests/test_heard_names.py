@@ -69,7 +69,7 @@ def test_voice_fixes_names_before_showing_and_translating(qapp):
         voice.stop()
     assert heard == ["We climbed the Vinson Massif."] and voice.stats["names_fixed"] == 1
     assert done == ["[vi] We climbed the khối núi Vinson."]
-    # Tiếng khác tiếng Anh, hoặc hồ sơ không có từ điển: giữ nguyên.
+    # Tiếng chưa có bộ sửa, hoặc hồ sơ không có từ điển: giữ nguyên.
     assert voice._right_names("Vinsen Masif", "ko") == "Vinsen Masif"
     voice.set_context(TranslationContext())
     assert voice._right_names("Vinsen Masif", "en") == "Vinsen Masif"
