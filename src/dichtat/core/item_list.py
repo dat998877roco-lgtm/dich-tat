@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from dichtat.context.ui_words import UI_WORDS
 from dichtat.core.models import OcrLine
 from dichtat.core.page_layout import text_units
 
@@ -46,6 +47,12 @@ _LATIN_OPEN = re.compile(
 # Mục menu hay gặp, đuôi trông như trợ từ.
 _JA_MENU = re.compile(r"(?:はじめ|始め|最初|つづき|続き|途中)から$")
 
+# Từ thứ hai hay gặp của một nhãn nút hai từ: "Item / Shop", "Event / Quests".
+_LABEL_HEADS = frozenset(
+    "shop store settings options quests missions menu list data mode deck pack story battle map "
+    "rewards".split()
+)
+
 NARROW_UNITS = 6.0  # hộp thoại không hẹp đến mức mỗi dòng chưa tới sáu chữ
 # Chỗ trống phải dư thêm chừng này chữ mới nói được "từ sau còn vừa dòng trước": hai dòng thì
 # chắc hơn, ba dòng trở lên đã có thêm bằng chứng.
@@ -55,6 +62,7 @@ SPARE_UNITS = (2.0, 1.0)
 SPARSE_STEP = {"ko": 2.1}
 SPARSE_STEP_COMMON = 1.9
 ALIGN_SLACK = 0.35  # lề lệch nhau quá chừng này lần chiều cao dòng thì không phải thẳng lề
+MENU_STEP = 1.3  # hai dòng của một nhãn nút sát nhau hơn thế, tính theo chiều cao dòng
 MAX_ITEM_WORDS = 5  # mục menu tiếng Anh ít khi dài hơn
 
 
@@ -136,6 +144,9 @@ def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     if all(ends):
         # Các câu trả lời để chọn. Hai câu trọn sát nhau vẫn có thể là một lời thoại.
         return [[ln] for ln in lines] if sparse or len(lines) >= 3 else whole
+    flush = _flush(lines)
+    if _is_menu(lines, texts, flush):
+        return [[ln] for ln in lines]
     if any(_goes_on(a, b, script) for a, b in pairs) or any(ends):
         return whole
     if script != "latin" and any(_COMMA.search(t) for t in texts):
@@ -143,7 +154,6 @@ def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     if script == "latin" and not all(t[:1].isupper() or t[:1].isdigit() for t in texts):
         return whole
     several = len(lines) >= 3
-    flush = _flush(lines)
     # Nhãn nút hay ngắt thành hai, ba dòng hẹp căn giữa; menu căn giữa thì thường dài hơn.
     rows = flush or len(lines) >= 4
     spare = SPARE_UNITS[several]
@@ -169,6 +179,25 @@ def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     ):
         return [[ln] for ln in lines]
     return whole
+
+
+def _is_menu(lines: Sequence[OcrLine], texts: Sequence[str], flush: bool) -> bool:
+    """Các dòng là tên mục menu có trong bảng chữ giao diện ("Continue / Options / Quit")."""
+    known = sum(_menu_word(t) for t in texts)
+    if _menu_word(" ".join(texts)) or _menu_word("".join(texts)):
+        return False  # "New / Game": một nhãn ngắt dòng
+    if len(lines) >= 3:
+        return 2 * known > len(lines) and all(map(_title_like, texts))
+    if texts[1].lower() in _LABEL_HEADS and " " not in texts[0]:
+        return False
+    # Hai dòng căn giữa sát nhau có thể là một nhãn nút ("Item / Shop"): phải cách nhau rõ hơn.
+    step = lines[1].rect.y - lines[0].rect.y
+    apart = step >= MENU_STEP * max(ln.rect.h for ln in lines)
+    return known == len(lines) and (flush or apart)
+
+
+def _menu_word(text: str) -> bool:
+    return " ".join(text.split()).lower() in UI_WORDS
 
 
 def _first_word(text: str) -> str:
