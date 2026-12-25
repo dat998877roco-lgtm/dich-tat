@@ -814,6 +814,8 @@ class GameSim:
         self.finish()
 
     # ----- đo -----
+    drift: dict = {}
+
     def measure(self, i: int) -> None:  # noqa: C901, PLR0912
         t = self.now - T0
         truth = self.truth[i]
@@ -859,6 +861,10 @@ class GameSim:
             still = prev is not None and all(
                 abs(a - b) <= 2 for a, b in zip(prev.rect, tr.rect, strict=True)
             )
+            if clear and prev is not None and not still:
+                key = phase(t)
+                n, ok = self.drift.get(key, (0, 0))
+                self.drift[key] = (n + 1, ok + (covered_by(tr) is not None))
             s = self.stints.get(tr.key)
             if not clear:
                 if s is not None:
@@ -930,6 +936,8 @@ class GameSim:
                     self.stints.pop(k)
 
     def finish(self) -> None:
+        a, b = (sum(v[k] for v in self.drift.values()) for k in (0, 1))
+        print(f"chữ đang trôi: có bản dịch đúng chỗ {b}/{a} lần nhìn", self.drift)
         t = self.now - T0
         for key, s in list(self.stints.items()):
             self._end_stint(self.prev_truth.get(key), s, t)

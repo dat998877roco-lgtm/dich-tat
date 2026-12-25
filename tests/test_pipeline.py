@@ -186,7 +186,7 @@ def test_scroll_follow_off_for_games_by_default(db):
     f2, vis2 = _story_view(page, lines, 360)
     ocr.lines, ocr.frame = vis2, f2
     pipe.quick_check(f2, ORIGIN)
-    assert pipe.last_moved == []
+    assert pipe.last_dy == 0 and pipe.scrolls == 0  # không đoán cả màn hình cùng cuộn
 
 
 def test_scroll_rechecks_text_that_cannot_follow_instead_of_leaving_it(db):

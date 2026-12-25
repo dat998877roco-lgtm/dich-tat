@@ -20,6 +20,7 @@ from typing import Protocol
 
 import numpy as np
 
+from dichtat.core.chase import can_chase, find_move, is_at
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines
@@ -34,6 +35,7 @@ from dichtat.core.models import (
 )
 from dichtat.core.page_layout import LeadingMemory
 from dichtat.core.presence import (
+    SAME_INK,
     InkSignature,
     ink_light,
     ink_rms,
@@ -193,6 +195,14 @@ _VERDICT = {
     "gone": Presence.GONE,
     "unsure": Presence.UNSURE,
 }
+
+
+CHASE_SEARCHES = 6  # mỗi lần xem nhanh dò tối đa chừng này vùng (vài mili giây mỗi vùng)
+
+
+def _covers(a: Rect, b: Rect) -> bool:
+    part = a.intersection(b)
+    return part is not None and part.area >= 0.3 * min(a.area, b.area)
 
 
 class ComicDetector(Protocol):
@@ -569,7 +579,9 @@ class ScreenPipeline:
             if check(r) is Presence.GONE:
                 gone.append(r.region_id)
                 reread.append(r.rect.offset(-origin.x, -origin.y))
-        removed = self.tracker.remove(gone)
+        chased = self._chase(gone, frame, origin) if self._may_chase() else []
+        self.last_moved = [*self.last_moved, *chased]
+        removed = self.tracker.remove([rid for rid in gone if rid not in chased])
         self._forget(removed)
         # Chỗ chữ vừa mất có thể đã là chữ khác (nút 'START' thành 'BACK' khi hoà cảnh): lần quét
         # đầy đủ tới đọc lại chỗ đó. Ảnh so sánh của lần quét trước có thể đã mang chữ mới mà độ
@@ -578,6 +590,58 @@ class ScreenPipeline:
         h, w = frame.shape[:2]
         self._force.extend(p for rect in reread if (p := _padded(rect, w, h)) is not None)
         return [*scrolled_out, *removed]
+
+    def _may_chase(self) -> bool:
+        """Đọc web đã có _follow_scroll; truyện tranh và phụ đề có cách theo dõi riêng."""
+        return not self.follow_scroll and self.comic is None and self.subtitles is None
+
+    def _chase(self, gone: Sequence[int], frame: np.ndarray, origin: Rect) -> list[int]:
+        """Trong các vùng vừa mất chữ, vùng nào chỉ trôi đi quanh đó thì dời theo, giữ bản dịch.
+        Trả về id đã dời."""
+        lost = [r for r in map(self.tracker.get, gone) if r is not None]
+        lost = [r for r in lost if can_chase(self._inks.get(r.region_id)) and not r.faded]
+        if not lost:
+            return []
+        missing = set(gone)
+        taken = [r.rect for r in self.tracker.regions() if r.region_id not in missing]
+        moves: list[tuple[int, int]] = []
+        chased: list[int] = []
+        searches = CHASE_SEARCHES
+        # Chữ nhiều nét trước: khó khớp nhầm, và đoạn trôi của nó dùng thử cho chữ ngắn.
+        lost.sort(key=lambda r: -float(self._inks[r.region_id].mask.sum()))
+        for region in lost:
+            ink = self._inks[region.region_id]
+            local = region.rect.offset(-origin.x, -origin.y)
+            move = next((m for m in moves if is_at(ink, frame, local.offset(*m)) >= SAME_INK), None)
+            if move is None:
+                if searches <= 0:
+                    continue
+                searches -= 1
+                move = find_move(ink, frame, local)
+            if move is None:
+                continue
+            target = region.rect.offset(*move)
+            if any(_covers(target, other) for other in taken):
+                continue  # chữ giống hệt ở chỗ đó là của vùng khác
+            if move not in moves:
+                moves.insert(0, move)
+            taken.append(target)
+            region.rect = target
+            if region.pending_rect is not None:
+                region.pending_rect = region.pending_rect.offset(*move)
+            here = target.offset(-origin.x, -origin.y)
+            if (sig := region_signature(frame, here)) is not None:
+                self._sigs[region.region_id] = sig
+            self._set_ink(region.region_id, frame, here)
+            chased.append(region.region_id)
+        # Lần quét tới đọc lại đúng chỗ mới: OCR không thấy chữ đó thì bỏ vùng (dời nhầm).
+        h, w = frame.shape[:2]
+        for region in map(self.tracker.get, chased):
+            spot = region.rect.offset(-origin.x, -origin.y)
+            if (part := _padded(spot, w, h)) is not None:
+                self._force.append(part)
+        self._doubt.update(chased)
+        return chased
 
     def scan(self, frame: np.ndarray, origin: Rect, hidden: Sequence[Rect] = ()) -> ScanResult:
         """`origin`: vị trí khung hình trên màn hình (pixel vật lý).
@@ -589,6 +653,10 @@ class ScreenPipeline:
         hidden_gone += self._drop_covered(origin, hidden)
         uncovered = self._take_uncovered(origin, hidden)
         self._screen_dim(frame, origin)
+        if self._may_chase():
+            check = self._presence(frame, origin)
+            lost = [r.region_id for r in self.tracker.regions() if check(r) is Presence.GONE]
+            self.last_moved = [*self.last_moved, *self._chase(lost, frame, origin)]
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
         )

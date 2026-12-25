@@ -54,6 +54,15 @@ def _detail(gray: np.ndarray) -> np.ndarray:
     return gray - cv2.GaussianBlur(gray, (0, 0), 3)
 
 
+def ink_detail(patch: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """Nét chữ của cả một mảng khung hình thu về `size` (rộng, cao), để dò chữ trong đó."""
+    if (patch.shape[1], patch.shape[0]) != size:
+        patch = cv2.resize(patch, size, interpolation=cv2.INTER_AREA)
+    if patch.ndim == 3:
+        patch = cv2.cvtColor(np.ascontiguousarray(patch[:, :, :3]), cv2.COLOR_BGR2GRAY)
+    return _detail(patch.astype(np.float32))
+
+
 def ink_signature(frame: np.ndarray, rect: Rect) -> InkSignature | None:
     """Gọi khi OCR vừa thấy chữ. `frame` BGR/BGRA/xám uint8, `rect` theo toạ độ khung hình."""
     gray = _gray(frame, rect)
@@ -90,18 +99,20 @@ def ink_light(frame: np.ndarray, rect: Rect) -> float | None:
     return None if gray is None else float(np.median(gray))
 
 
-def ink_similarity(sig: InkSignature, frame: np.ndarray, rect: Rect) -> float | None:
-    """0 (không còn nét nào giống) đến 1 (y nguyên). Dò lệch tối đa 1 điểm ảnh, chịu được đảo màu
-    (nút được chọn). None khi vùng không so được (đổi cỡ, ra ngoài khung)."""
+def ink_similarity(
+    sig: InkSignature, frame: np.ndarray, rect: Rect, slack: int = 1
+) -> float | None:
+    """0 (không còn nét nào giống) đến 1 (y nguyên). Dò lệch tối đa `slack` điểm ảnh, chịu được đảo
+    màu (nút được chọn). None khi vùng không so được (đổi cỡ, ra ngoài khung)."""
     gray = _gray(frame, rect)
     if gray is None or gray.shape != sig.detail.shape:
         return None
     rows, cols = gray.shape
-    big = cv2.copyMakeBorder(_detail(gray), 1, 1, 1, 1, cv2.BORDER_REPLICATE)
+    big = cv2.copyMakeBorder(_detail(gray), slack, slack, slack, slack, cv2.BORDER_REPLICATE)
     weighted = sig.detail * sig.mask
     best = 0.0
-    for dy in range(3):
-        for dx in range(3):
+    for dy in range(2 * slack + 1):
+        for dx in range(2 * slack + 1):
             part = big[dy : dy + rows, dx : dx + cols]
             energy = float((part * part * sig.mask).sum())
             if energy > 1e-6:

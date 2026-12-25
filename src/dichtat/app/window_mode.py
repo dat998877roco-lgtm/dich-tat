@@ -88,6 +88,10 @@ READING_BUSY_IDLE_S = 4.0
 READING_BUSY_SCROLLS = 3
 READING_BUSY_WINDOW_S = 10.0
 SCROLL_GESTURE_GAP_S = 0.6
+# Game: chữ đang trôi (danh sách cuộn, camera lia) thì xem nhanh dày hơn, tới khi đứng yên chừng
+# CHASE_WINDOW_S giây, để bản dịch dời kịp theo chữ.
+CHASE_TICK_S = 0.1
+CHASE_WINDOW_S = 1.0
 # Đang cuộn (lần cuộn cuối trong khoảng này): vùng sắp trôi ra khỏi khung (dải EXIT_BAND phía chữ
 # đang đi ra) nháp sau cùng. Mô phỏng đọc web 24/12, cuộn liên tục 240 px/s: luồng nháp làm từ
 # trên xuống nên dồn sức cho đoạn sắp mất, đoạn mới vào phải đợi tới khi chính nó trôi lên.
@@ -882,7 +886,7 @@ class WindowScanner(QObject):
                         self._scan_once(pipeline, grabber, hwnd, rect, last_rect, wake)
                         last_full = t0
                     last_rect = rect
-                stop.wait(max(0.02, tick - (self._clock() - t0)))
+                stop.wait(max(0.02, self._tick(tick, t0) - (self._clock() - t0)))
         except Exception as e:  # noqa: BLE001 - báo lên giao diện thay vì chết lặng
             log.exception("Luồng quét cửa sổ lỗi")
             self._finish(stop, f"Lỗi khi quét cửa sổ game: {e}")
@@ -893,6 +897,11 @@ class WindowScanner(QObject):
                         res.close()
                     except Exception:  # noqa: BLE001
                         log.exception("Đóng tài nguyên quét lỗi")
+
+    def _tick(self, tick: float, now: float) -> float:
+        """Số giây tới lần xem kế tiếp: ngắn hơn khi chữ trong game đang trôi."""
+        chasing = not self.follow_scroll and now - self._last_scroll_t < CHASE_WINDOW_S
+        return min(tick, CHASE_TICK_S) if chasing else tick
 
     def _comic_detector(self) -> ComicDetector | None:
         try:
@@ -950,7 +959,7 @@ class WindowScanner(QObject):
         rect: Rect,
         wake: threading.Event,
     ) -> bool:
-        """Xem nhanh, không OCR. True nếu có chữ đã biến mất hoặc trang vừa cuộn (nên quét
+        """Xem nhanh, không OCR. True nếu có chữ đã biến mất hoặc trang web vừa cuộn (nên quét
         đầy đủ ngay: đọc phần chữ mới lộ ra)."""
         if not self._tracker.regions():
             return False
@@ -979,7 +988,9 @@ class WindowScanner(QObject):
             self.trace.write({"ev": "quick", "rm": removed, "mv": moved})
         self.regions_changed.emit()
         wake.set()
-        return True
+        # Đọc web: trang cuộn thì đọc ngay phần mới lộ ra. Game: chữ trôi đã dời theo rồi, để dành
+        # OCR cho nhịp quét thường.
+        return bool(removed) or self.follow_scroll
 
     def _scan_once(
         self,
