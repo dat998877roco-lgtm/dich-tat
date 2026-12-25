@@ -73,12 +73,15 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
         extra = 0 if grow else PAD
         x0, y0 = screen.to_logical(r.rect.x - grow, r.rect.y - grow)
         x1, y1 = screen.to_logical(r.rect.right + grow, r.rect.bottom + grow)
-        room = getattr(r, "text_rect", None)  # chỗ đặt chữ trong lòng bong bóng (vật lý)
+        # Chỗ đặt chữ: lòng bong bóng, hay khung nới ra chỗ trống cạnh chữ gốc (vật lý).
+        room = getattr(r, "text_rect", None)
         text_box = None
+        more = (0.0, 0.0)  # chỗ đặt chữ rộng hơn khung che bao nhiêu ở mỗi bên
         if room is not None:
             tx0, ty0 = screen.to_logical(room.x, room.y)
             tx1, ty1 = screen.to_logical(room.right, room.bottom)
             text_box = (tx0 - screen.logical.x, ty0 - screen.logical.y, tx1 - tx0, ty1 - ty0)
+            more = (x0 - extra - tx0, tx1 - x1 - extra)
         ink = getattr(r, "ink", None)  # chữ gốc đo bằng pixel vật lý, đổi sang đơn vị logic
         scale = (y1 - y0) / max(1, r.rect.h + 2 * grow)
         items.append(
@@ -95,7 +98,10 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
                 align=getattr(r, "align", None),
                 src_px=ink.px * scale if ink else None,
                 insets=(
-                    ((ink.left + grow) * scale + extra, (ink.right + grow) * scale + extra)
+                    (
+                        (ink.left + grow) * scale + extra + more[0],
+                        (ink.right + grow) * scale + extra + more[1],
+                    )
                     if ink
                     else None
                 ),

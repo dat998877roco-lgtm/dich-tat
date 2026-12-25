@@ -565,6 +565,7 @@ class SnipController(QObject):
         self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
         subs_only = self.settings.subtitle_only
         self.window_scanner.game_draft = self.settings.game_draft
+        self.window_scanner.use_spare_room = self.settings.use_spare_room
         self.window_scanner.start(
             hwnd,
             lang,
@@ -841,6 +842,7 @@ class SnipController(QObject):
         subs_only = self.settings.subtitle_only
         self._window_browser = exe in BROWSER_EXES
         self.window_scanner.game_draft = self.settings.game_draft
+        self.window_scanner.use_spare_room = self.settings.use_spare_room
         self.window_scanner.start(
             hwnd,
             lang,

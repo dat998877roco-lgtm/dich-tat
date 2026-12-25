@@ -52,7 +52,8 @@ class OverlayItem:
     fg: tuple[int, int, int] = (255, 255, 255)
     # nền dựng lại từ ảnh gốc (RGB uint8, pixel vật lý), vẽ giãn vừa khung; None = màu trơn
     bg_image: np.ndarray | None = field(default=None, compare=False, repr=False)
-    # (x, y, w, h) chỗ đặt chữ khi che chữ gốc nếu hẹp hơn khung (lòng bong bóng tròn); None: khung
+    # (x, y, w, h) chỗ đặt chữ khi che chữ gốc nếu khác khung (lòng bong bóng tròn,
+    # chỗ trống cạnh chữ gốc); None: khung
     text_box: tuple[float, float, float, float] | None = None
     src_px: float | None = None  # cỡ chữ gốc của nhãn một dòng (render/style.py); None: chưa đo
     insets: tuple[float, float] | None = None  # nét chữ gốc cách mép trái, mép phải khung
@@ -221,6 +222,11 @@ def fit_single_line(
         else:
             hi = mid
     return best
+
+
+def _in_bubble(item: OverlayItem) -> bool:
+    """Chữ đặt trong lòng bong bóng thoại: chỗ đặt chữ hẹp hơn khung che, không phải nới ra."""
+    return item.text_box is not None and item.text_box[2] <= item.w
 
 
 def _edge_indent(inner: QRectF, text_w: float, inset: float | None = None) -> float:
@@ -493,7 +499,7 @@ class OverlayWindow(QWidget):
         ]
         # Chữ in thẳng lên tranh, cảnh game: chỗ sáng chỗ tối, thêm viền mới đọc được.
         self._edged = [
-            image is not None and item.text_box is None and needs_outline(item.bg_image, item.fg)
+            image is not None and not _in_bubble(item) and needs_outline(item.bg_image, item.fg)
             for item, image in zip(self._items, self._images, strict=True)
         ]
         self.update()

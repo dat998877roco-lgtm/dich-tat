@@ -96,6 +96,9 @@ class Settings:
     # thì bản dịch cũng mất (thử thật 24/12: chọn vùng một lần, chuyển cảnh chữ cũ vẫn nằm lại).
     watch_after_select: bool = True
     last_region: Rect | None = field(default=None)
+    # Câu dịch một dòng dài hơn chữ gốc được dùng chỗ trống cùng khung thoại, nút để khỏi co nhỏ.
+    # Mặc định tắt: chữ dịch khi đó dài hơn khung chữ gốc.
+    use_spare_room: bool = False
 
 
 def settings_path() -> Path:
