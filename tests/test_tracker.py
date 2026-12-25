@@ -488,3 +488,37 @@ def test_block_with_one_line_replaced_is_not_a_minor_change():
     assert is_minor_change(
         "If you control no face-up cards: you can Special Summon this card", " ".join(noisy), noisy
     )
+
+
+def test_two_lines_read_apart_then_together_become_one_region():
+    """game_sim 25/12, phụ đề hai dòng: lần đầu OCR ra hai vùng, lần sau gộp cả câu. Vùng dòng dưới
+    phải nhập vào vùng cả câu, không nằm lại bên dưới; bản dịch hai dòng hiện tạm tới khi có câu."""
+    a, b = "The old bridge collapsed last winter,", "so we need another way across."
+    top, low, both = Rect(75, 847, 547, 41), Rect(107, 886, 486, 37), Rect(75, 848, 546, 75)
+    t = RegionTracker()
+    first, second = t.update([block(a, top), block(b, low)]).changed
+    t.update([block(f"{a} {b}", both)])
+    t.update([block(f"{a} {b}", both)])
+    # Chưa dòng nào có bản dịch: giữ cả hai, bản dịch của dòng dưới có thể đang về.
+    assert len(t.regions()) == 2 and t.get(first.region_id).source_text == f"{a} {b}"
+
+    t = RegionTracker()
+    first, second = t.update([block(a, top), block(b, low)]).changed
+    t.accept(Translation(first.region_id, 1, "Cầu cũ sập mùa đông trước,"))
+    t.accept(Translation(second.region_id, 1, "nên ta cần lối khác."))
+    t.update([block(f"{a} {b}", both)])
+    out = t.update([block(f"{a} {b}", both)])
+    assert out.removed == (second.region_id,)
+    (whole,) = t.regions()
+    assert whole.needs_translation
+    assert whole.display_text == "Cầu cũ sập mùa đông trước, nên ta cần lối khác."
+    t.accept(Translation(whole.region_id, whole.version, "Cả câu"))
+    assert whole.display_text == "Cả câu"
+
+
+def test_label_inside_a_merged_block_stays_when_seen_on_its_own():
+    t = RegionTracker()
+    big, small = Rect(0, 0, 400, 60), Rect(10, 35, 80, 20)
+    t.update([block("Exit now or press Cancel", big), block("Cancel", small)])
+    t.update([block("Exit now or press Cancel", big), block("Cancel", small)])
+    assert len(t.regions()) == 2

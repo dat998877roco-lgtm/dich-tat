@@ -67,6 +67,9 @@ LONG_KEY = 30
 # mảnh của vùng) nằm trong khung vùng từ chừng này phần diện tích của khối thì vùng đã lỗi thời.
 OTHER_TEXT_LETTERS = 3
 OTHER_TEXT_INSIDE = 0.8
+ABSORB_INSIDE = (
+    0.8  # vùng cũ nằm trong khối vừa đọc từ chừng này diện tích: xem có phải mảnh của nó
+)
 
 
 def ocr_key(text: str) -> str:
@@ -280,6 +283,7 @@ class RegionTracker:
             candidates = list(self._regions.values())
 
             unplaced: list[TextBlock] = []
+            paired: list[tuple[TextRegion, TextBlock, Rect]] = []  # kèm khung trước đó
             parts: dict[int, list[TextBlock]] = {}  # vùng -> các khối chỉ là mảnh chữ của nó
             for block in blocks:
                 key = normalize_text(block.text)
@@ -298,12 +302,16 @@ class RegionTracker:
                         continue
                     unplaced.append(block)
                     continue
+                paired.append((region, block, region.rect))
                 tight = region.sliding
                 region.fresh = region.sliding = False
                 if self._apply(region, block, tight):
                     changed.append(region)
                 region.missed_frames = 0
                 matched.add(region.region_id)
+
+            for region, block, old_rect in paired:
+                self._absorb(region, block, old_rect, candidates, matched, removed_now)
 
             for block in unplaced:
                 # Chữ cũ dời chỗ (menu trượt vào, danh sách cuộn): dời luôn vùng cũ cùng chữ,
@@ -380,6 +388,41 @@ class RegionTracker:
         self._next_id += 1
         self._regions[region.region_id] = region
         return region
+
+    def _absorb(
+        self,
+        region: TextRegion,
+        block: TextBlock,
+        old_rect: Rect,
+        candidates: list[TextRegion],
+        matched: set[int],
+        removed_now: list[int],
+    ) -> None:
+        """`region` vừa nhận chữ của `block`. Vùng cũ khác nằm trong khối đó, chữ cũng nằm trong chữ
+        của khối, là một dòng của nó: lần quét trước OCR đọc mỗi dòng một vùng, nay gộp cả câu.
+        Không bỏ thì vùng thừa còn mãi (ảnh chỗ đó không đổi, chữ không phải "chữ khác") và nằm dưới
+        bản dịch cả câu. Trong lúc chờ bản dịch cả câu, ghép bản dịch cũ của các dòng để hiện tạm:
+        game_sim 25/12, cảnh "play": phụ đề hai dòng mất bản dịch dòng dưới 2,75 s."""
+        if ocr_key(region.source_text) != ocr_key(block.text):
+            return  # còn chờ xác nhận, hoặc giữ chữ cũ
+        key = loose_key(block.text)
+        shown = [(old_rect.y, region.stale_text)]
+        for r in candidates:
+            if r is region or r.region_id in matched or r.region_id in removed_now:
+                continue
+            inter = r.rect.intersection(block.rect)
+            if inter is None or inter.area < ABSORB_INSIDE * r.rect.area:
+                continue
+            own = loose_key(r.source_text)
+            if region.needs_translation and r.display_text is None:
+                continue  # cả hai chưa có gì để hiện: bản dịch của dòng này có thể đang về
+            if 2 <= len(own) < len(key) and holds_text(key, own):
+                shown.append((r.rect.y, r.display_text))
+                del self._regions[r.region_id]
+                removed_now.append(r.region_id)
+        if len(shown) > 1 and region.translated_text is None:
+            shown.sort(key=lambda line: line[0])
+            region.stale_text = " ".join(text for _, text in shown if text) or None
 
     @staticmethod
     def _holds_other_text(
