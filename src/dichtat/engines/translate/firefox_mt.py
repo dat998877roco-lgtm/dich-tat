@@ -37,6 +37,7 @@ import numpy as np
 from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError
+from dichtat.engines.translate.marian_onnx import OnnxMarian
 
 log = logging.getLogger(__name__)
 
@@ -281,17 +282,29 @@ class MarianModel:
         self._out_t = self._tgt.T.copy()
         self._out_b = w["decoder_ff_logit_out_b"].reshape(-1).copy()
         self._out_b[1] = -np.inf  # không cho ra <unk>
+        self._vocab = self._tgt.shape[0]
+        self._fast = self._load_fast(cfg)
+        if self._fast is not None:  # không dùng tới nữa: trả lại khoảng 150 MB RAM
+            del self._w, self._tgt, self._src, self._out_t, self._out_b, w
         self._shortlist: tuple[int, np.ndarray, np.ndarray] | None = None
         lex = next(root.glob("lex.*.s2t.bin"), None)
         if lex is not None:
             try:
-                self._shortlist = _read_shortlist(lex, self._out_t.shape[1])
+                self._shortlist = _read_shortlist(lex, self._vocab)
             except (OSError, ValueError) as e:
                 log.warning("Bỏ qua shortlist %s: %s", lex.name, e)
         if self._shortlist is not None:
             self._always, self._case_pair = self._shortlist_extras()
         half = self._dim // 2
         self._freq = 1e-4 ** (np.arange(half, dtype=np.float32) / (half - 1))
+
+    def _load_fast(self, cfg: dict[str, str]) -> OnnxMarian | None:
+        """Bản chạy bằng onnxruntime (nhanh gấp 2-4 lần). None thì dịch bằng numpy như trước."""
+        try:
+            return OnnxMarian(self._w, cfg, self._eos)
+        except Exception as e:  # noqa: BLE001 - onnxruntime cũ, thiếu op, thiếu RAM
+            log.warning("Không dựng được bản dịch nháp nhanh (%s), dùng numpy", e)
+            return None
 
     # ----- các lớp -----
     def _linear(self, x: np.ndarray, w: str, b: str) -> np.ndarray:
@@ -359,7 +372,7 @@ class MarianModel:
             for r, seq, h, end in zip(todo, out, states, ended, strict=True):
                 chosen = seq + [self._eos] if end else seq
                 known = len(prefixes[r])  # phần ép đã được kiểm ở lượt trước
-                best = (h[known:] @ self._out_t + self._out_b).argmax(axis=1)
+                best = self._best(h[known:])
                 diff = np.flatnonzero(best != np.asarray(chosen[known:], dtype=np.int64))
                 if diff.size == 0:
                     final[r] = seq
@@ -376,6 +389,12 @@ class MarianModel:
             final[r] = seq
         return final
 
+    def _best(self, states: np.ndarray) -> np.ndarray:
+        """Từ có điểm cao nhất trong cả bảng từ, cho từng trạng thái."""
+        if self._fast is not None:
+            return self._fast.best(states)
+        return (states @ self._out_t + self._out_b).argmax(axis=1)
+
     def _decode(
         self, batch: list[list[int]], words: np.ndarray | None, prefixes: list[list[int]]
     ) -> tuple[list[list[int]], list[np.ndarray], list[bool]]:
@@ -383,6 +402,8 @@ class MarianModel:
 
         Trả về (các từ ra, không kể dấu hết câu; trạng thái trước phép chiếu ra từ ở mỗi bước;
         câu có kết thúc bằng dấu hết câu không)."""
+        if self._fast is not None:
+            return self._fast.decode(batch, words, prefixes)
         longest = max(map(len, batch))
         ids = np.full((len(batch), longest), self._eos)
         mask = np.full((len(batch), 1, 1, longest), -1e9, dtype=np.float32)
@@ -443,7 +464,7 @@ class MarianModel:
         "tiếng gầm..."; trong lô có từ "▁Tiến" thì ra "Tiếno". Nên luôn xét cả bản viết hoa/viết
         thường của mỗi từ được chọn, và mọi mẩu một ký tự (để còn ghép được chữ)."""
         assert self._shortlist is not None
-        n = self._out_t.shape[1]
+        n = self._vocab
         first = max(self._shortlist[0], SHORTLIST_TOP)
         pieces = [self._sp.id_to_piece(i) for i in range(min(n, self._sp.get_piece_size()))]
         index = {piece: i for i, piece in enumerate(pieces)}
