@@ -36,6 +36,7 @@ from dichtat.context.pairs import fix_pairs
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.context.repetition import trim_repetition
 from dichtat.context.sound_effects import translate_sfx
+from dichtat.context.stutter import stutter_in_vietnamese, without_stutter
 from dichtat.context.ui_words import ui_word_translation
 from dichtat.core.models import Address, Segment, Translation, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
@@ -208,6 +209,8 @@ class TranslationService:
                 cached = self._db.cache_get(lk)
             text = None if cached is None else _display(seg.text, cached)
             if text is not None:
+                if ctx.target_lang == "vi":  # bản lưu trước vòng 53: "W-Cậu đang làm gì"
+                    text = stutter_in_vietnamese(seg.text, text)
                 self.stats["cache_hits"] += 1
                 results.append(Translation(seg.region_id, seg.version, text, from_cache=True))
                 continue
@@ -236,7 +239,7 @@ class TranslationService:
         for start in range(0, len(to_send), self._batch_size):
             batch = to_send[start : start + self._batch_size]
             bctx = self._with_known_names(batch, ctx)
-            out = self._translator.translate(batch, bctx)
+            out = self._ask(batch, bctx)
             self.stats["model_segments"] += len(batch)
             out = self._retry_copied(batch, out, bctx)
             # Bản dịch của bộ dịch dự phòng (chất lượng thấp hơn) không ghi bộ nhớ:
@@ -251,7 +254,7 @@ class TranslationService:
                 # riêng từng dòng đó một lần, thay vì để khung trống.
                 for seg in dropped[: self.MAX_SINGLE_RETRIES]:
                     try:
-                        again = self._translator.translate([seg], bctx)
+                        again = self._ask([seg], bctx)
                     except TranslationError as e:
                         log.warning("Dịch lại đoạn bị bỏ sót lỗi: %s", e)
                         break
@@ -271,6 +274,13 @@ class TranslationService:
                 results.append(Translation(seg.region_id, seg.version, text))
         return results
 
+    def _ask(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
+        """Gọi model. "W-What are you doing?" gửi đi không có chỗ nói lắp (xem context/stutter)."""
+        plain = [(s, without_stutter(s.text)) for s in segments]
+        return self._translator.translate(
+            [s if text == s.text else replace(s, text=text) for s, text in plain], ctx
+        )
+
     def _retry_copied(
         self, batch: Sequence[Segment], out: dict[int, str], bctx: TranslationContext
     ) -> dict[int, str]:
@@ -285,7 +295,7 @@ class TranslationService:
             return out
         log.warning("Model chép nguyên %d/%d đoạn, dịch lại một lần", len(copied), len(batch))
         try:
-            again = self._translator.translate(copied[::-1], bctx)
+            again = self._ask(copied[::-1], bctx)
         except TranslationError as e:
             log.warning("Dịch lại lô bị chép nguyên lỗi: %s", e)
             return out
@@ -324,7 +334,7 @@ class TranslationService:
                 "tên riêng Trung Quốc đọc theo âm Hán-Việt, tên Nhật và Hàn phiên âm chữ Latinh."
             )
             try:
-                again = self._translator.translate([seg], replace(bctx, retry_note=note))
+                again = self._ask([seg], replace(bctx, retry_note=note))
             except TranslationError as e:
                 log.warning("Dịch lại đoạn còn sót chữ gốc lỗi: %s", e)
                 return
@@ -455,6 +465,7 @@ class TranslationService:
                     text = enforce(text, seg.speaker)
                 elif not ctx.address:  # hồ sơ game đã ghi cách xưng hô thì theo hồ sơ
                     text = fix_pairs(seg.text, text)
+                text = stutter_in_vietnamese(seg.text, text)
             done.add(seg.region_id)
             translated_by_norm[_same(seg)] = text
             if not cacheable:
