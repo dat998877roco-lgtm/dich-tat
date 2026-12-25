@@ -191,21 +191,23 @@ class CaptionStream:
             fresh = not self.words
             self.words, self._ends = new, set(breaks[:-1])
             self._start = self._sent = 0
-            self._sent_partial, self._last_new = True, now
-            return Step.MORE if fresh else Step.OTHER
-        offset, kept, used = found
-        if used < len(new):  # từ mới, hoặc từ cuối lần trước đọc dở nay đọc đủ
-            self.words[kept:] = new[used:]
-            self._sent = min(self._sent, len(self.words))
-            self._last_new = now
-        self._ends = {e for e in self._ends if e <= len(self.words)}
-        self._ends |= {offset + b for b in breaks[:-1] if offset + b > 0}
-        if len(breaks) > 1:
-            self._correct(new[: breaks[-2]], len(new) - breaks[-2])
+            self._sent_partial, self._last_new, self._dirty = True, now, False
+            step = Step.MORE if fresh else Step.OTHER
+        else:
+            offset, kept, used = found
+            if used < len(new):  # từ mới, hoặc từ cuối lần trước đọc dở nay đọc đủ
+                self.words[kept:] = new[used:]
+                self._sent = min(self._sent, len(self.words))
+                self._last_new = now
+            self._ends = {e for e in self._ends if e <= len(self.words)}
+            self._ends |= {offset + b for b in breaks[:-1] if offset + b > 0}
+            if len(breaks) > 1:
+                self._correct(new[: breaks[-2]], len(new) - breaks[-2])
+            step = Step.MORE if used < len(new) else Step.SAME
         last = len(new) - (breaks[-2] if len(breaks) > 1 else 0)
         clips = clipped and self._clip_votes >= CLIP_VOTES
         self._soft = max(0, len(self.words) - last) if clips else None
-        return Step.MORE if used < len(new) else Step.SAME
+        return step
 
     def _correct(self, upper: list[str], tail: int) -> None:
         """Dòng đã nhảy lên trên được đọc trọn: thay các từ lần trước đọc cụt ở dòng dưới ('immi
@@ -263,6 +265,8 @@ class CaptionStream:
             rest = words[self._sent : stable]
             closed = self._closes(self._sent)
             if closed:
+                if self._dirty:  # câu đang hiện vừa được sửa từ: dịch lại nó trước khi sang câu sau
+                    return self._resend()
                 # Câu đang hiện đã trọn: sang câu sau khi câu sau đủ dài.
                 ready = quiet or _weight(rest) >= MIN_UNIT
                 if not ready or now - self._sent_at < HOLD_S:
@@ -338,7 +342,10 @@ class CaptionStream:
             while end < stable and _weight(words[start : end + 1]) <= MAX_UNIT:
                 end += 1
             return end, False
-        return stable, not quiet
+        # Người nói ngừng mà dòng dưới còn bị che chân chữ: chưa chốt câu, để khi dòng đó nhảy lên
+        # được đọc lại thì từ cụt được sửa ngay trong câu này (vết YouTube 25/12: 'non-eurooean').
+        cut_off = self._soft is not None and stable > self._soft
+        return stable, not quiet or cut_off
 
     def _trim(self) -> None:
         drop = self._start - MEMORY_WORDS

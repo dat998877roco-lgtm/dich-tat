@@ -345,3 +345,19 @@ def test_reread_line_replaces_cut_words_in_the_sentence_being_shown():
     # Lần đọc lại tệ hơn lần đầu thì giữ lần đầu.
     stream.feed(["Black Americans and immi rant rou s from", "every"], 1.5)
     assert "immigrant groups" in join_tokens(stream.words)
+
+
+def test_pause_while_bottom_row_is_cut_keeps_the_sentence_open():
+    """Vết YouTube 25/12: người nói ngừng lúc dòng dưới còn bị che ('groups from non-eurooean'),
+    câu bị chốt với từ cụt rồi câu sau mới có 'non-european'. Giờ câu để ngỏ tới khi dòng đó
+    nhảy lên được đọc lại, và câu đã sửa được gửi dịch lại."""
+    stream = CaptionStream()
+    stream._clip_votes = 2  # đã thấy trình phát che chân chữ
+    top = "awareness of the role of Native Americans"
+    stream.feed([top, "and immirant rous from non-eurooean"], 0.0, clipped=True)
+    paused = stream.unit(1.0)  # ngừng nói: chữ tạm vẫn được hiện, nhưng câu còn ngỏ
+    assert paused is not None and paused.partial and "non-eurooean" in paused.text
+    stream.feed(["and immigrant groups from non-european", "backgrounds"], 3.0, clipped=True)
+    fixed = stream.unit(3.1)
+    assert fixed is not None and fixed.text.endswith("and immigrant groups from non-european")
+    assert fixed.text.startswith("awareness of the role")

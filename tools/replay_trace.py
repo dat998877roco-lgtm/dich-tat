@@ -111,6 +111,8 @@ class Replay:
         self.pipeline = ScreenPipeline(
             AdaptiveOcr(engine), tracker=self.scanner._tracker, ocr_lang=args.lang
         )
+        # Đồng hồ của vết, như WindowScanner: phụ đề chạy chữ, vùng phụ đề tính giây theo nó.
+        self.pipeline.clock = lambda: self.now
         self.wake = threading.Event()
         self.paints = 0
         self._overlay = None
