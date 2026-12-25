@@ -161,6 +161,7 @@ class SenseVoiceEngine:
 
     filter_limits = SENSEVOICE_LIMITS
     languages = LANGUAGES
+    auto_min_s = 1.5  # câu từ chừng này giây tự nhận tiếng đúng 397/397 (FLEURS, 25/12)
 
     def __init__(
         self,

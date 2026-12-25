@@ -628,7 +628,7 @@ def test_voice_batches_backlog_instead_of_dropping(qapp):
     assert max(engine.batches) > 1 and sum(engine.batches) == 8
 
 
-def test_voice_auto_language_locks_after_votes(qapp):
+def test_voice_short_lines_follow_the_heard_language(qapp):
     from dichtat.core.models import TranslationContext
 
     class SlowSource(FakeSource):  # một câu mỗi 0,15 s: không câu nào bị gộp
@@ -647,26 +647,9 @@ def test_voice_auto_language_locks_after_votes(qapp):
         assert wait_for(qapp, lambda: len(heard) == 5)
     finally:
         voice.stop()
-    # Ba lượt đầu tự nhận; đủ ba phiếu "en" thì khóa, các lượt sau gửi "en"
+    # Ba lượt đầu tự nhận; đủ ba phiếu "en" thì các câu ngắn sau gửi "en"
     assert engine.langs[:3] == [None, None, None]
     assert engine.langs[3:] and set(engine.langs[3:]) == {"en"}
-
-
-def test_voice_language_vote_needs_confidence():
-    voice, _ = make_voice(FakeSource([]), FakeEngine([]))
-    voice.language = None
-    for lang, p in [("cy", 0.51), ("en", 0.9), ("de", 0.21), ("en", 0.95)]:
-        voice._vote_language(Transcript("x", lang, 0.0, -0.2, 2.0, p))
-    assert voice._auto_lang is None  # mới 2 phiếu "en"
-    voice._vote_language(Transcript("x", "en", 0.0, -0.2, 0.5, 0.9))  # câu quá ngắn: không tính
-    assert voice._auto_lang is None
-    voice._vote_language(Transcript("x", "en", 0.0, -0.2, 2.0, 0.9))
-    assert voice._auto_lang == "en"
-    shaky, _ = make_voice(FakeSource([]), FakeEngine([]))
-    shaky.language = None
-    for _ in range(3):
-        shaky._vote_language(Transcript("x", "pt", 0.0, -0.2, 2.0, 0.3))
-    assert shaky._auto_lang is None  # đoán không chắc thì không khóa
 
 
 class SilentAfterSource(FakeSource):
@@ -1187,3 +1170,32 @@ def test_board_keeps_the_real_translation_when_the_draft_comes_late():
     assert board.drafted(2, "Chào đằng ấy", 2.1)  # bản nháp cả câu thay các mẩu
     assert [(ln.line_id, ln.original) for ln in board.lines()] == [(2, "Hello there")]
     assert not board.drafted(9, "x", 3.0)
+
+
+def test_voice_follows_a_change_of_language(qapp):
+    """Nghe tiếng Nhật rồi mở video tiếng Hàn: câu sau phải ghi là tiếng Hàn, không giữ "ja"."""
+    from dichtat.core.models import TranslationContext
+
+    class Ear:
+        auto_min_s = 1.0
+        lines = [("こんにちは", "ja")] * 4 + [("안녕하세요", "ko")] * 2
+
+        def __init__(self):
+            self.left = list(self.lines)
+
+        def transcribe(self, audio, language):
+            text, lang = self.left.pop(0)
+            return Transcript(text, language or lang, 0.0, -0.1, audio.size / 16000, 0.95)
+
+    chunks = [np.ones(24000, dtype=np.float32) for _ in range(6)]
+    voice, _ = make_voice(FakeSource(chunks), Ear())
+    voice.live_on = False
+    seen = []
+    add = voice._add_line
+    voice._add_line = lambda text, lang, *rest: (seen.append(lang), add(text, lang, *rest))
+    voice.start("mock", TranslationContext(), None)
+    try:
+        assert wait_for(qapp, lambda: len(seen) == 6)
+    finally:
+        voice.stop()
+    assert seen == ["ja"] * 4 + ["ko"] * 2

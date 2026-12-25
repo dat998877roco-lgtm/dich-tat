@@ -46,10 +46,9 @@ from dichtat.engines.audio.vad import SAMPLE_RATE, UtteranceSegmenter
 from dichtat.engines.stt.base import (
     SttEngine,
     SttError,
-    Transcript,
     clean_transcript,
-    transcribe_batch,
 )
+from dichtat.engines.stt.spoken import SpokenLanguage
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
 
@@ -70,8 +69,6 @@ LIVE_MAX_S = 0.8
 # Bản nháp câu đang nói dở chỉ khác bản đang hiện ở các từ đệm này thì giữ bản đang hiện: laptop
 # 25/12, "chuyển đến thành phố năm ngoái" <-> "... vào năm ngoái" đổi qua lại ba lần trong 2-3 s.
 LIVE_FILLERS = frozenset("đã vào thì là rằng mà cái những các".split())
-LANG_VOTES = 5  # tự nhận ngôn ngữ: xét chừng ấy lượt gần nhất
-LANG_LOCK_HITS = 3  # ... cùng một tiếng từ chừng ấy lượt thì khóa luôn tiếng đó
 # Câu nghe trước câu đang dịch quá chừng này giây thì không gửi kèm làm ngữ cảnh nữa: thường
 # đã sang cảnh khác, video khác, người nói khác (ý tưởng từ TA-LiveSub, MIT).
 CONTEXT_MAX_AGE_S = 45.0
@@ -201,8 +198,7 @@ class VoiceTranslator(QObject):
         self._last_line: VoiceLine | None = None  # câu vừa nghe, để nối mẩu kế tiếp vào
         self._audio_cv = threading.Condition()
         self._last_drop_log = 0.0
-        self._auto_lang: str | None = None  # tiếng đã khóa khi để "tự nhận"
-        self._lang_votes: deque[tuple[str, float]] = deque(maxlen=LANG_VOTES)
+        self._spoken = SpokenLanguage()  # đang nghe tiếng gì khi để "tự nhận"
         self._pending: list[VoiceLine] = []
         self._pending_lock = threading.Lock()
         self._wake = threading.Event()
@@ -266,8 +262,7 @@ class VoiceTranslator(QObject):
         self._live_shown = False
         self._live_at = 0.0
         self._hear_s = None
-        self._auto_lang = None
-        self._lang_votes.clear()
+        self._spoken = SpokenLanguage(language)
         self._last_line = None
         self._asks_address = False
         self._address = AddressBook()
@@ -478,7 +473,7 @@ class VoiceTranslator(QObject):
         number, audio = job
         t0 = time.perf_counter()
         try:
-            raw = transcribe_batch(engine, [audio], self.language or self._auto_lang)[0]
+            raw, _ = self._spoken.hear(engine, [audio])[0]
         except SttError as e:  # câu trọn vẫn được nghe sau, lỗi ở đó mới tính
             log.warning("Nghe thử câu đang nói lỗi: %s", e)
             return
@@ -601,7 +596,7 @@ class VoiceTranslator(QObject):
                 ]
             t0 = time.perf_counter()
             try:
-                results = transcribe_batch(engine, batch, self.language or self._auto_lang)
+                results = self._spoken.hear(engine, batch)
                 errors = 0
             except SttError as e:
                 errors += 1
@@ -620,8 +615,8 @@ class VoiceTranslator(QObject):
                     sum(a.size for a in batch) / SAMPLE_RATE,
                     ms,
                 )
-            voted = False
-            for raw, audio, gap in zip(results, batch, gaps, strict=True):
+            noted = False
+            for (raw, heard_s), audio, gap in zip(results, batch, gaps, strict=True):
                 tr = clean_transcript(raw, limits)
                 if tr is None:
                     self.stats["filtered"] += 1
@@ -638,9 +633,10 @@ class VoiceTranslator(QObject):
                 if tr.text != raw.text:
                     log.info("Cắt đoạn lặp: %r -> %r", raw.text[:120], tr.text)
                 log.info("Nghe %.1f s -> %r (%s, %.0f ms)", tr.duration_s, tr.text, tr.language, ms)
-                if not voted:  # cả lượt chỉ nhận ngôn ngữ một lần: một phiếu
-                    voted = True
-                    self._vote_language(tr)
+                if not noted:  # bộ gộp câu chỉ nhận ngôn ngữ một lần cho cả lượt: một phiếu
+                    noted = hasattr(engine, "transcribe_many")
+                    if self._spoken.note(engine, tr, heard_s):
+                        log.info("%s: đang nghe tiếng '%s'", self.label, tr.language)
                 text = self._as_meant(tr.text, tr.language)
                 self._add_line(text, tr.language, self._who(audio), gap)
 
@@ -670,24 +666,6 @@ class VoiceTranslator(QObject):
         if self._speaker_id is None or not self._asks_address:
             return None
         return self._speaker_id(audio)
-
-    def _vote_language(self, tr: Transcript) -> None:
-        """Để "tự nhận" thì Whisper hay đoán nhầm câu ngắn (tiếng Anh thành tiếng Wales, tiếng
-        Đức). Khi đa số lượt gần đây cùng một tiếng thì khóa tiếng đó cho tới lúc tắt nghe."""
-        if self.language is not None or self._auto_lang is not None:
-            return
-        if not tr.language or tr.duration_s < 1.0:
-            return
-        self._lang_votes.append((tr.language, tr.language_prob))
-        langs = [lang for lang, _ in self._lang_votes]
-        top = max(set(langs), key=langs.count)
-        probs = [p for lang, p in self._lang_votes if lang == top]
-        if len(probs) < LANG_LOCK_HITS:
-            return
-        if any(p > 0 for p in probs) and sum(probs) / len(probs) < 0.5:
-            return
-        self._auto_lang = top
-        log.info("%s: tự nhận là tiếng '%s', từ giờ nghe theo tiếng này", self.label, top)
 
     def _continues(
         self, text: str, language: str | None, speaker: int | None, gap: float | None
