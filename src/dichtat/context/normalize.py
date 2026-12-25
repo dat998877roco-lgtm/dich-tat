@@ -36,6 +36,36 @@ def loose_key(text: str, fold_case: bool = True) -> str:
     return "".join(ch for ch in decomposed if ch.isalnum() and unicodedata.category(ch) != "Mn")
 
 
+# Bỏ dấu nháy đi thì thành từ khác: "we're" và "were", "I'll" và "ill".
+_OTHER_WORD = re.compile(
+    r"\b(?:we['’](?:re|ll|d)|(?:i|he|she)['’](?:ll|d)|it['’]s|won['’]t)\b", re.IGNORECASE
+)
+_SIGNED = re.compile(r"(?<![\w.)%\]])([+\-−–])\s?(?=[\d.]*\d)")
+_IN_NUMBER = re.compile(r"(?<=\d)[.,:/](?=\d)")
+_VOICED = {"\u3099", "\u309a"}  # dấu của が, ぱ
+
+
+def meaning_key(text: str) -> str:
+    """Khóa so sánh lỏng cho bộ nhớ dịch: như loose_key (giữ hoa thường) nhưng giữ những dấu làm
+    đổi nghĩa. loose_key bỏ hết dấu nên "Damage -5" lấy nhầm bản dịch của "Damage +5", "行くの。"
+    của "行くの？", "パス" của "バス". Ý học từ wew571/Live-Trans (Apache-2.0); mã viết riêng.
+    """
+    t = unicodedata.normalize("NFKC", text)
+    asks = "?" in t
+    t = _OTHER_WORD.sub(lambda m: re.sub("['’]", "\ue000", m[0]), t)
+    t = _SIGNED.sub(lambda m: "\ue001" if m[1] == "+" else "\ue002", t)
+    t = _IN_NUMBER.sub("\ue003", t)
+    kept = "".join(
+        ch
+        for ch in unicodedata.normalize("NFKD", t)
+        if ch in _VOICED
+        or "\ue000" <= ch <= "\ue003"
+        or (ch.isalnum() and unicodedata.category(ch) != "Mn")
+    )
+    # "行きますか。" và "行きますか？" cùng là câu hỏi.
+    return kept + "?" if asks and kept and not kept.endswith("か") else kept
+
+
 def clean_display_text(text: str) -> str:
     """Chữ bản dịch trước khi hiện: NFC, bỏ ký tự vô hình/điều khiển, giữ xuống dòng.
 
