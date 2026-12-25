@@ -601,7 +601,8 @@ class RegionTracker:
             # bên dưới: thấy hai lần thì đổi sang chữ sạch, từ đó cách đọc kèm ký tự lạ bị bỏ qua.)
             region.pending_text, region.pending_count = None, 0
             return False
-        if is_minor_change(region.source_text, block.text, [ln.text for ln in block.lines]):
+        read = [ln.text for ln in block.read or block.lines]
+        if is_minor_change(region.source_text, block.text, read):
             if region.pending_text is not None and loose_key(region.pending_text) == loose_key(
                 block.text
             ):

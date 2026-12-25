@@ -97,6 +97,8 @@ class TextBlock:
     rect: Rect
     text: str
     lang: str | None = None
+    # Phụ đề hai thứ tiếng: `lines` là cả hai nửa, còn đây là các dòng đem dịch.
+    read: tuple[OcrLine, ...] = ()
 
 
 @dataclass(slots=True)

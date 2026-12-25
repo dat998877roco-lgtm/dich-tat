@@ -20,9 +20,11 @@ import numpy as np
 
 from dichtat.context.headings import is_chapter_heading
 from dichtat.core.chat_log import ChatLog
+from dichtat.core.columns import same_row, speech_rows
 from dichtat.core.item_list import split_items
 from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.page_layout import LeadingMemory, PageLayout, other_size, text_units
+from dichtat.core.two_scripts import own_half, script_of
 
 # Ngôn ngữ viết liền không có dấu cách giữa các dòng.
 _NO_SPACE_LANGS = ("zh", "ja")
@@ -72,7 +74,10 @@ WIDE_GAP = 0.7  # rộng hơn dấu cách, tính theo chiều cao dòng
 
 
 def merge_row_fragments(
-    lines: Sequence[OcrLine], max_gap_ratio: float = 1.5, wide: set[int] | None = None
+    lines: Sequence[OcrLine],
+    max_gap_ratio: float = 1.5,
+    wide: set[int] | None = None,
+    starts: set[int] | None = None,
 ) -> list[OcrLine]:
     """Gộp các mẩu nằm cùng một hàng, sát nhau thành một dòng.
 
@@ -83,14 +88,18 @@ def merge_row_fragments(
 
     wide: nhận id của các dòng gộp từ hai mẩu cách nhau rộng hơn một dấu cách (tên và giá trị trong
     bảng cài đặt: "Text speed   Fast").
+    starts: id các mẩu mở đầu một lời thoại hay một tên, không nối vào mẩu bên trái. Id của dòng
+    gộp từ các mẩu đó được thêm vào.
     """
     rows = sorted(lines, key=lambda ln: (ln.rect.x, ln.rect.y))
     merged: list[OcrLine] = []
     spread: list[bool] = []
+    opening: list[bool] = []
     for line in rows:
         cur = line.rect
         target, apart = None, False
-        for i, prev_line in enumerate(merged):
+        opens = starts is not None and id(line) in starts
+        for i, prev_line in enumerate(merged if not opens else ()):
             prev = prev_line.rect
             ref_h = max(1, min(prev.h, cur.h))
             v_overlap = min(prev.bottom, cur.bottom) - max(prev.y, cur.y)
@@ -105,6 +114,7 @@ def merge_row_fragments(
         if target is None:
             merged.append(line)
             spread.append(False)
+            opening.append(opens)
         else:
             prev_line = merged[target]
             joined = join_lines([prev_line.text, line.text], prev_line.lang or line.lang)
@@ -117,6 +127,8 @@ def merge_row_fragments(
             spread[target] = spread[target] or apart
     if wide is not None:
         wide.update(id(ln) for ln, apart in zip(merged, spread, strict=True) if apart)
+    if starts is not None:
+        starts.update(id(ln) for ln, opens in zip(merged, opening, strict=True) if opens)
     return merged
 
 
@@ -228,6 +240,7 @@ def _new_item(
     line: OcrLine,
     ink: Callable[[OcrLine], Ink | None],
     wide: Collection[int] = (),
+    split: Collection[int] = (),
 ) -> bool:
     """Khung thoại, bảng mô tả trong game: `line` là chữ khác loại với dòng trên (tên người nói với
     lời thoại, tên món đồ với mô tả). Dính nhau thì tên bị dịch như một phần của câu."""
@@ -237,6 +250,10 @@ def _new_item(
         return True
     if id(prev) in wide and id(line) in wide:
         return True  # hai hàng liền nhau đều có tên bên trái, giá trị bên phải
+    if id(prev) not in wide and id(line) in wide and _SENTENCE_END.search(text):
+        return True  # hàng nút "Like   Reply" dưới một câu đã hết
+    if id(line) in split and id(prev) not in split:
+        return True
     if len(block.lines) == 1:
         if _LABEL.match(text):
             return True
@@ -263,12 +280,16 @@ def _belongs(
     ink: Callable[[OcrLine], Ink | None] | None = None,
     chat: ChatLog | None = None,
     wide: Collection[int] = (),
+    starts: Collection[int] = (),
+    split: Collection[int] = (),
 ) -> bool:
     prev = block.last.rect
     cur = line.rect
     ref_h = max(1, min(prev.h, cur.h))
     gap = cur.y - prev.bottom
     if gap < -ref_h:
+        return False
+    if id(line) in starts:
         return False
     if chat is not None:
         if chat.opens(line):
@@ -285,7 +306,7 @@ def _belongs(
         return False
     if page is not None and _new_paragraph(block, line, page):
         return False
-    if page is None and ink is not None and _new_item(block, line, ink, wide):
+    if page is None and ink is not None and _new_item(block, line, ink, wide, split):
         return False
     overlap = min(prev.right, cur.right) - max(prev.x, cur.x)
     if overlap > 0:
@@ -370,6 +391,55 @@ def _group_vertical(lines: Sequence[OcrLine], lang: str | None) -> list[TextBloc
     return out
 
 
+def _button_rows(rows: Sequence[OcrLine]) -> set[int]:
+    """Id các dòng là một hàng nút nằm gọn dưới một dòng dài: "Back        Next" dưới lời hướng
+    dẫn. Nút bên trái thẳng lề với đoạn văn nên trông như dòng cuối của đoạn."""
+    out: set[int] = set()
+    for line in rows:
+        for other in rows:
+            if other is line or not same_row(line, other):
+                continue
+            h = max(1, min(line.rect.h, other.rect.h))
+            for above in rows:
+                r = above.rect
+                if (
+                    0 <= line.rect.y - r.bottom <= 2 * h
+                    and r.x - h <= min(line.rect.x, other.rect.x)
+                    and max(line.rect.right, other.rect.right) <= r.right + h
+                ):
+                    out.add(id(line))
+    return out
+
+
+def _two_scripts(
+    blocks: Sequence[_OpenBlock], lang: str
+) -> tuple[list[TextBlock], list[_OpenBlock]]:
+    """Tách ra các câu viết bằng hai thứ tiếng: (đoạn chỉ dịch nửa của `lang`, các khối còn lại).
+    Hai nửa có thể đã nằm chung một khối, hay là hai khối vì khác cỡ chữ, khác màu."""
+    found: list[TextBlock] = []
+    rest: list[_OpenBlock] = []
+    if len({script_of(ln.text) for b in blocks for ln in b.lines} - {None}) < 2:
+        return found, list(blocks)
+    waiting = sorted(blocks, key=lambda b: (b.rect.y, b.rect.x))
+    while waiting:
+        block = waiting.pop(0)
+        choices = [(block, None)] + [
+            (_OpenBlock(block.lines + b.lines, block.rect), b) for b in waiting
+        ]
+        for whole, second in choices:
+            if (own := own_half(whole.lines, lang)) is None:
+                continue
+            rect = reduce(Rect.union, (ln.rect for ln in whole.lines))
+            text = join_lines([ln.text for ln in own], lang)
+            found.append(TextBlock(tuple(whole.lines), rect, text, lang, read=tuple(own)))
+            if second is not None:
+                waiting.remove(second)
+            break
+        else:
+            rest.append(block)
+    return found, rest
+
+
 def group_lines(
     lines: Iterable[OcrLine],
     max_gap_ratio: float = 0.8,
@@ -392,16 +462,22 @@ def group_lines(
     if vertical:
         lines = [ln for ln in lines if not _is_vertical(ln)]
     wide: set[int] = set()  # các hàng "tên   giá trị"
-    rows = merge_row_fragments(lines, wide=wide)
+    game = not reading and ink is not None
+    # Các dòng mở đầu một ô trong nhật ký hội thoại: tên, lời.
+    starts = {id(ln) for pair in speech_rows(lines) for ln in pair} if game else set()
+    rows = merge_row_fragments(lines, wide=wide, starts=starts)
     sorted_lines = sorted(rows, key=lambda ln: (ln.rect.y, ln.rect.x))
     page = PageLayout(sorted_lines, _SENTENCE_END, leading) if reading else None
-    chat = ChatLog(sorted_lines) if page is None and ink is not None else None
+    chat = ChatLog(sorted_lines) if game else None
+    split = _button_rows(sorted_lines) if game else set()
     blocks: list[_OpenBlock] = []
     for line in sorted_lines:
         target: _OpenBlock | None = None
         best_gap: int | None = None
         for block in blocks:
-            if _belongs(block, line, max_gap_ratio, left_tol_ratio, page, ink, chat, wide):
+            if _belongs(
+                block, line, max_gap_ratio, left_tol_ratio, page, ink, chat, wide, starts, split
+            ):
                 gap = line.rect.y - block.last.rect.bottom
                 if best_gap is None or gap < best_gap:
                     target, best_gap = block, gap
@@ -411,20 +487,24 @@ def group_lines(
             target.lines.append(line)
             target.rect = target.rect.union(line.rect)
 
-    if page is None and ink is not None:
-        blocks = [
-            _OpenBlock(lines=part, rect=reduce(Rect.union, (ln.rect for ln in part)))
-            for block in blocks
-            for part in ([block.lines] if chat.opens(block.lines[0]) else split_items(block.lines))
-        ]
-    blocks.sort(key=lambda b: (b.rect.y, b.rect.x))
     result: list[TextBlock] = []
+    if chat is not None:
+        talk = [b for b in blocks if chat.opens(b.lines[0])]
+        rest = [b for b in blocks if not chat.opens(b.lines[0])]
+        if lang is not None:
+            result, rest = _two_scripts(rest, lang)
+        blocks = talk + [
+            _OpenBlock(lines=part, rect=reduce(Rect.union, (ln.rect for ln in part)))
+            for block in rest
+            for part in split_items(block.lines)
+        ]
     for block in blocks:
         block_lang = lang or next((ln.lang for ln in block.lines if ln.lang), None)
         text = join_lines([ln.text for ln in block.lines], block_lang)
         result.append(
             TextBlock(lines=tuple(block.lines), rect=block.rect, text=text, lang=block_lang)
         )
+    result.sort(key=lambda b: (b.rect.y, b.rect.x))
     if vertical:
         result += _group_vertical(vertical, lang)
         result.sort(key=lambda b: (b.rect.y, b.rect.x))

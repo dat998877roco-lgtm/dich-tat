@@ -74,6 +74,7 @@ SHORT_UNITS = 8.0  # cột từ bốn tên món đồ trở lên, không tên n�
 # hơn chữ Hán cùng cỡ chừng một phần mười.
 # Dòng mở đầu ngắn hơn chừng này lần dòng rộng nhất là tên, độ hiếm của món đồ, không phải dòng đầu
 # của câu: câu thì chỉ ngắt khi đã gần đầy dòng.
+PARAGRAPH_SPARE = 0.15  # dòng cuối đoạn ngắn hơn dòng rộng nhất ít nhất chừng này
 HEADING_SHARE = 0.5
 SPARSE_STEP = {"ko": 2.1}
 SPARSE_STEP_COMMON = 1.9
@@ -201,6 +202,17 @@ def _cut_between(lines: Sequence[OcrLine], i: int, room: int, flush: bool) -> bo
     return not _goes_on(prev, "", script)
 
 
+def _paragraph_end(lines: Sequence[OcrLine], i: int, room: int) -> bool:
+    """Dòng i hết câu và còn thừa chỗ cho từ đầu của dòng sau: hết một đoạn trong thư, trong bài
+    viết. Chỉ dùng sau ít nhất hai dòng, đoạn một dòng có khung quá hẹp cho bản dịch."""
+    prev, cur = lines[i].text.strip(), lines[i + 1].text.strip()
+    if _END.search(prev) is None or _OPEN_END.search(prev) or cur[:1].islower():
+        return False
+    size = lines[i].rect.w / max(1.0, text_units(prev))
+    spare = room - lines[i].rect.w
+    return spare >= max(PARAGRAPH_SPARE * room, (text_units(_first_word(cur)) + 2) * size)
+
+
 def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     """Chia một khối đã gom theo hình dạng thành các mục; không phải danh sách thì trả về nguyên."""
     items = _split_list(lines)
@@ -209,7 +221,9 @@ def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     room, flush = max(ln.rect.w for ln in lines), _flush(lines)
     parts = [[lines[0]]]
     for i, line in enumerate(lines[1:]):
-        if _cut_between(lines, i, room, flush):
+        if _cut_between(lines, i, room, flush) or (
+            flush and len(parts[-1]) >= 2 and _paragraph_end(lines, i, room)
+        ):
             parts.append([line])
         else:
             parts[-1].append(line)
