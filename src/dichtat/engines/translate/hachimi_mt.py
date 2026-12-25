@@ -32,6 +32,7 @@ from pathlib import Path
 from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.engines.translate.keep_names import terms, translate_keeping
 
 log = logging.getLogger(__name__)
 
@@ -209,10 +210,11 @@ class HachimiDraftTranslator:
                 log.info("Đã nạp model dịch nháp %s", MODEL_NAME)
             return self._model
 
-    def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:  # noqa: ARG002
+    def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
         if not segments:
             return {}
-        out = self.load().translate([s.text for s in segments])
+        names = terms(ctx.glossary, ctx.known_names)
+        out = translate_keeping([s.text for s in segments], names, self.load().translate)
         return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
 
 

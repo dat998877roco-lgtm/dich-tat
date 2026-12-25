@@ -37,6 +37,7 @@ import numpy as np
 from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError
+from dichtat.engines.translate.keep_names import terms, translate_keeping
 from dichtat.engines.translate.marian_onnx import OnnxMarian, Packed, Weight
 
 log = logging.getLogger(__name__)
@@ -628,14 +629,15 @@ class FirefoxDraftTranslator:
                 log.info("Đã nạp model dịch nhanh %s", pivot_name(self._source))
             return self._pivot_model
 
-    def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:  # noqa: ARG002
+    def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
         if not segments:
             return {}
+        names = terms(ctx.glossary, ctx.known_names)
         with self._busy:
-            return self._translate(segments)
+            out = translate_keeping([s.text for s in segments], names, self._translate)
+        return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
 
-    def _translate(self, segments: Sequence[Segment]) -> dict[int, str]:
-        texts = [s.text for s in segments]
+    def _translate(self, texts: Sequence[str]) -> list[str]:
         pivot = self.load_pivot()
         if pivot is not None:  # Trung/Nhật/Hàn: sang tiếng Anh trước
             texts = pivot.translate(texts)
@@ -646,4 +648,4 @@ class FirefoxDraftTranslator:
             keep, model.translate([texts[i] for i in keep]) if keep else [], strict=True
         ):
             out[i] = text
-        return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
+        return out
