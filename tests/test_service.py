@@ -19,8 +19,8 @@ def test_cache_prevents_second_call(db):
 def test_glossary_version_invalidates_cache(db):
     tr = MockTranslator()
     svc = TranslationService(tr, db)
-    svc.translate([Segment(1, 1, "Quest")], TranslationContext(glossary_version=1))
-    svc.translate([Segment(1, 1, "Quest")], TranslationContext(glossary_version=2))
+    svc.translate([Segment(1, 1, "Old Quest")], TranslationContext(glossary_version=1))
+    svc.translate([Segment(1, 1, "Old Quest")], TranslationContext(glossary_version=2))
     assert len(tr.calls) == 2
 
 
@@ -146,7 +146,7 @@ def test_lone_game_button_word_by_table_not_by_model(db):
     for text in ("Help!", "Go back", "Shop now?"):
         svc.translate([Segment(9, 1, text)], ctx)
     svc.translate([Segment(9, 1, "BACK")], replace(ctx, comic=True))
-    svc.translate([Segment(9, 1, "Start")], replace(ctx, source_lang="ja"))
+    svc.translate([Segment(9, 1, "Start")], replace(ctx, source_lang="fr"))
     svc.translate([Segment(9, 1, "Shop")], replace(ctx, glossary={"shop": "Tiệm"}))
     assert len(tr.calls) == 6
 

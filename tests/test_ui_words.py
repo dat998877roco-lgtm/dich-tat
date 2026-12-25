@@ -1,0 +1,67 @@
+"""Chữ giao diện game đứng một mình dịch bằng bảng, không gọi model."""
+
+import pytest
+
+from dichtat.context.ui_words import UI_WORDS, ui_word_translation
+from dichtat.context.ui_words_table import TABLE
+
+
+@pytest.mark.parametrize(
+    ("text", "source", "vi"),
+    [
+        ("Save", "en", "Lưu"),
+        ("SETTINGS", "en", "CÀI ĐẶT"),
+        ("Inventory", None, "Túi đồ"),
+        ("はじめから", "ja", "Trò chơi mới"),
+        ("ロード", "ja", "Tải"),
+        ("スタン", None, "Bị choáng"),
+        ("SHOP", "ja", "CỬA HÀNG"),  # game Nhật hay để nút tiếng Anh
+        ("인벤토리", "ko", "Túi đồ"),
+        ("장착 해제", "ko-KR", "Tháo ra"),
+        ("装备", "zh", "Trang bị"),
+        ("裝備", "zh-TW", "Trang bị"),
+        ("Now Loading...", "en", "Đang tải..."),
+        ("ロード中…", "ja", "Đang tải..."),
+    ],
+)
+def test_translates_a_word_standing_alone(text, source, vi):
+    assert ui_word_translation(text, source) == vi
+
+
+@pytest.mark.parametrize(
+    ("text", "source"),
+    [
+        ("Help!", "en"),
+        ("Attack...", "en"),  # lời thoại bỏ lửng
+        ("設定を変える", "ja"),
+        ("Save the world", "en"),
+        ("Right", "en"),  # "phải" hay "đúng rồi"
+        ("ミス", "ja"),  # "đánh hụt" hay "cô"
+        ("Options", "fr"),
+        ("", None),
+        ("-", None),
+        ("...", None),
+    ],
+)
+def test_leaves_other_text_to_the_model(text, source):
+    assert ui_word_translation(text, source) is None
+
+
+def test_other_target_language_and_user_glossary_win():
+    assert ui_word_translation("Save", "en", "en") is None
+    assert ui_word_translation("装備", "ja", glossary={"装備": "Đồ mặc"}) is None
+
+
+def test_table_is_well_formed():
+    seen: dict[str, str] = {}
+    for line in TABLE.strip().splitlines():
+        if line.startswith("#"):
+            continue
+        cells = [c.strip() for c in line.split(" | ")]
+        assert len(cells) == 5 and all(cells), line
+        for word in (w.strip() for c in cells[1:] for w in c.split(";")):
+            if word == "-":
+                continue
+            assert word and word == word.lower(), line  # tra theo chữ thường
+            assert seen.setdefault(word, cells[0]) == cells[0], f"{word}: hai nghĩa"
+    assert seen == UI_WORDS
