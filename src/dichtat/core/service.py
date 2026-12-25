@@ -32,6 +32,7 @@ from dichtat.context.normalize import (
     normalize_text,
 )
 from dichtat.context.numbers import fill_template, make_template, template_key
+from dichtat.context.pairs import fix_pairs
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.context.repetition import trim_repetition
 from dichtat.context.sound_effects import translate_sfx
@@ -447,8 +448,11 @@ class TranslationService:
             text = None if raw is None else _display(seg.text, raw)
             if text is None:
                 continue
-            if seg.speaker is not None and ctx.target_lang == "vi":
-                text = enforce(text, seg.speaker)
+            if ctx.target_lang == "vi":
+                if seg.speaker is not None:
+                    text = enforce(text, seg.speaker)
+                elif not ctx.address:  # hồ sơ game đã ghi cách xưng hô thì theo hồ sơ
+                    text = fix_pairs(seg.text, text)
             done.add(seg.region_id)
             translated_by_norm[_same(seg)] = text
             if not cacheable:

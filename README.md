@@ -228,6 +228,7 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [MangaTranslator](https://github.com/meangrinch/MangaTranslator) | Apache-2.0 | Ý tưởng tự nhớ tên riêng theo từng bộ truyện: model đề nghị tên mới, app chỉ nhận tên có trong chữ gốc (`core/service.py`, bảng `learned_names`); mã viết lại |
 | OverSub | Giữ mọi quyền (chỉ học ý tưởng, không lấy mã) | Câu chỉ đổi con số dùng lại bản dịch theo mẫu (`context/numbers.py`) |
 | [TA-LiveSub](https://github.com/AnhNgo18/TA-LiveSub) | MIT | Ý tưởng chặn lặp chữ vô tận (`context/repetition.py`), bỏ ngữ cảnh giọng nói cũ quá 45 s; cách tự tìm vùng phụ đề và các ngưỡng (`core/subtitle_roi.py`, viết lại theo `talivesub/autoroi.py`) |
+| [vietgame-localizer](https://github.com/NhatJiroC/vietgame-localizer) (NhatJiroC) | MIT | Ý tưởng dò cặp xưng hô lệch trong một câu, `context/pairs.py`; mã viết riêng |
 
 ## Cấu trúc
 
