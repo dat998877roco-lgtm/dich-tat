@@ -64,6 +64,9 @@ DRAFT_WAITING = 8  # câu chờ dịch nháp nhiều hơn chừng này (đang t�
 LIVE_STEP_S = 1.0
 LIVE_LOAD = 3.0
 LIVE_MAX_S = 0.8
+# Bản nháp câu đang nói dở chỉ khác bản đang hiện ở các từ đệm này thì giữ bản đang hiện: laptop
+# 25/12, "chuyển đến thành phố năm ngoái" <-> "... vào năm ngoái" đổi qua lại ba lần trong 2-3 s.
+LIVE_FILLERS = frozenset("đã vào thì là rằng mà cái những các".split())
 LANG_VOTES = 5  # tự nhận ngôn ngữ: xét chừng ấy lượt gần nhất
 LANG_LOCK_HITS = 3  # ... cùng một tiếng từ chừng ấy lượt thì khóa luôn tiếng đó
 # Câu nghe trước câu đang dịch quá chừng này giây thì không gửi kèm làm ngữ cảnh nữa: thường
@@ -87,6 +90,12 @@ def _default_captions_reader() -> CaptionReader:
 
 
 log = logging.getLogger("dichtat.voice")
+
+
+def _live_words(text: str) -> list[str]:
+    """Các từ của bản nháp câu đang nói, bỏ dấu câu và từ đệm (LIVE_FILLERS)."""
+    words = (w.strip(".,;:!?\"'“”") for w in text.lower().split())
+    return [w for w in words if w and w not in LIVE_FILLERS]
 
 
 @dataclass
@@ -162,6 +171,7 @@ class VoiceTranslator(QObject):
         self._live_at = 0.0  # lượt nghe thử gần nhất: câu đã dài bấy nhiêu giây
         self._live_text = (0, LiveText())
         self._live_shown = False
+        self._live_last = ""  # bản nháp câu đang nói đang hiện
         self._hear_s: float | None = None  # lượt nhận giọng gần nhất mất bao lâu cho một câu
         self._drafters: dict[str, Translator] = {}
         self._to_draft: deque[VoiceLine] = deque(maxlen=DRAFT_WAITING)
@@ -798,10 +808,13 @@ class VoiceTranslator(QObject):
             services[lang] = None
             return
         found = found.strip().rstrip(".,;:。、")
-        if found and number == self._utterance and not stop.is_set():
-            self.stats["live_drafts"] += 1
-            self._live_shown = True
-            self.line_live.emit(text, found)
+        if not found or number != self._utterance or stop.is_set():
+            return
+        if self._live_shown and _live_words(found) == _live_words(self._live_last):
+            return  # chỉ đổi từ đệm: đổi chữ đang đọc mà không thêm nghĩa
+        self.stats["live_drafts"] += 1
+        self._live_shown, self._live_last = True, found
+        self.line_live.emit(text, found)
 
     # ----- luồng dịch -----
     def _translate_loop(self, translator: str, stop: threading.Event) -> None:

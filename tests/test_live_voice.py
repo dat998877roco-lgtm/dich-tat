@@ -185,3 +185,34 @@ def test_live_draft_gets_the_names_the_app_learned(live, monkeypatch):
     engine = _Hearing(["Kisaragi told you", "Kisaragi told you never to come"])
     assert _round(voice, 1.1, engine) and _round(voice, 2.2, engine)
     assert shown and seen == [["Kisaragi => Kisaragi"]]
+
+
+def test_live_draft_that_only_swaps_filler_words_is_not_shown(live):
+    """Laptop 25/12: "chuyển đến thành phố năm ngoái" <-> "... vào năm ngoái" đổi qua lại."""
+    voice, shown = live
+    drafter = voice._draft_factory("vi")
+    said = iter(
+        [
+            "chuyển đến thành phố năm ngoái",
+            "đã chuyển đến thành phố vào năm ngoái",
+            "chuyển đến thành phố năm ngoái, nhưng",
+            "chuyển đến thành phố năm ngoái, nhưng vẫn về nhà",
+        ]
+    )
+    drafter.translate = lambda segs, ctx: {s.region_id: next(said) for s in segs}  # noqa: ARG005
+    engine = _Hearing(
+        [
+            "My sister moved to the city",
+            "My sister moved to the city last year",
+            "My sister moved to the city last year but she",
+            "My sister moved to the city last year but she still comes",
+            "My sister moved to the city last year but she still comes home every",
+        ]
+    )
+    for seconds in (1.1, 2.2, 3.3, 4.4, 5.5):
+        _round(voice, seconds, engine)
+    assert [b for _, b in shown] == [  # bản thứ hai chỉ thêm "đã", "vào": không hiện
+        "chuyển đến thành phố năm ngoái",
+        "chuyển đến thành phố năm ngoái, nhưng",
+        "chuyển đến thành phố năm ngoái, nhưng vẫn về nhà",
+    ]
