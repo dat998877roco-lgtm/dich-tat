@@ -67,7 +67,7 @@ class Settings:
     # vào khi trang đứng yên.
     fast_draft: bool = True
     # Truyện tranh (đọc web, vùng chọn): dò từng bong bóng thoại rồi mới đọc chữ, khi trang đứng
-    # yên. Tải model 168 MB lần đầu bật.
+    # yên. Tải model 11 MB lần đầu bật.
     comic_mode: bool = False
     # Dịch cả cửa sổ (game, video): chỉ dịch phụ đề, tự tìm vùng phụ đề ở nửa dưới cửa sổ; chữ
     # menu, HUD ở chỗ khác bị bỏ qua. Cửa sổ trình duyệt cũng quét như game (không theo cuộn).

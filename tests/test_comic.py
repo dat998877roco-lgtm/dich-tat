@@ -160,7 +160,7 @@ def test_provider_downloads_in_background_then_gives_detector(tmp_path):
     gate.set()
     prov._thread.join(2)
     assert prov.get() == "detector" and made == [target]
-    assert any("168 MB" in s for s in status)
+    assert any("11 MB" in s for s in status)
 
     # Tải lỗi: báo, rồi chỉ thử lại sau một lúc
     now = [0.0]
@@ -335,7 +335,7 @@ def test_weak_boxes_come_back_marked_and_never_replace_strong_ones():
         ],
         np.float32,
     )
-    scores = np.array([0.95, 0.3, 0.25, 0.2, 0.05], np.float32)
+    scores = np.array([0.95, 0.22, 0.25, 0.2, 0.05], np.float32)
     out = boxes_from_output(labels, boxes, scores, 400, 300, weak_score=0.15)
     assert [(b.rect, b.weak, b.in_bubble) for b in out] == [
         (Rect(10, 10, 100, 50), False, True),

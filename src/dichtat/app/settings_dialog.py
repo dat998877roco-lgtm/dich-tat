@@ -158,7 +158,7 @@ class SettingsDialog(QDialog):
         self.comic_mode.setToolTip(
             "Dò bong bóng thoại trên trang truyện (manga, manhua, webtoon) rồi đọc chữ theo từng "
             "bong bóng, để lời hai nhân vật không dính nhau. Chỉ đọc khi trang đứng yên. Tải model "
-            "168 MB lần đầu bật, chạy trên máy."
+            "11 MB lần đầu bật, chạy trên máy."
         )
         self.comic_mode.setChecked(s.comic_mode)
         self.subtitle_only = QCheckBox("Dịch cả cửa sổ: chỉ dịch phụ đề (tự tìm vùng phụ đề)")

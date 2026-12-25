@@ -6,9 +6,14 @@ Thread nghiên cứu đo 24/12/2026 trên Pepper&Carrot (CC BY 4.0): dò bong b�
 bong bóng đọc đúng 97-100/104 câu tiếng Trung (app cũ 82-87) và 90/108 câu tiếng Hàn chữ in sít dòng
 (app cũ 45-46).
 
-- Model: ogkalu/comic-text-and-bubble-detector (RT-DETR-v2, giấy phép Apache-2.0), tệp
-  detector.onnx 168 MB, tải lần đầu dùng từ Hugging Face vào thư mục dữ liệu của app. Nhãn: 0 bong
+- Model: ogkalu/comic-text-and-bubble-detector (giấy phép Apache-2.0), tệp detector-v4-s_int8.onnx
+  (RT-DETRv4-S) 11 MB, tải lần đầu dùng từ Hugging Face vào thư mục dữ liệu của app. Nhãn: 0 bong
   bóng, 1 chữ trong bong bóng, 2 chữ ngoài bong bóng.
+  Bản này thay detector.onnx (RT-DETR-v2, 168 MB) của cùng kho. Đo 25/12/2026 trên máy chủ, 2 luồng:
+  862 -> 303 ms mỗi lần dò, bớt khoảng 250 MB RAM. Câu đọc đúng trên màn hình đọc web, hai kiểu chữ
+  Trung và hai kiểu chữ Hàn: 388 -> 385/424, có 2 chỗ gộp hai bong bóng dính nhau thành một lời.
+  Trang truyện Nhật: 161 -> 163/384, tính cả chữ tượng thanh. Tệp cũ trong thư mục dữ liệu không
+  được dùng nữa.
 - Cách gọi model (đầu vào 640x640 RGB 0-1 và kích thước gốc, đầu ra nhãn, khung, điểm) theo
   minh282906/MoFu (MIT), src/mofu/core/detectors.py.
 - Chạy bằng onnxruntime trên CPU (app đã có cho SenseVoice), không cần torch hay card đồ họa.
@@ -34,16 +39,19 @@ from dichtat.core.models import Rect
 log = logging.getLogger(__name__)
 
 MODEL_NAME = "comic-text-detector-ogkalu"
-MODEL_FILE = "detector.onnx"
+MODEL_FILE = "detector-v4-s_int8.onnx"
+MODEL_COMMIT = "16e8a622f91fabc6b5b65c96d32d1183f8843546"
 MODEL_URL = (
-    "https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/main/detector.onnx"
+    "https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/"
+    f"{MODEL_COMMIT}/{MODEL_FILE}"
 )
-# SHA256 do Hugging Face công bố (LFS) và trùng với tệp trong gói của MoFu mà thread nghiên cứu đã
-# chạy thử. Khác là tệp hỏng hoặc bị thay: xoá, báo lỗi, không chạy.
-MODEL_SHA256 = "065744e91c0594ad8663aa8b870ce3fb27222942eded5a3cc388ce23421bd195"
-MODEL_SIZE_MB = 168
+# SHA256 do Hugging Face công bố (LFS) và trùng với tệp thread nghiên cứu đã chạy thử. Khác là tệp
+# hỏng hoặc bị thay: xoá, báo lỗi, không chạy.
+MODEL_SHA256 = "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79"
+MODEL_SIZE_MB = 11
 INPUT_SIZE = 640  # cỡ model học; thử 960 thì chậm gấp đôi và sót gần hết chữ
-MIN_SCORE = 0.45
+# Bản nhẹ chấm điểm thấp hơn bản 168 MB: ở mức 0,45 (mức của bản cũ) sót thêm vài lời thoại.
+MIN_SCORE = 0.30
 # Khung chữ điểm thấp hơn MIN_SCORE nhưng từ chừng này trở lên: một phần chữ tượng thanh vẽ ngoài
 # bong bóng rơi vào đây, lẫn với nhiều khung báo nhầm. Chỉ dùng để giữ lại dòng OCR đã đọc chắc
 # (read_comic), không tự thành một lời thoại.
@@ -182,7 +190,7 @@ def _inter(a: Rect, b: Rect) -> int:
 
 class ComicDetectorProvider:
     """Cấp bộ dò cho luồng quét. Model chưa có thì tải ở luồng riêng (luồng quét không đứng chờ
-    168 MB) và trả None tới khi tải xong; tải lỗi thì báo qua `on_status` và thử lại lần sau."""
+    mạng) và trả None tới khi tải xong; tải lỗi thì báo qua `on_status` và thử lại lần sau."""
 
     def __init__(
         self,
