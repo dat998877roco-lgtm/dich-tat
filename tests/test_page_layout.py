@@ -139,3 +139,11 @@ def test_chapter_heading_stands_alone_between_caption_and_chapter_text():
             "It was late when the riders came over the hill and the dogs began to bark at the "
             "gate again.",
         ], gap
+    # Dòng nguồn ảnh trong ngoặc vuông ngay dưới chú thích: hai khối
+    credit = OcrLine("[Copyright 1894 by George Allen.]", Rect(316 - 148, y + H + 14, 297, H))
+    memory = LeadingMemory()
+    _texts(body, leading=memory)
+    assert _texts([caption, credit], leading=memory) == [
+        "He rode a black horse.",
+        "[Copyright 1894 by George Allen.]",
+    ]

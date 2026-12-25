@@ -120,6 +120,8 @@ _SENTENCE_END = re.compile(r"[.!?:…。！？：][\"'”’」』)\]»]*$")
 # dịch ngắn và bản dịch về kịp trước khi trang cuộn qua. Laptop 24/12: trang truyện bị gom cả
 # chục dòng thoại vào một khối 341 px, Ollama mất 10-17 giây mỗi khối.
 READING_SPLIT_LINES = 4
+# Dòng ghi chú đứng riêng trọn trong ngoặc vuông: nguồn ảnh, ghi chú người dịch.
+_ASIDE = re.compile(r"\[[^\[\]]+\]")
 READING_MAX_LINES = 10  # câu quá dài thì cắt hẳn ở đây
 
 
@@ -130,10 +132,11 @@ def _new_paragraph(block: _OpenBlock, line: OcrLine, page: PageLayout) -> bool:
     if n >= READING_MAX_LINES:
         return True
     prev = block.last
-    if is_chapter_heading(prev.text) or is_chapter_heading(line.text):
+    if any(is_chapter_heading(t) or _ASIDE.fullmatch(t.strip()) for t in (prev.text, line.text)):
         # Tiêu đề chương luôn đứng riêng. Laptop 25/12, sách Gutenberg: chú thích ảnh canh giữa
         # dính vào "CHAPTER III." canh giữa ngay dưới (28 -> 57 lần sau khi gom theo độ giãn
-        # dòng của trang), tiêu đề dính vào đoạn đầu chương.
+        # dòng của trang), tiêu đề dính vào đoạn đầu chương. Dòng ghi chú trọn trong ngoặc vuông
+        # cũng vậy: 25 lần còn lại là chú thích ảnh dính "[Copyright 1894 by George Allen.]".
         return True
     ref_h = max(1, min(prev.rect.h, line.rect.h))
     centers = [ln.rect.x + ln.rect.w / 2 for ln in (*block.lines, line)]
