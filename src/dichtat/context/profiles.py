@@ -231,14 +231,19 @@ _GENERIC_EXE = {"javaw", "java", "python", "pythonw", "explorer", "applicationfr
 MAX_HINT_TITLE = 60
 
 
+def strip_browser(title: str) -> str:
+    """Tên cửa sổ bỏ tên trình duyệt ở cuối và ký tự không in được."""
+    t = "".join(ch if ch.isprintable() else " " for ch in title or "")
+    return _BROWSER_SUFFIX.sub("", " ".join(t.split())).strip()
+
+
 def hint_from_window(title: str, exe: str = "") -> str:
     """Mô tả ngữ cảnh lấy từ tên cửa sổ đang dịch, cho hồ sơ chưa có mô tả.
 
     Tên game (hay tên video) giúp model chọn đúng xưng hô, giọng văn và thuật ngữ quen dùng.
     Rỗng khi tên cửa sổ không có chữ.
     """
-    t = "".join(ch if ch.isprintable() else " " for ch in title or "")
-    t = _BROWSER_SUFFIX.sub("", " ".join(t.split())).strip()
+    t = strip_browser(title)
     if not any(ch.isalpha() for ch in t):
         stem = normalize_exe(exe).removesuffix(".exe")
         t = "" if stem in _GENERIC_EXE else stem

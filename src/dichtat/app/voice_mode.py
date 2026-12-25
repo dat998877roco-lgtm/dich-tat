@@ -335,6 +335,14 @@ class VoiceTranslator(QObject):
         """Đổi hồ sơ game khi đang nghe (luồng dịch đọc ctx mỗi vòng)."""
         self.ctx = ctx
 
+    def new_topic(self) -> None:
+        """Đã sang video khác: câu của video trước không còn là ngữ cảnh."""
+        with self._pending_lock:
+            self._recent.clear()
+            self._recent_vi.clear()
+        self._last_line = None
+        self._address, self._address_wait = AddressBook(), 0  # người nói cũng là người khác
+
     def stop(self, join_s: float = 2.0) -> None:
         was_running = self.running
         self._stop.set()

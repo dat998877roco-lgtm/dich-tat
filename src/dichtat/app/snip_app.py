@@ -79,6 +79,7 @@ from dichtat.context.profiles import (
     hint_from_window,
     resolve_profile,
 )
+from dichtat.context.window_topic import CHECK_S, TopicWatcher
 from dichtat.core.models import Rect, TranslationContext
 from dichtat.core.spot_language import AUTO
 from dichtat.engines.audio.speaker import SpeakerId
@@ -369,6 +370,12 @@ class SnipController(QObject):
         ws.notice.connect(self._on_window_notice)
         ws.finished.connect(self._on_window_finished)
         ws.language_spotted.connect(self._on_language_spotted)
+        ws.topic_changed.connect(self._on_topic_changed)
+        # Dịch giọng nói không gắn với cửa sổ nào: xem tên cửa sổ đang mở để biết đã đổi video.
+        self._voice_topics: dict[int, TopicWatcher] = {}
+        self._voice_topic_timer = QTimer(self)
+        self._voice_topic_timer.setInterval(int(CHECK_S * 1000))
+        self._voice_topic_timer.timeout.connect(self._look_voice_topic)
         self._window_on = False
         self._window_browser = False  # cửa sổ đang dịch là trình duyệt (đọc web: theo cuộn)
         self._window_active = False  # đích đang quét (game hoặc vùng chọn) đang hiện
@@ -524,6 +531,12 @@ class SnipController(QObject):
             title = ""
         hint = hint_from_window(title, self.game_exe(hwnd))
         return replace(ctx, content_hint=hint) if hint else ctx
+
+    def _on_topic_changed(self) -> None:
+        """Cửa sổ đang dịch đã sang video, trang khác: tên cửa sổ gửi kèm cũng phải là tên mới."""
+        if self._window_on or self._region_on:
+            ws = self.window_scanner
+            ws.set_context(self.window_context(ws.hwnd or self._source_hwnd, self._scan_lang()))
 
     def set_profile(self, choice: str) -> None:
         """choice: "auto", "none" hoặc tên hồ sơ."""
@@ -1111,13 +1124,31 @@ class SnipController(QObject):
             self.settings.voice_model,
             self.settings.voice_lang,
         )
+        self._voice_topics.clear()
+        self._voice_topic_timer.start()
         self.voice_toggled.emit(True)
         return True
+
+    def _look_voice_topic(self) -> None:
+        """Cửa sổ đang mở vừa đổi sang video khác thì câu của video trước không còn là ngữ cảnh."""
+        api = self.window_scanner.api
+        try:
+            hwnd = api.foreground_window()
+            if not hwnd or api.is_own(hwnd):
+                return
+            title = api.title(hwnd)
+        except Exception as e:  # noqa: BLE001 - cửa sổ vừa đóng, không phải Windows
+            log.debug("Không đọc được tên cửa sổ: %s", e)
+            return
+        if self._voice_topics.setdefault(hwnd, TopicWatcher()).look(title, time.monotonic()):
+            log.info("Đã sang video khác: bỏ câu cũ khỏi ngữ cảnh giọng nói")
+            self.voice.new_topic()
 
     def stop_voice(self, reason: str = "") -> None:
         if not self._voice_on:
             return
         self._voice_on = False
+        self._voice_topic_timer.stop()
         self.voice.stop(join_s=0.5)
         self.subtitles.clear()
         self.subtitles.hide()

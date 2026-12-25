@@ -32,6 +32,7 @@ from dichtat.app.trace import WindowTrace
 from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
 from dichtat.context.recent import RecentPairs
+from dichtat.context.window_topic import TopicWatcher
 from dichtat.core.alignment import CENTER, column_aligns
 from dichtat.core.chunks import CHUNK_CHARS, LONG_TEXT_CHARS, split_chunks
 from dichtat.core.comic import BoxReader
@@ -636,6 +637,7 @@ class WindowScanner(QObject):
     # cửa sổ app; chỉ hiện lên game khi dừng hẳn hoặc lỗi lặp lại nhiều lần.
     notice = Signal(str, bool)
     finished = Signal(str)  # tự dừng, kèm lý do
+    topic_changed = Signal()  # cửa sổ đã sang video, trang khác: giao diện đưa ngữ cảnh mới
     language_spotted = Signal(str)  # tự nhận ra màn hình là tiếng này: bật lại với nó
 
     def __init__(
@@ -715,6 +717,7 @@ class WindowScanner(QObject):
         self._threads: list[threading.Thread] = []
         self.hwnd = 0
         self.ctx: TranslationContext | None = None
+        self._topic_no = 0  # số lần đổi nội dung: câu gửi đi trước lúc đổi thì không nhớ nữa
         self.recent = RecentPairs()  # câu thoại vừa dịch, gửi kèm để giữ xưng hô (luồng dịch)
         # Ghi vết để tìm lỗi trong game thật, chỉ khi đặt DICHTAT_TRACE (xem app/trace.py)
         self.trace_factory: Callable[[], WindowTrace | None] = WindowTrace.from_env
@@ -826,6 +829,10 @@ class WindowScanner(QObject):
             self.trace.close()
             self.trace = None
 
+    def set_context(self, ctx: TranslationContext) -> None:
+        """Đổi ngữ cảnh khi đang quét, bản dịch đang hiện giữ nguyên."""
+        self.ctx = ctx
+
     def window_rect(self) -> Rect | None:
         with self._lock:
             return self._origin
@@ -928,6 +935,7 @@ class WindowScanner(QObject):
                 pipeline.subtitles = SubtitleLocator()
                 pipeline.clock = self._clock
             api = self._scan_api or self.api
+            topic = TopicWatcher()
             active: bool | None = None
             last_rect: Rect | None = None
             last_full = -math.inf
@@ -946,6 +954,11 @@ class WindowScanner(QObject):
                 if now_active != active:
                     active = now_active
                     self.active_changed.emit(active)
+                if topic.due(t0) and topic.look(self._title(api, hwnd), t0):
+                    log.info("Cửa sổ đã sang nội dung khác: bỏ các câu vừa dịch khỏi ngữ cảnh")
+                    self._topic_no += 1
+                    self.recent.clear()
+                    self.topic_changed.emit()
                 if rect is not None:
                     full = rect != last_rect or t0 - last_full >= self._interval - 0.01
                     if not full and self._quick_once(pipeline, grabber, hwnd, rect, wake):
@@ -971,6 +984,14 @@ class WindowScanner(QObject):
                         res.close()
                     except Exception:  # noqa: BLE001
                         log.exception("Đóng tài nguyên quét lỗi")
+
+    @staticmethod
+    def _title(api: WindowApi, hwnd: int) -> str:
+        try:
+            return api.title(hwnd)
+        except Exception as e:  # noqa: BLE001 - cửa sổ vừa đóng: vòng sau `alive` lo
+            log.debug("Không đọc được tên cửa sổ: %s", e)
+            return ""
 
     def _screen_language(self, lang: str) -> ScreenLanguage | None:
         if self._spotter is None and self._spotter_factory is not None:
@@ -1173,7 +1194,7 @@ class WindowScanner(QObject):
             if stop.is_set():
                 break
             try:
-                timeout = self._translate_step(service, ctx, stop)
+                timeout = self._translate_step(service, self.ctx or ctx, stop)
             except Exception as e:  # noqa: BLE001
                 log.exception("Dịch cả cửa sổ lỗi")
                 self.notice.emit(f"Lỗi dịch: {e}", False)
@@ -1278,7 +1299,7 @@ class WindowScanner(QObject):
         call_ctx = (
             replace(ctx, recent_lines=recent, screen_lines=nearby) if recent or nearby else ctx
         )
-        t0 = time.perf_counter()
+        t0, topic_no = time.perf_counter(), self._topic_no
         try:
             results = service.translate(batch, call_ctx)
         except TranslationError as e:
@@ -1303,7 +1324,7 @@ class WindowScanner(QObject):
         self._solo.difference_update(keys)
         src = {s.region_id: s.text for s in batch}
         for t in results:
-            if t.region_id in src:
+            if t.region_id in src and topic_no == self._topic_no:
                 self.recent.add(src[t.region_id], t.text)
         if chunk is not None:
             return self._finish_chunk(chunk, batch, results, t0, misses, idle)
