@@ -240,7 +240,7 @@ class RegionTracker:
         with self._lock:
             out = []
             for r in self._regions.values():
-                if r.pending_text is None and r.missed_frames <= 0 and not r.fresh:
+                if r.rolling or (r.pending_text is None and r.missed_frames <= 0 and not r.fresh):
                     continue
                 rect = r.rect
                 if r.pending_text is not None and r.pending_rect is not None:
@@ -285,7 +285,7 @@ class RegionTracker:
             changed: list[TextRegion] = []
             matched: set[int] = set()
             removed_now: list[int] = []
-            candidates = list(self._regions.values())
+            candidates = [r for r in self._regions.values() if not r.rolling]
 
             unplaced: list[TextBlock] = []
             paired: list[tuple[TextRegion, TextBlock, Rect]] = []  # kèm khung trước đó
@@ -385,6 +385,25 @@ class RegionTracker:
             return TrackerUpdate(
                 changed=tuple(changed), removed=tuple(removed), seen=tuple(sorted(matched))
             )
+
+    def roll(
+        self, region_id: int | None, rect: Rect, text: str, partial: bool, lang: str | None = None
+    ) -> TextRegion:
+        """Đặt lời mới cho hộp phụ đề chạy chữ (tạo vùng nếu chưa có). Bản dịch của lời trước vẫn
+        hiện tới khi lời mới có bản dịch: lời mới thường là câu đó dài thêm."""
+        with self._lock:
+            region = self._regions.get(region_id) if region_id is not None else None
+            if region is None:
+                region = self._add(TextBlock((), rect, text, lang))
+                region.rolling, region.fresh = True, False
+            else:
+                region.stale_text = region.display_text
+                region.source_text = text
+                region.version += 1
+                region.translated_text = None
+                region.draft = False
+            region.rect, region.partial = rect, partial
+            return region
 
     def _add(self, block: TextBlock) -> TextRegion:
         region = TextRegion(
@@ -612,12 +631,21 @@ class RegionTracker:
         nhóm câu), vẫn không đè bản dịch thật."""
         with self._lock:
             region = self._regions.get(result.region_id)
-            if region is None or region.version != result.version:
+            if region is None:
+                return False
+            if region.rolling and region.shown_version < result.version < region.version:
+                if not region.needs_translation:
+                    return False
+                # Phụ đề chạy chữ: lời đã dài thêm trong lúc dịch, bản dịch này vẫn mới hơn bản
+                # đang hiện. Bỏ nó thì lúc người nói nhanh không câu nào kịp hiện.
+                region.stale_text, region.shown_version = result.text, result.version
+                return True
+            if region.version != result.version:
                 return False
             if draft and not (region.needs_final if refine else region.needs_translation):
                 return False  # đã có bản dịch (thật hoặc nháp) cho chữ này
             region.translated_text = result.text
-            region.translated_version = result.version
+            region.translated_version = region.shown_version = result.version
             region.draft = draft
             region.stale_text = None
             if not draft:

@@ -41,6 +41,7 @@ from dichtat.core.presence import (
     ink_verdict,
     worth_tracking,
 )
+from dichtat.core.rolling import RollingCaptions
 from dichtat.core.scroll import STEP as SCROLL_STEP
 from dichtat.core.scroll import estimate_scroll, gray_small
 from dichtat.core.service import TranslationService
@@ -255,6 +256,9 @@ class ScreenPipeline:
         # "Chỉ dịch phụ đề" (game, video): tự tìm vùng phụ đề, chỉ theo dõi chữ trong vùng đó.
         self.subtitles: SubtitleLocator | None = None
         self.clock: Callable[[], float] = time.monotonic
+        # Phụ đề chạy chữ (video có phụ đề tự tạo): cả hộp là một vùng, dịch theo câu.
+        self.rolling = RollingCaptions()
+        self._rolling_id: int | None = None
 
     def reset(self) -> list[int]:
         """Quên khung trước và mọi vùng (khi đổi cửa sổ hoặc tắt chế độ)."""
@@ -271,6 +275,8 @@ class ScreenPipeline:
         self._comic_dirty = True
         self._leading = LeadingMemory()
         self.last_moved = []
+        self.rolling.reset()
+        self._rolling_id = None
         return self.tracker.clear()
 
     def _follow_scroll(self, frame: np.ndarray, origin: Rect) -> list[int]:
@@ -304,6 +310,8 @@ class ScreenPipeline:
         doubt: set[int] = set()
         frame_rect = Rect(0, 0, w, h)
         for region in self.tracker.regions():
+            if region.rolling:
+                continue  # hộp phụ đề của video tự tìm lại chỗ của nó (core/rolling.py)
             old = self._sigs.get(region.region_id)
             local = region.rect.offset(-origin.x, -origin.y)
             if old is None:
@@ -566,7 +574,7 @@ class ScreenPipeline:
         gone = []
         reread = []
         for r in self.tracker.regions():
-            if check(r) is Presence.GONE:
+            if not r.rolling and check(r) is Presence.GONE:
                 gone.append(r.region_id)
                 reread.append(r.rect.offset(-origin.x, -origin.y))
         removed = self.tracker.remove(gone)
@@ -606,6 +614,9 @@ class ScreenPipeline:
         for rect in self.tracker.pending_rects():
             if (part := _padded(rect.offset(-origin.x, -origin.y), w, h)) is not None:
                 areas.append(part)
+        if (spot := self.rolling.pending()) is not None:
+            if (part := _padded(spot.offset(-origin.x, -origin.y), w, h)) is not None:
+                areas.append(part)
         areas.extend(self._ink_changed(frame, origin, areas))
         subs = self.subtitles
         if subs is not None:  # chỉ đọc phần dưới khung hình, nơi tìm phụ đề
@@ -628,6 +639,9 @@ class ScreenPipeline:
                 lines.append(OcrLine(line.text, screen_rect, line.confidence, line.lang))
         t2 = time.perf_counter()
 
+        screen = [a.offset(origin.x, origin.y) for a in areas]
+        lines, rolled, over = self._follow_captions(lines, screen)
+        hidden_gone += over
         lines = [ln for ln in lines if worth_tracking(ln.text, self._ocr_lang)]
         lines = self._drop_faded(lines, frame, origin)
         if subs is not None:
@@ -655,7 +669,7 @@ class ScreenPipeline:
         update = self.tracker.update(
             blocks, scanned_areas=screen_areas, presence=presence, doubtful=self._take_doubt()
         )
-        segments = self._after_update(update, frame, origin)
+        segments = rolled + self._after_update(update, frame, origin)
         t3 = time.perf_counter()
         return ScanResult(
             segments,
@@ -663,6 +677,39 @@ class ScreenPipeline:
             areas,
             {"diff": (t1 - t0) * 1000, "ocr": (t2 - t1) * 1000, "track": (t3 - t2) * 1000},
         )
+
+    def _follow_captions(
+        self, lines: list[OcrLine], areas: Sequence[Rect]
+    ) -> tuple[list[OcrLine], list[Segment], list[int]]:
+        """Phụ đề chạy chữ: lấy các dòng của nó ra khỏi cách theo dõi thường, đặt câu đang nói vào
+        vùng riêng. Trả về (dòng còn lại, đoạn cần dịch, id vùng đã bỏ)."""
+        known = [r.rect for r in self.tracker.regions() if not r.rolling]
+        found = self.rolling.scan(lines, areas, self.clock(), known)
+        gone: list[int] = []
+        if found.started and found.area is not None:
+            spot = found.area
+            gone = [
+                r.region_id
+                for r in self.tracker.regions()
+                if not r.rolling and r.rect.intersection(spot) is not None
+            ]
+        if found.gone and self._rolling_id is not None:
+            gone.append(self._rolling_id)
+            self._rolling_id = None
+        removed = self.tracker.remove(gone)
+        self._forget(removed)
+        segments: list[Segment] = []
+        if found.unit is not None and found.area is not None:
+            region = self.tracker.roll(
+                self._rolling_id, found.area, found.unit.text, found.unit.partial, self._ocr_lang
+            )
+            self._rolling_id = region.region_id
+            segments = [Segment(region.region_id, region.version, region.source_text, region.kind)]
+        elif self._rolling_id is not None and found.area is not None:
+            region = self.tracker.get(self._rolling_id)
+            if region is not None:
+                region.rect = found.area
+        return found.rest, segments, removed
 
     def _ink_changed(self, frame: np.ndarray, origin: Rect, areas: Sequence[Rect]) -> list[Rect]:
         """Chỗ các vùng chữ đã biết nằm ngoài `areas` mà nét chữ đã khác hẳn: phải đọc lại.
@@ -676,7 +723,7 @@ class ScreenPipeline:
         out = []
         for region in self.tracker.regions():
             local = region.rect.offset(-origin.x, -origin.y)
-            if any(a.intersection(local) is not None for a in areas):
+            if region.rolling or any(a.intersection(local) is not None for a in areas):
                 continue
             if check(region) is Presence.GONE and (part := _padded(local, w, h)) is not None:
                 out.append(part)

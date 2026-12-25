@@ -1,0 +1,292 @@
+"""Phụ đề chạy chữ kiểu YouTube (core/rolling.py)."""
+
+from __future__ import annotations
+
+from dichtat.core.models import OcrLine, Rect, TextBlock, Translation
+from dichtat.core.pipeline import ScreenPipeline
+from dichtat.core.rolling import CaptionStream, RollingCaptions, Step, join_tokens, tokens
+from dichtat.core.tracker import RegionTracker
+from tests.conftest import FakeOcr, blank, paint
+
+X, Y, H, STEP = 480, 780, 30, 44
+SPEECH = (
+    "Today I want to show you a small village in the mountains. Very few people live here now. "
+    "Most of the young families moved to the city years ago, but the old houses are still standing."
+)
+
+
+def rows_at(speech: str, count: int, width: int = 34) -> list[str]:
+    """Hai dòng cuối của phụ đề khi đã hiện `count` từ."""
+    rows: list[str] = []
+    for word in speech.split()[:count]:
+        if rows and len(rows[-1]) + 1 + len(word) <= width:
+            rows[-1] += " " + word
+        else:
+            rows.append(word)
+    return rows[-2:]
+
+
+def lines(rows: list[str], y: int = Y, x: int = X) -> list[OcrLine]:
+    return [OcrLine(text, Rect(x, y + STEP * i, 16 * len(text), H)) for i, text in enumerate(rows)]
+
+
+def play(caps: RollingCaptions, speech: str, start: float = 0.0, y: int = Y) -> list:
+    """Cho phụ đề chạy hết lời, mỗi lần quét 0,5 s thêm một từ rưỡi. Trả về các kết quả quét."""
+    out = []
+    total = len(speech.split())
+    for k in range(int(total / 1.5) + 6):
+        shown = lines(rows_at(speech, min(total, 1 + int(k * 1.5))), y)
+        out.append(caps.scan(shown, [Rect(0, 0, 1600, 900)], start + k * 0.5))
+    return out
+
+
+def test_tokens_split_chinese_by_character():
+    assert tokens("我奶奶 cooked 饭。") == ["我", "奶", "奶", "cooked", "饭", "。"]
+    assert join_tokens(["我", "奶", "奶", "cooked", "饭", "。"]) == "我奶奶cooked饭。"
+    assert join_tokens(["so", "we", "go"]) == "so we go"
+
+
+def test_whole_sentences_come_out_of_a_rolling_caption():
+    caps = RollingCaptions()
+    scans = play(caps, SPEECH)
+    whole = [s.unit.text for s in scans if s.unit is not None and not s.unit.partial]
+    assert whole == [
+        "Today I want to show you a small village in the mountains.",
+        "Very few people live here now.",
+        "Most of the young families moved to the city years ago, but the old houses are still "
+        "standing.",
+    ]
+    assert sum(s.started for s in scans) == 1
+    started = next(i for i, s in enumerate(scans) if s.started)
+    assert all(not s.rest for s in scans[started:])  # không dòng nào lọt sang cách theo dõi thường
+    # Nói xong, đã đưa ra hết: không bắt đọc lại mãi khi ảnh đứng yên.
+    assert caps.pending() is None
+
+
+def test_unpunctuated_speech_is_cut_at_line_ends():
+    speech = SPEECH.lower().replace(".", "").replace(",", "")
+    whole = [s.unit.text for s in play(RollingCaptions(), speech) if s.unit and not s.unit.partial]
+    assert len(whole) >= 2
+    assert " ".join(whole) == speech  # không mất, không lặp từ nào
+    assert all(len(w.split()) <= 16 for w in whole)
+
+
+def test_misread_words_do_not_break_the_stream():
+    stream = CaptionStream()
+    stream.feed(["people live here now. Most of the", "young families moved"], 0.0)
+    step = stream.feed(["people live hcre now. Mosr of the", "yonng families moved to the"], 0.5)
+    assert step is Step.MORE
+    assert stream.words[-5:] == ["young", "families", "moved", "to", "the"]
+    # Từ cuối đọc dở thì được thay, không thành hai từ.
+    stream.feed(["young families moved to the", "ci"], 1.0)
+    stream.feed(["young families moved to the", "city years"], 1.5)
+    assert stream.words[-3:] == ["the", "city", "years"]
+
+
+def test_caption_box_that_jumps_up_is_still_followed():
+    caps = RollingCaptions()
+    words = SPEECH.split()
+    for k in range(1, 20):
+        caps.scan(lines(rows_at(SPEECH, k)), [Rect(0, 0, 1600, 900)], k * 0.4)
+    assert caps.shown
+    found = caps.scan(lines(rows_at(SPEECH, 21), Y - 60), [Rect(0, 0, 1600, 900)], 8.0)
+    assert found.area is not None and found.area.y == Y - 60 and not found.rest
+    assert len(words) > 21
+
+
+def test_caption_gone_after_two_empty_reads():
+    caps = RollingCaptions()
+    play(caps, SPEECH)
+    everywhere = [Rect(0, 0, 1600, 900)]
+    first = caps.scan([], everywhere, 60.0)
+    assert not first.gone and caps.pending() is not None  # đọc sót một lần: chờ đọc lại
+    assert caps.scan([], everywhere, 60.5).gone
+    assert caps.pending() is None
+    # Cảnh khác có chữ khác nằm đúng chỗ đó: bỏ luôn.
+    caps = RollingCaptions()
+    play(caps, SPEECH)
+    menu = [OcrLine("Settings", Rect(700, Y + 4, 400, 60))]
+    found = caps.scan(menu, everywhere, 60.0)
+    assert found.gone and found.rest == menu
+
+
+def test_other_moving_text_is_not_a_rolling_caption():
+    everywhere = [Rect(0, 0, 1600, 900)]
+    # Danh sách nhặt đồ: dòng mới đẩy dòng cũ lên, không dòng nào dài dần.
+    caps = RollingCaptions()
+    items = ["Obtained Healing Herb", "Obtained Rusty Key", "Obtained Silver Coin", "Level Up Now"]
+    for k in range(12):
+        shown = items[max(0, k // 3 - 1) : k // 3 + 1]
+        assert caps.scan(lines(shown), everywhere, k * 0.5).area is None
+    # Khung thoại chạy từng chữ, đầy khung thì sang trang mới: không dòng nào nhảy lên.
+    caps = RollingCaptions()
+    pages = [SPEECH, "Let's go inside and look at the kitchen. You can still see the smoke."]
+    t = 0.0
+    for page in pages:
+        for count in range(1, len(page.split()) + 1):
+            rows, words = [], page.split()[:count]
+            for word in words:
+                if rows and len(rows[-1]) + len(word) < 60:
+                    rows[-1] += " " + word
+                else:
+                    rows.append(word)
+            t += 0.3
+            assert caps.scan(lines(rows), everywhere, t).area is None
+
+
+def test_ordinary_subtitles_after_rolling_ones_leave_the_mode():
+    caps = RollingCaptions()
+    play(caps, SPEECH)
+    others = [
+        "Do you hear that sound?",
+        "There is a door behind it.",
+        "Stay close to me, please.",
+        "They are coming from above!",
+    ]
+    results = []
+    for k, text in enumerate(others):
+        for n in range(3):
+            t = 100.0 + 3 * k + n
+            results.append(caps.scan(lines([text]), [Rect(0, 0, 1600, 900)], t))
+    assert results[0].rest or results[0].unit is not None or results[1].unit is not None
+    assert caps.area is None  # vài câu thay hẳn nhau: trở lại cách theo dõi thường
+
+
+def test_tracker_keeps_old_line_until_new_translation():
+    tracker = RegionTracker()
+    box = Rect(X, Y, 500, 74)
+    region = tracker.roll(None, box, "Most of the young families", True)
+    rid = region.region_id
+    assert tracker.accept(Translation(rid, 1, "Phần lớn gia đình trẻ"))
+    tracker.roll(rid, box, "Most of the young families moved to the city", True)
+    tracker.roll(rid, box, "Most of the young families moved to the city years ago.", False)
+    assert region.version == 3 and region.display_text == "Phần lớn gia đình trẻ"
+    # Bản dịch của phần câu trước tới muộn vẫn mới hơn bản đang hiện.
+    assert tracker.accept(Translation(rid, 2, "Phần lớn gia đình trẻ đã lên thành phố"))
+    assert region.display_text == "Phần lớn gia đình trẻ đã lên thành phố"
+    assert region.needs_translation
+    assert not tracker.accept(Translation(rid, 1, "cũ"))
+    assert tracker.accept(Translation(rid, 3, "Phần lớn gia đình trẻ đã lên thành phố từ lâu."))
+    assert not tracker.accept(Translation(rid, 2, "cũ"))
+    # Chữ khác trên màn hình không ghép vào vùng này, quét không thấy cũng không xoá nó.
+    tracker.update([], scanned_areas=None)
+    tracker.update([], scanned_areas=None)
+    tracker.update([], scanned_areas=None)
+    assert tracker.get(rid) is region
+
+
+def test_pipeline_shows_one_region_for_the_caption_box():
+    """Cả hộp phụ đề là một vùng; kiểm tra nhanh giữa hai lần quét không xoá nó vì chữ đổi."""
+    w, h = 1200, 900
+    origin = Rect(0, 0, w, h)
+    ocr = FakeOcr([])
+    pipe = ScreenPipeline(ocr, None)
+    now = [0.0]
+    pipe.clock = lambda: now[0]
+    shown = set()
+    for k in range(1, len(SPEECH.split()) + 1):
+        now[0] = k * 0.4
+        rows = lines(rows_at(SPEECH, k), x=100)
+        ocr.lines = [(ln.text, ln.rect) for ln in rows]
+        frame = blank(h, w)
+        for ln in rows:
+            paint(frame, ln.rect, 120 + 5 * (k % 9))
+        ocr.frame = frame
+        pipe.scan(frame, origin)
+        assert pipe.rolling.area is None or not pipe.quick_check(frame, origin)
+        if pipe.rolling.area is not None:
+            regions = pipe.tracker.regions()
+            assert all(r.rolling for r in regions) and len(regions) <= 1
+            shown |= {r.source_text for r in regions}
+    assert "Very few people live here now." in shown
+    # Phụ đề tắt: bản dịch biến mất sau hai lần đọc, kể cả khi màn hình đứng yên.
+    ocr.lines = []
+    ocr.frame = blank(h, w)
+    for _ in range(2):
+        now[0] += 0.5
+        pipe.scan(ocr.frame, origin)
+    assert pipe.tracker.regions() == []
+
+
+def test_half_sentences_wait_when_model_calls_are_rare():
+    from dichtat.app.window_mode import WindowScanner
+
+    scanner = WindowScanner(lambda _: None, lambda _: None, lambda: None, min_call_s=4.0)
+    region = scanner._tracker.roll(None, Rect(X, Y, 500, 74), "Most of the young families", True)
+    assert scanner._ready_segments(10.0)[1] == set()  # Gemini 4 s một lượt: đợi hết câu
+    scanner.gate.min_interval_s = 0.5
+    assert scanner._ready_segments(10.0)[1] == {(region.region_id, 1)}
+    scanner._drafting = True  # nửa câu đã có bản nháp
+    assert scanner._ready_segments(10.0)[1] == set()
+    scanner._tracker.roll(region.region_id, region.rect, "Most of the young families left.", False)
+    assert scanner._ready_segments(10.0)[1] == {(region.region_id, 2)}
+
+
+def test_answer_written_out_on_a_page_is_not_a_caption():
+    """Trang web viết dần câu trả lời rồi tự cuộn: dòng cuối cũng dài từng từ và nhảy lên, nhưng
+    nằm dưới cả đoạn dài."""
+    caps = RollingCaptions()
+    everywhere = [Rect(0, 0, 1600, 900)]
+    words = (SPEECH + " " + SPEECH).split()
+    for k in range(30, len(words) + 1):
+        rows: list[str] = []
+        for word in words[:k]:
+            if rows and len(rows[-1]) + 1 + len(word) <= 34:
+                rows[-1] += " " + word
+            else:
+                rows.append(word)
+        shown = lines(rows[-6:], Y - 5 * STEP)
+        assert caps.scan(shown[-2:], everywhere, k * 0.4, [shown[0].rect.union(shown[3].rect)])
+        assert caps.area is None
+
+
+def test_caption_in_a_browser_page_is_translated_while_the_page_moves():
+    """Đọc trang: model chính đợi trang đứng yên, phụ đề của video trong trang thì không."""
+    from dichtat.app.window_mode import WindowScanner
+
+    scanner = WindowScanner(lambda _: None, lambda _: None, lambda: None, min_call_s=0.0)
+    scanner.follow_scroll = True
+    other = scanner._tracker.update(
+        [TextBlock((), Rect(100, 100, 600, 30), "A comment under the video")]
+    ).changed[0]
+    region = scanner._tracker.roll(None, Rect(X, Y, 500, 74), "They left years ago.", False)
+    segments, _, _ = scanner._ready_segments(10.0)
+    assert [s.region_id for s in segments] == [region.region_id, other.region_id]
+    assert scanner._is_caption(segments[0]) and not scanner._is_caption(segments[1])
+    assert [s.region_id for s in scanner._draft_candidates()][0] == region.region_id
+
+
+def test_paused_caption_left_on_screen_for_long_still_goes_when_it_changes():
+    w, h = 1200, 900
+    origin = Rect(0, 0, w, h)
+    ocr = FakeOcr([])
+    pipe = ScreenPipeline(ocr, None)
+    now = [0.0]
+    pipe.clock = lambda: now[0]
+    for k in range(1, len(SPEECH.split()) + 1):
+        now[0] = k * 0.4
+        rows = lines(rows_at(SPEECH, k), x=100)
+        ocr.lines = [(ln.text, ln.rect) for ln in rows]
+        frame = blank(h, w)
+        for ln in rows:
+            paint(frame, ln.rect, 120 + 5 * (k % 9))
+        ocr.frame = frame
+        pipe.scan(frame, origin)
+    assert any(r.rolling for r in pipe.tracker.regions())
+    caption_frame = frame
+    # Video dừng 2 phút: khung hình đứng yên. Rồi chỉ góc trên đổi (thông báo hiện ra).
+    now[0] += 120
+    note = caption_frame.copy()
+    paint(note, Rect(50, 50, 300, 30), 200)
+    ocr.lines = ocr.lines + [("New message", Rect(50, 50, 300, 30))]
+    ocr.frame = note
+    pipe.scan(note, origin)
+    # Người dùng đóng video: chỗ phụ đề trống hẳn.
+    empty = blank(h, w)
+    paint(empty, Rect(50, 50, 300, 30), 200)
+    ocr.lines = [("New message", Rect(50, 50, 300, 30))]
+    ocr.frame = empty
+    for _ in range(3):
+        now[0] += 0.5
+        pipe.scan(empty, origin)
+    assert not any(r.rolling for r in pipe.tracker.regions())

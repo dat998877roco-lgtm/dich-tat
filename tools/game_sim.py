@@ -87,10 +87,14 @@ PHASES_PLAY = [
     ("đánh nhau", 24.0, 36.0),
     ("đi tiếp", 36.0, 48.0),
 ]
+# Cảnh "captions": video có phụ đề chạy chữ kiểu YouTube: hộp đen hai dòng, từng từ hiện thêm ở dòng
+# dưới, đầy dòng thì dòng dưới nhảy lên trên và dòng mới bắt đầu.
+PHASES_CAPTIONS = [("nói liền", 0.0, 24.0), ("ngừng", 24.0, 30.0), ("nói tiếp", 30.0, 52.0)]
 SCENES = {
     "menu": (DURATION, PHASES_MENU),
     "tabs": (44.0, PHASES_TABS),
     "play": (48.0, PHASES_PLAY),
+    "captions": (52.0, PHASES_CAPTIONS),
 }
 PHASES = PHASES_MENU  # pha của cảnh đang đo (run đặt lại theo truth.json)
 
@@ -129,6 +133,23 @@ PICKUPS = (  # (lúc hiện, chữ), mỗi dòng ở lại 4 giây, dòng mới 
     (39.0, "Obtained Ancient Map"),
 )
 QUEST = ("Main Quest", "Find the hidden passage")
+KEY = "Open Door"
+SPEECH = (  # (bắt đầu nói, lời), khoảng 2,6 từ mỗi giây
+    (
+        1.0,
+        "Today I want to show you a small village in the mountains. Very few people live here now. "
+        "Most of the young families moved to the city years ago, but the old houses are still "
+        "standing. This one was built more than two hundred years ago by a man who sold salt.",
+    ),
+    (
+        30.5,
+        "Let's go inside and look at the kitchen. You can still see the smoke on the walls. "
+        "My grandmother cooked rice over a fire like this every single morning, and she never "
+        "complained about it.",
+    ),
+)
+SPEECH_WPS = 2.6
+CAPTION_CHARS = 34  # số ký tự một dòng phụ đề chạy chữ
 
 _FONT_DIR = Path("/usr/share/fonts/truetype")
 BOLD = [
@@ -657,7 +678,7 @@ class Scenes:
             )
         if 17.5 <= t < 24.0:
             c.draw.rounded_rectangle([700, 560, 900, 610], 8, fill=(*black, 170))
-            c.text("play.key", "Open Door", (800, 585), self.f["body"], white, anchor="mm")
+            c.text("play.key", KEY, (800, 585), self.f["body"], white, anchor="mm")
         if shake:  # số sát thương bay lên
             for k in range(3):
                 p = (t * 1.3 + k / 3) % 1.0
@@ -677,6 +698,21 @@ class Scenes:
                         anchor="mm",
                         outline=2,
                     )
+        return c
+
+    def captions(self, t: float) -> Canvas:
+        from PIL import Image
+
+        if self._world is None:
+            self._world = self.world()
+        x = round(t * 25)
+        c = Canvas(Image.fromarray(self._world[60 : 60 + H, x : x + W]))
+        lines = caption_lines(t)[-2:]
+        for i, (key, text) in enumerate(lines):
+            y = 780 + 44 * (i + 2 - len(lines))
+            w = round(c.draw.textlength(text, font=self.f["button"]))
+            c.draw.rectangle([470, y - 6, 470 + w + 24, y + 38], fill=(12, 12, 12))
+            c.text(key, text, (482, y), self.f["button"], (255, 255, 255))
         return c
 
     # ----- cả kịch bản -----
@@ -727,12 +763,35 @@ class Scenes:
         return self.deck(t)
 
 
+def caption_lines(t: float) -> list[tuple[str, str]]:
+    """Các dòng phụ đề chạy chữ đã hiện tới lúc t (khoá, chữ); im lặng 3 giây thì tắt."""
+    out: list[tuple[str, str]] = []
+    for n, (start, speech) in enumerate(SPEECH):
+        words = speech.split()
+        shown = int((t - start) * SPEECH_WPS)
+        if t < start or t > start + len(words) / SPEECH_WPS + 3.0:
+            continue
+        lines: list[str] = []
+        for word in words[: shown + 1]:
+            if lines and len(lines[-1]) + 1 + len(word) <= CAPTION_CHARS:
+                lines[-1] += " " + word
+            else:
+                lines.append(word)
+        out = [(f"cap.{n}.{i}", line) for i, line in enumerate(lines)]
+    return out
+
+
 def make(args: argparse.Namespace) -> int:
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     scenes = Scenes(args.seed)
     duration, phases = SCENES[args.scene]
-    draw = {"menu": scenes.frame, "tabs": scenes.tabs_frame, "play": scenes.play}[args.scene]
+    draw = {
+        "menu": scenes.frame,
+        "tabs": scenes.tabs_frame,
+        "play": scenes.play,
+        "captions": scenes.captions,
+    }[args.scene]
     n = round(duration * FPS)
     events = [{"t": T0, "ev": "start", "pid": 0}]
     frames = []
@@ -889,6 +948,7 @@ class GameSim:
         self.pipeline = ScreenPipeline(
             AdaptiveOcr(engine), tracker=self.scanner._tracker, ocr_lang="en"
         )
+        self.pipeline.clock = lambda: self.now
         self.wake = threading.Event()
         self.last_rect = None
         self.last_full = -1e9
@@ -953,6 +1013,7 @@ class GameSim:
             job, self.draft_job = self.draft_job, None
             found = [Translation(s.region_id, s.version, f"[vi] {s.text}") for s in job.batch]
             self.drafts += len(sc.draft_apply(job, found, 0.0))
+            sc._drafting = True
         if self.draft_job is None and (job := sc.draft_pick()) is not None:
             chars = sum(len(s.text) for s in job.batch)
             self.draft_job = job

@@ -1,0 +1,451 @@
+"""Phụ đề chạy chữ (YouTube tự tạo, phát trực tiếp): dịch theo câu, không theo dòng.
+
+Phụ đề kiểu này hiện từng từ ở dòng dưới; đầy dòng thì dòng dưới nhảy lên trên và dòng mới bắt đầu.
+Theo dõi từng dòng như chữ game thì dòng dưới lúc nào cũng "đang hiện dần" nên không được dịch, dòng
+trên vừa dịch xong thì đã trôi mất: cảnh giả "captions" (tools/game_sim.py) 25/12, bản dịch chỉ loé
+lên nửa giây. Ở đây các lần đọc được nối thành một chuỗi từ, cắt thành câu, và cả hộp phụ đề là một
+vùng chữ duy nhất mang câu đang nói.
+
+Ý tưởng nối các lần đọc thành một chuỗi từ (so khớp đuôi, từ cuối đọc dở thì thay) lấy từ SubLens
+(github.com/bnsware/SubLens, lớp Roller trong sublens/pipeline.py, giấy phép MIT, Copyright (c) 2026
+bnsware), viết lại và thêm: tự nhận ra phụ đề chạy chữ, hiện dần theo dòng, tiếng Trung và Nhật.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import Enum
+
+from dichtat.core.models import OcrLine, Rect
+
+QUIET_S = 0.8  # không có từ mới trong chừng này giây: phần đang có coi như nói xong
+HOLD_S = 1.0  # câu đã trọn được hiện ít nhất chừng này giây trước khi sang câu sau
+MIN_UNIT = 4.0  # câu ngắn hơn chừng này từ thì gộp với câu sau
+MAX_UNIT = 16.0  # lời không có dấu câu: dài tới chừng này từ thì ngắt ở cuối dòng
+CJK_WEIGHT = 0.45  # một chữ Hán, kana tính bằng chừng này từ
+MEMORY_WORDS = 80  # số từ cuối dùng để so khớp với lần đọc mới
+MATCH_SHARE = 0.3  # lần đọc mới phải trùng ít nhất chừng này phần với chuỗi từ đã có
+PART_MIN = 3.0  # câu dở chỉ hiện thêm khi có thêm chừng này từ (bản dịch không đổi liên tục)
+SAME_WORD = 0.7  # OCR đọc lệch vài chữ cái: giống từ đã có từ mức này là cùng từ
+SAME_ROW = 0.85  # tương tự, cho cả dòng (bỏ dấu cách: OCR hay dính hai từ)
+CLAUSE_MIN = 5.0  # dấu phẩy sau chừng này từ (kể từ phần đã hiện) cũng là chỗ hiện thêm
+
+DETECT_S = 8.0  # hai lần dài thêm và một lần nhảy dòng phải thấy trong khoảng này
+DETECT_GROWTHS = 2
+ROW_MEMORY_S = 4.0
+FORGET_S = 90.0  # không thấy phụ đề lâu hơn chừng này thì quên chỗ của nó
+GONE_MISSES = 2  # số lần đọc liền không thấy phụ đề thì bỏ bản dịch
+# Chữ thay cả câu chừng này lần liền, không dài dần: phụ đề thường, thôi theo kiểu này.
+MAX_RESETS = 3
+MAX_ROWS = 3
+SHIFT_ROWS = 5  # hộp phụ đề có thể nhảy đi chừng này dòng mà vẫn là nó
+
+_CJK = "\u3005\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
+_CJK_PUNCT = "\u3001\u3002\uff01\uff1f\uff0c"
+_TOKEN = re.compile(f"[{_CJK}{_CJK_PUNCT}]|[^\\s{_CJK}{_CJK_PUNCT}]+")
+_IS_CJK = re.compile(f"[{_CJK}{_CJK_PUNCT}]")
+_SENTENCE_END = re.compile(r"(?:[.!?\u2026]+[\"'\u201d\u2019)\]]*|[\u3002\uff01\uff1f])$")
+_CLAUSE_END = re.compile(r"[,;:\u3001\uff0c]$")
+_NOT_WORD = re.compile(r"[\W_]+")
+
+
+def tokens(text: str) -> list[str]:
+    """Cắt chữ thành từ; tiếng Trung, Nhật thành từng chữ."""
+    return _TOKEN.findall(text)
+
+
+def join_tokens(words: Sequence[str]) -> str:
+    out = ""
+    for word in words:
+        gap = out and not (_IS_CJK.match(word) or _IS_CJK.match(out[-1]))
+        out += (" " if gap else "") + word
+    return out
+
+
+def _fold(word: str) -> str:
+    return _NOT_WORD.sub("", word.lower()) or word
+
+
+def _same_words(new: list[str], old: list[str]) -> list[str]:
+    """`new` với các từ đọc lệch đổi về từ giống nó trong `old`, để so khớp hai lần đọc."""
+    known = set(old)
+    out = []
+    for word in new:
+        if word not in known and len(word) >= 3:
+            near = difflib.get_close_matches(word, known, n=1, cutoff=SAME_WORD)
+            word = near[0] if near else word
+        out.append(word)
+    return out
+
+
+def _continues(old: str, new: str) -> bool:
+    """`new` là `old` hoặc `old` dài thêm (từ cuối của `old` có thể đọc dở), cho phép đọc lệch."""
+    a = "".join(_fold(t) for t in tokens(old)[:-1])
+    b = "".join(_fold(t) for t in tokens(new))[: len(a)]
+    if len(b) < len(a):
+        return False
+    return a == b or difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= SAME_ROW
+
+
+def _weight(words: Sequence[str]) -> float:
+    return sum(CJK_WEIGHT if _IS_CJK.match(w) else 1.0 for w in words)
+
+
+class Step(Enum):
+    """Lần đọc mới so với chuỗi từ đã có."""
+
+    MORE = "more"  # nói tiếp
+    SAME = "same"
+    OTHER = "other"  # lời khác hẳn: chuỗi bắt đầu lại
+
+
+@dataclass(frozen=True, slots=True)
+class Unit:
+    """Phần lời đang hiện trong hộp phụ đề."""
+
+    text: str
+    partial: bool  # câu còn đang nói tiếp
+
+
+class CaptionStream:
+    """Nối các lần đọc hộp phụ đề thành một chuỗi từ và chọn phần cần dịch lúc này."""
+
+    def __init__(self) -> None:
+        self.words: list[str] = []
+        self._ends: set[int] = set()  # số từ tính tới cuối mỗi dòng đã đầy
+        self._start = 0  # từ đầu tiên của câu đang hiện
+        self._sent = 0  # đã đưa ra tới từ này
+        self._sent_partial = True
+        self._sent_at = float("-inf")
+        self._last_new = float("-inf")
+
+    def matches(self, rows: Sequence[str]) -> bool:
+        return self._align([t for row in rows for t in tokens(row)]) is not None
+
+    def _align(self, new: list[str]) -> tuple[int, int, int] | None:
+        """(vị trí của new[0] trong chuỗi, số từ cũ còn đúng, số từ của new đã có); None: không
+        phải phần nối tiếp của chuỗi."""
+        if not self.words or not new:
+            return None
+        base = max(0, len(self.words) - MEMORY_WORDS)
+        old = [_fold(w) for w in self.words[base:]]
+        cur = _same_words([_fold(w) for w in new], old)
+        found = difflib.SequenceMatcher(None, old, cur, autojunk=False).get_matching_blocks()[:-1]
+        same = sum(b.size for b in found)
+        if not found or same < min(len(cur), max(2, MATCH_SHARE * len(cur))):
+            return None
+        last = found[-1]
+        if last.a + last.size < len(old) - 3:  # đuôi chuỗi không có trong lần đọc mới
+            return None
+        return base + last.a - last.b, base + last.a + last.size, last.b + last.size
+
+    def feed(self, rows: Sequence[str], now: float) -> Step:
+        """Các dòng đang hiện, từ trên xuống."""
+        new: list[str] = []
+        breaks: list[int] = []
+        for row in rows:
+            new += tokens(row)
+            breaks.append(len(new))
+        if not new:
+            return Step.SAME
+        found = self._align(new)
+        if found is None:
+            fresh = not self.words
+            self.words, self._ends = new, set(breaks[:-1])
+            self._start = self._sent = 0
+            self._sent_partial, self._last_new = True, now
+            return Step.MORE if fresh else Step.OTHER
+        offset, kept, used = found
+        if used < len(new):  # từ mới, hoặc từ cuối lần trước đọc dở nay đọc đủ
+            self.words[kept:] = new[used:]
+            self._sent = min(self._sent, len(self.words))
+            self._last_new = now
+        self._ends = {e for e in self._ends if e <= len(self.words)}
+        self._ends |= {offset + b for b in breaks[:-1] if offset + b > 0}
+        return Step.MORE if used < len(new) else Step.SAME
+
+    @property
+    def waiting(self) -> bool:
+        """Còn từ chưa đưa ra (phải đọc lại hộp phụ đề dù ảnh không đổi)."""
+        return self._sent < len(self.words) or self._sent_partial
+
+    def unit(self, now: float) -> Unit | None:
+        """Phần lời mới cần dịch, None nếu chưa có gì mới."""
+        words = self.words
+        if not words:
+            return None
+        quiet = now - self._last_new >= QUIET_S
+        stable = self._stable_end(quiet)
+        if self._sent > self._start and not self._sent_partial and stable > self._sent:
+            rest = words[self._sent : stable]
+            closed = self._closes(self._sent)
+            if closed:
+                # Câu đang hiện đã trọn: sang câu sau khi câu sau đủ dài.
+                ready = quiet or _weight(rest) >= MIN_UNIT
+                if not ready or now - self._sent_at < HOLD_S:
+                    return None
+                self._start = self._sent
+        end, partial = self._cut(stable, quiet)
+        if end <= self._start or (end == self._sent and partial == self._sent_partial):
+            return None
+        if end < self._sent:
+            return None
+        if partial and _weight(words[self._sent : end]) < PART_MIN:
+            return None
+        same_text = end == self._sent
+        self._sent, self._sent_partial = end, partial
+        if not same_text:
+            self._sent_at = now
+        self._trim()
+        return Unit(join_tokens(words[self._start : self._sent]), partial)
+
+    def _closes(self, end: int) -> bool:
+        """Câu kết thúc ở từ thứ `end` là hết hẳn, từ sau thuộc câu khác."""
+        unit = self.words[self._start : end]
+        return bool(unit) and (
+            (_SENTENCE_END.search(unit[-1]) is not None and _weight(unit) >= MIN_UNIT)
+            or _weight(unit) >= MAX_UNIT * 0.6
+        )
+
+    def _stable_end(self, quiet: bool) -> int:
+        """Tới từ nào thì chữ đã yên: cuối dòng đã đầy, hết câu, dấu phẩy; từ cuối cùng có thể
+        đang hiện dở nên không tính."""
+        words = self.words
+        if quiet or _SENTENCE_END.search(words[-1]):
+            return len(words)
+        best = max((e for e in self._ends if e < len(words)), default=0)
+        for i in range(len(words) - 2, max(best, self._start) - 1, -1):
+            if _SENTENCE_END.search(words[i]):
+                return i + 1
+            since = max(self._sent, self._start)
+            if _CLAUSE_END.search(words[i]) and _weight(words[since : i + 1]) >= CLAUSE_MIN:
+                return i + 1
+        return best
+
+    def _cut(self, stable: int, quiet: bool) -> tuple[int, bool]:
+        """(cuối phần hiện, câu còn dở) trong khoảng từ đầu câu tới `stable`."""
+        words, start = self.words, self._start
+        for i in range(start, stable):
+            if _SENTENCE_END.search(words[i]) and _weight(words[start : i + 1]) >= MIN_UNIT:
+                return i + 1, False
+        if _weight(words[start:stable]) > MAX_UNIT:
+            fits = [
+                e
+                for e in self._ends
+                if start < e <= stable and MAX_UNIT * 0.6 <= _weight(words[start:e]) <= MAX_UNIT
+            ]
+            if fits:
+                return max(fits), False
+            end = start + 1
+            while end < stable and _weight(words[start : end + 1]) <= MAX_UNIT:
+                end += 1
+            return end, False
+        return stable, not quiet
+
+    def _trim(self) -> None:
+        drop = self._start - MEMORY_WORDS
+        if drop > 0:
+            del self.words[:drop]
+            self._start -= drop
+            self._sent -= drop
+            self._ends = {e - drop for e in self._ends if e > drop}
+
+
+@dataclass(frozen=True, slots=True)
+class CaptionScan:
+    """Kết quả một lần quét: các dòng còn lại cho cách theo dõi thường, và hộp phụ đề."""
+
+    rest: list[OcrLine]
+    area: Rect | None = None  # khung hộp phụ đề, None: không có phụ đề chạy chữ
+    unit: Unit | None = None  # lời mới
+    gone: bool = False  # phụ đề vừa tắt
+    started: bool = False  # vừa nhận ra: bỏ các vùng thường trong khung
+
+
+class RollingCaptions:
+    """Nhận ra phụ đề chạy chữ trong các dòng OCR của cửa sổ và theo dõi nó. Toạ độ màn hình."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.area: Rect | None = None
+        self.shown = False  # đang có phụ đề trên màn hình
+        self._height = 0
+        self._stream = CaptionStream()
+        self._seen_at = float("-inf")
+        self._misses = 0
+        self._resets = 0
+        self._rows: list[tuple[float, OcrLine]] = []
+        self._growths: list[tuple[float, Rect]] = []
+
+    def pending(self) -> Rect | None:
+        """Khung phải đọc lại ở lần quét tới dù ảnh không đổi (chờ câu nói xong, chờ xác nhận
+        phụ đề đã tắt)."""
+        waiting = self.shown and (self._misses > 0 or self._stream.waiting)
+        return self.area if waiting else None
+
+    def scan(
+        self,
+        lines: Sequence[OcrLine],
+        areas: Sequence[Rect],
+        now: float,
+        known: Sequence[Rect] = (),
+    ) -> CaptionScan:
+        """`areas`: các phần màn hình vừa đọc. `known`: khung các vùng chữ khác đang theo dõi."""
+        # Phụ đề còn đang hiện (video dừng lâu) thì không quên: quên lúc này thì vùng của nó không
+        # còn ai bỏ, bản dịch nằm lại khi chỗ đó đã đổi.
+        if self.area is not None and not self.shown and now - self._seen_at > FORGET_S:
+            self.reset()
+        if self.area is None:
+            return self._detect(lines, now, known)
+        if not any(a.intersection(self.area) is not None for a in areas):
+            return CaptionScan(list(lines), self.area)
+        mine = self._members(lines)
+        if self.shown and len(_rows(mine)) < 2:
+            mine = self._shifted(lines, len(mine)) or mine
+        if not mine:
+            return self._missed(lines)
+        ids = {id(ln) for ln in mine}
+        rest = [ln for ln in lines if id(ln) not in ids]
+        rows = _rows(mine)
+        step = self._stream.feed([_row_text(r) for r in rows], now)
+        if step is Step.MORE:
+            self._resets = 0
+        elif step is Step.OTHER:
+            self._resets += 1
+        if self._resets >= MAX_RESETS:
+            self.reset()
+            return CaptionScan(list(lines), gone=True)
+        self._seen_at, self._misses, self.shown = now, 0, True
+        for ln in mine:
+            self.area = self.area.union(ln.rect)
+        return CaptionScan(rest, self.area, self._stream.unit(now))
+
+    def _missed(self, lines: Sequence[OcrLine]) -> CaptionScan:
+        assert self.area is not None
+        if not self.shown:
+            return CaptionScan(list(lines))
+        self._misses += 1
+        # Chữ khác nằm ngay chỗ đó (cảnh đã đổi) thì bỏ luôn, không chờ đọc lại.
+        other = any(ln.rect.intersection(self.area) is not None for ln in lines)
+        if self._misses < GONE_MISSES and not other:
+            return CaptionScan(list(lines), self.area)
+        self.shown, self._misses, self._stream = False, 0, CaptionStream()
+        return CaptionScan(list(lines), gone=True)
+
+    def _fits(self, line: OcrLine) -> bool:
+        # Dòng mới chỉ có một từ toàn chữ thấp ("more", "a man"): khung chữ thấp hơn hẳn dòng đầy.
+        return 0.4 * self._height <= line.rect.h <= 1.6 * self._height
+
+    def _members(self, lines: Sequence[OcrLine]) -> list[OcrLine]:
+        """Các dòng của hộp phụ đề: đúng cỡ chữ, trong khung (dòng dưới có thể vừa thò xuống),
+        và có dòng bắt đầu ở mép trái của khung."""
+        area, h = self.area, self._height
+        assert area is not None
+        found = [
+            ln
+            for ln in lines
+            if self._fits(ln)
+            and area.y - 0.3 * h <= ln.rect.y + ln.rect.h / 2 <= area.bottom + 0.3 * h
+            and area.x - h <= ln.rect.x <= area.right + 2 * h
+        ]
+        if not any(abs(ln.rect.x - area.x) <= h for ln in found) or len(_rows(found)) > MAX_ROWS:
+            return []
+        return found
+
+    def _shifted(self, lines: Sequence[OcrLine], known: int) -> list[OcrLine]:
+        """Hộp phụ đề dời lên hoặc xuống (thanh điều khiển của trình phát hiện ra): cùng mép trái,
+        cùng cỡ chữ, chữ nối tiếp được với lời đang theo. `known`: số dòng đã thấy trong khung
+        cũ (dời ít thì dòng dưới còn chạm khung cũ)."""
+        area, h = self.area, self._height
+        assert area is not None
+        found = [
+            ln
+            for ln in lines
+            if self._fits(ln)
+            and abs(ln.rect.x - area.x) <= h
+            and area.y - SHIFT_ROWS * h <= ln.rect.y <= area.bottom + SHIFT_ROWS * h
+        ]
+        rows = _rows(found)
+        if len(found) <= known or len(rows) > MAX_ROWS:
+            return []
+        if not self._stream.matches([_row_text(r) for r in rows]):
+            return []
+        self.area = Rect(area.x, min(ln.rect.y for ln in found), area.w, area.h)
+        return found
+
+    def _detect(self, lines: Sequence[OcrLine], now: float, known: Sequence[Rect]) -> CaptionScan:
+        """Dòng dài thêm từng từ ít nhất hai lần, rồi chính dòng đó nhảy lên một dòng."""
+        self._growths = [g for g in self._growths if now - g[0] <= DETECT_S]
+        self._rows = [r for r in self._rows if now - r[0] <= ROW_MEMORY_S]
+        before = [ln for _, ln in self._rows]
+        hit: tuple[OcrLine, OcrLine] | None = None
+        for ln in lines:
+            size, h = len(tokens(ln.text)), max(1, ln.rect.h)
+            for _, old in self._rows:
+                was = len(tokens(old.text))
+                if was < 2 or not 0.7 <= old.rect.h / h <= 1.4:
+                    continue
+                if abs(old.rect.x - ln.rect.x) > 0.6 * h or not _continues(old.text, ln.text):
+                    continue
+                rise = old.rect.y - ln.rect.y
+                if abs(rise) <= 0.35 * h:
+                    if size > was and ln.rect.w > old.rect.w + 0.5 * h:
+                        self._growths.append((now, ln.rect))
+                elif 0.7 * h <= rise <= 2.4 * h and size >= was - 1:
+                    grown = sum(
+                        abs(r.y - old.rect.y) <= 0.35 * h and abs(r.x - old.rect.x) <= 0.6 * h
+                        for _, r in self._growths
+                    )
+                    if grown >= DETECT_GROWTHS:
+                        hit = (ln, old)
+        self._rows = [
+            r for r in self._rows if not any(_same_row(r[1].rect, ln.rect) for ln in lines)
+        ] + [(now, ln) for ln in lines]
+        if hit is None or _in_long_text(hit[0].rect, [*known, *(ln.rect for ln in lines)]):
+            return CaptionScan(list(lines))
+        top, bottom = hit
+        self.area, self._height = top.rect.union(bottom.rect), top.rect.h
+        self._seen_at = now
+        self._rows, self._growths = [], []
+        # Dòng vừa trôi khỏi hộp vẫn là đầu câu đang nói: đưa vào chuỗi trước.
+        self._stream.feed([_row_text(r) for r in _rows(self._members(before))], now)
+        found = self.scan(lines, [self.area], now)
+        return CaptionScan(found.rest, found.area, found.unit, found.gone, started=True)
+
+
+def _in_long_text(top: Rect, others: Sequence[Rect]) -> bool:
+    """Dòng `top` nằm trong một đoạn nhiều dòng: trang web đang viết dần ra câu trả lời rồi tự cuộn
+    cũng dài từng từ và nhảy lên, nhưng phía trên nó còn cả đoạn; hộp phụ đề chỉ có hai ba dòng."""
+    above = sum(
+        max(1, round((min(r.bottom, top.y) - r.y) / (1.5 * top.h)))
+        for r in others
+        if abs(r.x - top.x) <= top.h
+        and r.y < top.y - 0.5 * top.h
+        and r.bottom >= top.y - (MAX_ROWS + 1) * 1.5 * top.h
+    )
+    return above >= MAX_ROWS
+
+
+def _same_row(a: Rect, b: Rect) -> bool:
+    return abs(a.y - b.y) <= 0.5 * max(a.h, b.h) and a.x < b.right and b.x < a.right
+
+
+def _rows(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
+    """Gom các mảnh cùng hàng (OCR hay tách một dòng làm đôi), từ trên xuống, trái sang phải."""
+    rows: list[list[OcrLine]] = []
+    for ln in sorted(lines, key=lambda x: x.rect.y + x.rect.h / 2):
+        mid = ln.rect.y + ln.rect.h / 2
+        if rows and mid <= rows[-1][0].rect.y + 0.8 * rows[-1][0].rect.h:
+            rows[-1].append(ln)
+        else:
+            rows.append([ln])
+    return [sorted(r, key=lambda x: x.rect.x) for r in rows]
+
+
+def _row_text(row: Sequence[OcrLine]) -> str:
+    return " ".join(ln.text for ln in row)

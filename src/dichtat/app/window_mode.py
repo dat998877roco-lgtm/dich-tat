@@ -230,6 +230,7 @@ def is_growing(region: TextRegion) -> bool:
     return len(new) > len(old) and new.startswith(old)
 
 
+CAPTION_SPARSE_S = 2.0  # hai lượt gọi model cách nhau từ chừng này: chỉ gửi câu phụ đề đã trọn
 JUNK_LETTERS = 4  # worth_translating: chuỗi có chừng này chữ cái trở xuống mà quá nửa là ký hiệu
 SPEECH_MARKS = frozenset(".…‥・·•!?！？。、，,~〜～ー-—\"'“”‘’「」『』()（）♪")
 
@@ -1144,7 +1145,10 @@ class WindowScanner(QObject):
             quiet = now - self._last_scroll_t
             need = self._reading_idle_needed(now)
             if quiet < need:
-                return max(0.05, need - quiet)
+                # Phụ đề chạy chữ của video trong trang không đợi trang đứng yên.
+                misses = [s for s in misses if self._is_caption(s)]
+                if not misses:
+                    return max(0.05, need - quiet)
         wait = self.gate.wait_time(self._clock())
         if wait > 0:
             return min(1.0, wait)
@@ -1382,6 +1386,7 @@ class WindowScanner(QObject):
         kèm thời điểm đoạn kế tiếp sẽ đứng yên đủ lâu."""
         out: list[Segment] = []
         order: dict[int, tuple[int, int]] = {}
+        captions: set[int] = set()
         settled: set[tuple[int, int]] = set()
         next_due: float | None = None
         with self._lock:
@@ -1398,6 +1403,16 @@ class WindowScanner(QObject):
                 continue
             out.append(Segment(r.region_id, r.version, text, r.kind))
             order[r.region_id] = (r.rect.y, r.rect.x)
+            if r.rolling:
+                captions.add(r.region_id)  # đang nói: dịch trước mọi chữ khác
+                # Phụ đề chạy chữ chỉ đổi khi có thêm một phần câu đã yên. Phần câu dở đã có bản
+                # nháp thì đợi hết câu mới gọi model, đỡ hai ba lượt gọi cho mỗi câu. Model chỉ
+                # được gọi thưa (Gemini 4 s một lượt) cũng đợi: phí lượt cho nửa câu thì câu trọn
+                # vẹn không còn lượt.
+                sparse = self.gate.min_interval_s >= CAPTION_SPARSE_S
+                if not (r.partial and (self._drafting or sparse)):
+                    settled.add((r.region_id, r.version))
+                continue
             version, since = settle.get(r.region_id, (r.version, -math.inf))
             if is_growing(r):
                 # Chữ đang hiện dần (hội thoại chạy từng chữ): lần đọc sau dài hơn đang chờ xác
@@ -1427,10 +1442,10 @@ class WindowScanner(QObject):
                     next_due = due if next_due is None else min(next_due, due)
         if self.follow_scroll:
             # Đọc trang (web, vùng chọn): dịch từ trên xuống, như người đọc.
-            out.sort(key=lambda s: order[s.region_id])
+            out.sort(key=lambda s: (s.region_id not in captions, order[s.region_id]))
         else:
             # Game: đoạn dài (hội thoại, nhiệm vụ) trước, chữ HUD ngắn sau.
-            out.sort(key=lambda s: -len(s.text))
+            out.sort(key=lambda s: (s.region_id not in captions, -len(s.text)))
         return out, settled, next_due
 
     # ----- bản nháp -----
@@ -1547,8 +1562,11 @@ class WindowScanner(QObject):
             seg = Segment(r.region_id, r.version, text, r.kind)
             if not r.needs_translation and self._draft_part(seg) is None:
                 continue  # đã có bản nháp đủ cả đoạn
-            if r.needs_translation and r.stale_text is not None:
+            if r.needs_translation and r.stale_text is not None and not r.rolling:
                 later.append(seg)
+                continue
+            if r.rolling:
+                out.insert(0, seg)
                 continue
             if exit_line is not None and (
                 r.rect.bottom <= exit_line if self._scroll_dir < 0 else r.rect.y >= exit_line
@@ -1562,6 +1580,8 @@ class WindowScanner(QObject):
 
     def _game_draftable(self, region: TextRegion, text: str) -> bool:
         """Game: câu đủ dài, chữ đã hiện xong, và chưa có bản dịch cũ đang hiện thay."""
+        if region.rolling:
+            return True
         cjk = sum("\u3040" <= ch <= "\u9fff" or "\uac00" <= ch <= "\ud7a3" for ch in text)
         if len(text.split()) < GAME_DRAFT_WORDS and cjk < GAME_DRAFT_CJK:
             return False
@@ -1585,6 +1605,10 @@ class WindowScanner(QObject):
         h = frame.shape[0]
         band = round(EXIT_BAND * h)
         return origin.y + band if self._scroll_dir < 0 else origin.y + h - band
+
+    def _is_caption(self, seg: Segment) -> bool:
+        region = self._tracker.get(seg.region_id)
+        return region is not None and region.rolling
 
     def _is_current(self, seg: Segment) -> bool:
         region = self._tracker.get(seg.region_id)

@@ -141,6 +141,12 @@ class TextRegion:
     # bị che, không vẽ bản dịch (vẽ thì đè lên bảng đang mở), giữ vùng và bản dịch để hiện lại ngay
     # khi chữ rõ trở lại.
     faded: bool = False
+    # Hộp phụ đề chạy chữ (core/rolling.py): khung và chữ do ScreenPipeline đặt theo từng câu, không
+    # ghép với khối OCR. `partial`: câu còn đang nói tiếp. `shown_version`: bản dịch đang hiện là
+    # của version nào (câu trước vẫn hiện tới khi có bản dịch câu sau).
+    rolling: bool = False
+    partial: bool = False
+    shown_version: int = 0
 
     @property
     def needs_translation(self) -> bool:
