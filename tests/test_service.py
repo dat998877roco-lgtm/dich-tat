@@ -207,6 +207,61 @@ def test_leftover_chinese_name_is_retried_once_with_a_note(db):
     assert again[0].text == out[0].text and len(tr.notes) == 2
 
 
+class _CopyingTranslator:
+    """Gemma 4 E2B: lô mở đầu bằng "Boss" thì chép nguyên cả lô; đảo thứ tự thì dịch được."""
+
+    model_id = "copying"
+
+    def __init__(self):
+        self.sent = []
+
+    def translate(self, segments, ctx):
+        self.sent.append([s.text for s in segments])
+        copy = segments[0].text == "Boss"
+        return {
+            s.region_id: s.text if copy or s.text == "Boss" else f"Dịch {s.text}" for s in segments
+        }
+
+
+def test_batch_copied_by_the_model_is_sent_again_in_reverse(db):
+    tr = _CopyingTranslator()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext(profile_name="game", source_lang="en", target_lang="vi")
+    texts = ["Boss", "Vault", "Relic", "Tavern"]
+    out = svc.translate([Segment(i, 1, t) for i, t in enumerate(texts)], ctx)
+    assert [t.text for t in out] == ["Boss", "Dịch Vault", "Dịch Relic", "Dịch Tavern"]
+    assert tr.sent == [texts, texts[::-1]] and svc.stats["copied_fixed"] == 3
+    # Bộ nhớ dịch giữ bản đã sửa
+    assert svc.translate([Segment(9, 1, "Relic")], ctx)[0].text == "Dịch Relic"
+    assert len(tr.sent) == 2
+
+
+def test_few_kept_names_or_vietnamese_text_are_not_sent_again(db):
+    class Same(_CopyingTranslator):
+        def translate(self, segments, ctx):
+            self.sent.append([s.text for s in segments])
+            return {s.region_id: s.text for s in segments}
+
+    for texts in (
+        ["Petra", "Guyuk"],
+        ["Đã có rồi", "Của tôi đây", "Người chơi"],
+        ["12", "3/4", "%"],
+    ):
+        tr = Same()
+        svc = TranslationService(tr, db)
+        ctx = TranslationContext(profile_name="p", target_lang="vi")
+        svc.translate([Segment(i, 1, t) for i, t in enumerate(texts)], ctx)
+        assert len(tr.sent) == 1
+
+
+def test_copied_batch_is_not_sent_again_when_translating_into_english(db):
+    tr = _CopyingTranslator()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext(profile_name="game", source_lang="en", target_lang="en")
+    svc.translate([Segment(i, 1, t) for i, t in enumerate(["Boss", "Vault", "Relic"])], ctx)
+    assert len(tr.sent) == 1 and svc.stats["copied_fixed"] == 0
+
+
 def test_no_retry_when_translating_into_other_languages(db):
     tr = _LeftoverTranslator()
     svc = TranslationService(tr, db)

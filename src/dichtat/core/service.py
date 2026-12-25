@@ -43,6 +43,7 @@ log = logging.getLogger(__name__)
 
 _KANA = re.compile("[\u3041-\u30fa]")
 _HANGUL = re.compile("[\uac00-\ud7a3]")
+_VIETNAMESE = re.compile("[ăâđêôơư\u1ea1-\u1ef9]")
 
 
 def _display(source: str, raw: str) -> str | None:
@@ -83,9 +84,19 @@ def leftover_cjk(text: str) -> list[str]:
     return _CJK_RUN.findall(text)
 
 
+def _same_text(source: str, translated: str | None) -> bool:
+    """Bản dịch chỉ chép lại chữ gốc (có chữ cái, và chưa phải tiếng Việt)."""
+    a = " ".join(source.split()).casefold()
+    if _VIETNAMESE.search(a) or not any(c.isalpha() for c in a):
+        return False
+    return a == " ".join((translated or "").split()).casefold()
+
+
 class TranslationService:
     # Dịch lại riêng tối đa chừng này dòng bị bỏ sót mỗi lô (giữ lượt gọi miễn phí của Gemini).
     MAX_SINGLE_RETRIES = 3
+    COPIED_MIN = 3  # model chép nguyên từ chừng này đoạn, và chừng này phần của lô, thì dịch lại
+    COPIED_SHARE = 0.7
     MAX_NAME_SRC = 40  # tên gốc dài hơn thì không nhớ (dễ là cả câu)
     MAX_NAME_VI = 60
     MAX_KNOWN_NAMES = 30  # gửi kèm tối đa chừng này tên đã nhớ mỗi lô
@@ -114,6 +125,7 @@ class TranslationService:
             "names_learned": 0,
             "rules": 0,
             "leftover_fixed": 0,
+            "copied_fixed": 0,
         }
         # Tên riêng đã nhớ theo hồ sơ: (lúc nạp từ DB, tên gốc -> tên đã dịch).
         self._names: dict[str, tuple[float, dict[str, str]]] = {}
@@ -220,6 +232,7 @@ class TranslationService:
             bctx = self._with_known_names(batch, ctx)
             out = self._translator.translate(batch, bctx)
             self.stats["model_segments"] += len(batch)
+            out = self._retry_copied(batch, out, bctx)
             # Bản dịch của bộ dịch dự phòng (chất lượng thấp hơn) không ghi bộ nhớ:
             # lần sau bộ dịch chính dịch lại.
             cacheable = getattr(self._translator, "last_cacheable", True)
@@ -251,6 +264,33 @@ class TranslationService:
             if text is not None:
                 results.append(Translation(seg.region_id, seg.version, text))
         return results
+
+    def _retry_copied(
+        self, batch: Sequence[Segment], out: dict[int, str], bctx: TranslationContext
+    ) -> dict[int, str]:
+        """Model nhỏ gặp đoạn đầu là chữ nó giữ nguyên ("Boss") thì có lúc chép nguyên cả lô
+        ("SELL" -> "SELL"). Nhắc trong prompt không ăn thua, gửi lại y như vậy cũng ra y như vậy;
+        đảo thứ tự các đoạn thì dịch được. Lô có tên riêng để nguyên là bình thường: chỉ dịch lại
+        khi chép gần hết lô."""
+        if not bctx.target_lang.lower().startswith("vi"):
+            return out  # dịch sang tiếng khác: chữ Latin giữ nguyên có thể là đúng
+        copied = [s for s in batch if _same_text(s.text, out.get(s.region_id))]
+        if len(copied) < self.COPIED_MIN or len(copied) < self.COPIED_SHARE * len(batch):
+            return out
+        log.warning("Model chép nguyên %d/%d đoạn, dịch lại một lần", len(copied), len(batch))
+        try:
+            again = self._translator.translate(copied[::-1], bctx)
+        except TranslationError as e:
+            log.warning("Dịch lại lô bị chép nguyên lỗi: %s", e)
+            return out
+        self.stats["model_segments"] += len(copied)
+        fixed = {
+            s.region_id: again[s.region_id]
+            for s in copied
+            if again.get(s.region_id) and not _same_text(s.text, again[s.region_id])
+        }
+        self.stats["copied_fixed"] += len(fixed)
+        return {**out, **fixed}
 
     def _retry_leftovers(
         self,
