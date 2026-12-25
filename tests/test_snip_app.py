@@ -707,7 +707,7 @@ def test_draft_translator_per_source_language_with_a_real_translator(qapp):
     m = screen_map(qapp)
     c = SnipController(
         qapp,
-        Settings(translator="ollama"),
+        Settings(translator="ollama", game_draft=True),
         FakeGrabber(m.physical),
         ocr_factory=lambda lang: StaticOcr(),
         screen_maps=lambda: [m],
@@ -728,9 +728,17 @@ def test_draft_translator_per_source_language_with_a_real_translator(qapp):
         assert c._load_draft("en", spoken=True) is d
         assert c._load_draft("zh", spoken=True).model_id == "firefox-zh-en-vi"
         assert c._draft_translator("zh") is zh
+        # Đọc trang và chơi game có công tắc riêng.
+        scanner = c.window_scanner
         c.settings.fast_draft = False
+        assert c._draft_translator("en") is d
+        scanner.follow_scroll = True
         assert c._draft_translator("en") is None
-        c.settings.fast_draft, c.settings.translator = True, "mock"
+        c.settings.fast_draft, c.settings.game_draft = True, False
+        assert c._draft_translator("en") is d
+        scanner.follow_scroll = False
+        assert c._draft_translator("en") is None
+        c.settings.game_draft, c.settings.translator = True, "mock"
         assert c._draft_translator("en") is None  # bài thử, chạy mẫu: không tải model
     finally:
         c.stop()

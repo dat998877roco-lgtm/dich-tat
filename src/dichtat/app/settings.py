@@ -72,6 +72,10 @@ class Settings:
     # giản thể, Nhật, Hàn qua tiếng Anh, thêm ~44 MB mỗi tiếng), bản dịch của bộ dịch chính thay
     # vào khi trang đứng yên.
     fast_draft: bool = True
+    # Game, video: câu dài (lời thoại, phụ đề, nhiệm vụ) cũng hiện bản nháp đó trước. Công tắc
+    # riêng, dùng chung model với fast_draft. Mặc định tắt: chữ trong game đổi thêm một lần (nháp
+    # rồi bản chính) dễ thành cảm giác nhảy chữ; người dùng tự bật khi muốn thử.
+    game_draft: bool = False
     # Truyện tranh (đọc web, vùng chọn): dò từng bong bóng thoại rồi mới đọc chữ, khi trang đứng
     # yên. Tải model 11 MB lần đầu bật.
     comic_mode: bool = False

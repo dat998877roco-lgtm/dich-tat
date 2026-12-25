@@ -76,6 +76,11 @@ READING_BATCH_CHARS_DEFAULT = 1600
 # đoạn một (container 25/12: 2 đoạn 109 -> 81 ms, 4 đoạn 202 -> 141 ms).
 DRAFT_GROUP = 4
 DRAFT_POLL_S = 0.15  # không có gì để dịch nháp: xem lại sau chừng này giây
+# Game: chỉ nháp câu thoại, phụ đề, dòng nhiệm vụ. Nhãn nút một hai từ thì bộ dịch nhanh hay dịch
+# sai nghĩa mà chữ lại nằm lâu trên màn hình: chờ bản dịch chính.
+GAME_DRAFT_WORDS = 4
+GAME_DRAFT_CJK = 6  # tiếng Trung, Nhật, Hàn không đếm được từ: tính số chữ
+GAME_DRAFT_SETTLE_S = 0.2  # mẩu nền đọc nhầm thường tan ngay lượt xem ảnh kế tiếp
 # Đã có bản nháp thì chỉ gọi model chính khi trang đứng yên chừng này giây: lúc đang cuộn, đa số
 # bản dịch của model chính về thì đoạn đã trôi qua (laptop 24/12: dùng được 5/13), chỉ tốn CPU.
 # 1,2 s không đủ: người đọc cuộn mỗi ~3 s thì giữa hai lần cuộn vẫn quá 1,2 s, Ollama vẫn bị gọi
@@ -684,6 +689,7 @@ class WindowScanner(QObject):
         self._looks: dict[int, tuple] = {}
         self._comic_on = False  # đang dò bong bóng thoại (chế độ truyện tranh)
         self.subtitle_only = False  # chỉ dịch phụ đề (core/subtitle_roi.py)
+        self.game_draft = False  # cả game, video cũng có bản nháp (giao diện đặt trước start())
         self._attempts: dict[tuple[int, int], int] = {}
         # Đoạn nằm trong lô vừa nhận phản hồi hỏng: gửi riêng từng đoạn để tìm đúng đoạn gây lỗi,
         # các đoạn lành trong lô không bị tính lần thử oan.
@@ -775,7 +781,7 @@ class WindowScanner(QObject):
                 daemon=True,
             ),
         ]
-        if follow_scroll and self._draft_factory is not None:
+        if (follow_scroll or self.game_draft) and self._draft_factory is not None:
             self._threads.append(
                 threading.Thread(
                     target=self._draft_loop,
@@ -1427,7 +1433,7 @@ class WindowScanner(QObject):
             out.sort(key=lambda s: -len(s.text))
         return out, settled, next_due
 
-    # ----- bản nháp khi đọc trang -----
+    # ----- bản nháp -----
     def _draft_loop(self, ctx: TranslationContext, lang: str, stop: threading.Event) -> None:
         """Chữ vừa hiện ra (trang vừa cuộn) có bản nháp của bộ dịch nhanh ngay, không đợi trang
         đứng yên hay lượt gọi model chính đang chạy. Model chính dịch lại sau và thay vào đúng
@@ -1536,6 +1542,8 @@ class WindowScanner(QObject):
             text = strip_footnotes(r.source_text)
             if not worth_translating(text):
                 continue
+            if not self.follow_scroll and not self._game_draftable(r, text):
+                continue
             seg = Segment(r.region_id, r.version, text, r.kind)
             if not r.needs_translation and self._draft_part(seg) is None:
                 continue  # đã có bản nháp đủ cả đoạn
@@ -1551,6 +1559,17 @@ class WindowScanner(QObject):
             if len(out) >= DRAFT_GROUP:
                 return out
         return out or (later + leaving)[:1]
+
+    def _game_draftable(self, region: TextRegion, text: str) -> bool:
+        """Game: câu đủ dài, chữ đã hiện xong, và chưa có bản dịch cũ đang hiện thay."""
+        cjk = sum("\u3040" <= ch <= "\u9fff" or "\uac00" <= ch <= "\ud7a3" for ch in text)
+        if len(text.split()) < GAME_DRAFT_WORDS and cjk < GAME_DRAFT_CJK:
+            return False
+        if region.stale_text is not None or is_growing(region):
+            return False
+        with self._lock:
+            version, since = self._settle.get(region.region_id, (region.version, -math.inf))
+        return version != region.version or self._clock() - since >= GAME_DRAFT_SETTLE_S
 
     def _exit_line(self) -> int | None:
         """Đang cuộn: toạ độ màn hình của mép dải sắp trôi ra (vùng nằm hẳn bên kia mép thì nháp

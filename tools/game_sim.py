@@ -42,6 +42,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import numpy as np  # noqa: E402
 
+from dichtat.core.models import Translation  # noqa: E402
+
 W, H = 1600, 900
 FPS = 4
 DURATION = 64.0  # cảnh "menu"
@@ -77,7 +79,19 @@ PHASES_TABS = [
     ("bảng lá bài", 32.0, 38.5),
     ("đóng bảng lá bài", 38.5, 44.0),
 ]
-SCENES = {"menu": (DURATION, PHASES_MENU), "tabs": (44.0, PHASES_TABS)}
+# Cảnh "play": đang chơi, máy quay di chuyển trên nền nhiều chi tiết. Phụ đề viền đen không có hộp,
+# bảng nhiệm vụ có số mét đổi liên tục, dòng nhặt đồ xếp chồng, số sát thương, lời nhắc phím.
+PHASES_PLAY = [
+    ("đi, phụ đề", 0.0, 16.0),
+    ("đứng yên", 16.0, 24.0),
+    ("đánh nhau", 24.0, 36.0),
+    ("đi tiếp", 36.0, 48.0),
+]
+SCENES = {
+    "menu": (DURATION, PHASES_MENU),
+    "tabs": (44.0, PHASES_TABS),
+    "play": (48.0, PHASES_PLAY),
+}
 PHASES = PHASES_MENU  # pha của cảnh đang đo (run đặt lại theo truth.json)
 
 TABS = {
@@ -95,6 +109,26 @@ CARD = (
     "of attack and defense.",
     "ATK 2500 DEF 2100",
 )
+SUBS = (  # (bắt đầu, kết thúc, các dòng)
+    (1.0, 5.0, ("We should not stay here after sunset.",)),
+    (5.25, 9.5, ("The old bridge collapsed last winter,", "so we need another way across.")),
+    (10.5, 14.5, ("Do you hear that sound?",)),
+    (17.0, 21.5, ("There is a door behind the waterfall.",)),
+    (21.75, 25.0, ("Stay close to me.",)),
+    (26.0, 30.0, ("Watch out, they are coming from above!",)),
+    (30.25, 34.5, ("Use the lantern, they hate the light.",)),
+    (37.0, 41.5, ("That was too close.", "Let me look at your wound.")),
+    (42.0, 46.5, ("We can rest at the village tonight.",)),
+)
+PICKUPS = (  # (lúc hiện, chữ), mỗi dòng ở lại 4 giây, dòng mới đẩy dòng cũ lên
+    (3.0, "Obtained Healing Herb"),
+    (4.5, "Obtained Rusty Key"),
+    (18.0, "Obtained Silver Coin"),
+    (32.0, "Obtained Wolf Fang"),
+    (33.0, "Level Up"),
+    (39.0, "Obtained Ancient Map"),
+)
+QUEST = ("Main Quest", "Find the hidden passage")
 
 _FONT_DIR = Path("/usr/share/fonts/truetype")
 BOLD = [
@@ -156,13 +190,16 @@ class Canvas:
         alpha: float = 1.0,
         anchor: str = "la",
         pulse: bool = False,
+        outline: int = 0,
     ) -> None:
         from PIL import Image, ImageDraw
 
         a = max(0, min(255, round(255 * alpha)))
         x0, y0, x1, y1 = self.draw.textbbox(xy, text, font=font, anchor=anchor)
         if a >= 255:
-            self.draw.text(xy, text, font=font, fill=fill, anchor=anchor)
+            self.draw.text(
+                xy, text, font=font, fill=fill, anchor=anchor, stroke_width=outline, stroke_fill=0
+            )
         elif a > 0:  # PIL bỏ qua độ trong của chữ trên ảnh RGB: vẽ qua mặt nạ
             ox, oy = int(x0) - 2, int(y0) - 2
             mask = Image.new("L", (int(x1 - ox) + 3, int(y1 - oy) + 3), 0)
@@ -200,6 +237,8 @@ def _ease(p: float) -> float:
 class Scenes:
     def __init__(self, seed: int) -> None:
         rng = np.random.default_rng(seed)
+        self.seed = seed
+        self._world: np.ndarray | None = None
         self.parts = rng.uniform(0, 1, size=(140, 4))
         yy, xx = np.mgrid[0 : H // 4, 0 : W // 4].astype(np.float32)
         self.yy, self.xx = yy * 4, xx * 4
@@ -561,6 +600,85 @@ class Scenes:
                 it.vis *= 0.5 if share >= 0.5 else 0.0
             c.items.append(it)
 
+    def world(self) -> np.ndarray:
+        """Nền rộng nhiều chi tiết (đá, cây, vệt sáng) để máy quay lướt qua; không có chữ."""
+        import cv2
+
+        rng = np.random.default_rng(self.seed + 100)
+        w, h = W * 3, H + 200
+        img = np.zeros((h, w, 3), np.float32)
+        for cell, amp in ((240, 70), (80, 45), (24, 35), (8, 22)):
+            small = rng.normal(0, 1, (h // cell + 2, w // cell + 2, 1)).astype(np.float32)
+            tint = small + 0.35 * rng.normal(0, 1, (*small.shape[:2], 3)).astype(np.float32)
+            img += amp * cv2.resize(tint, (w, h), interpolation=cv2.INTER_CUBIC)
+        img = np.clip(105 + img * 0.75, 0, 255).astype(np.uint8)
+        for _ in range(260):  # thân cây, mép đá: nét thẳng dễ bị đọc nhầm thành chữ
+            x, y = int(rng.integers(0, w)), int(rng.integers(0, h))
+            dx, dy = int(rng.normal(0, 40)), int(rng.normal(0, 90))
+            color = tuple(int(v) for v in rng.integers(20, 235, 3))
+            cv2.line(img, (x, y), (x + dx, y + dy), color, int(rng.integers(2, 9)), cv2.LINE_AA)
+        return img
+
+    def play(self, t: float) -> Canvas:
+        from PIL import Image
+
+        if self._world is None:
+            self._world = self.world()
+        walk = min(t, 16.0) + max(0.0, t - 24.0)  # đứng yên từ giây 16 tới 24
+        x = round(walk * 70)
+        shake = 24.0 <= t < 36.0
+        y = 100 + (round(18 * math.sin(t * 9)) if shake else round(6 * math.sin(t * 1.1)))
+        c = Canvas(Image.fromarray(self._world[y : y + H, x : x + W]))
+        white, black = (255, 255, 255), (0, 0, 0)
+        c.draw.rectangle([1180, 90, 1580, 220], fill=(*black, 120))  # bảng nhiệm vụ nền mờ
+        c.text("play.quest", QUEST[0], (1200, 100), self.f["button"], (255, 215, 90))
+        c.text("play.goal", QUEST[1], (1200, 142), self.f["body"], white)
+        meters = 480 - round(walk * 9)
+        c.text("play.meters", f"{meters} m", (1200, 180), self.f["small"], (200, 200, 200))
+        c.text(
+            "play.hp",
+            f"HP {1500 - (round(t * 7) if shake else 0)}/1500",
+            (60, 40),
+            self.f["small"],
+            white,
+            outline=2,
+        )
+        alive = [(a, s) for a, s in PICKUPS if a <= t < a + 4.0]
+        for i, (a, s) in enumerate(reversed(alive)):
+            fade = min(1.0, (a + 4.0 - t) / 0.5)
+            c.text(
+                f"play.pick.{a}",
+                s,
+                (60, 640 - 40 * i),
+                self.f["body"],
+                (240, 240, 200),
+                fade,
+                outline=1,
+            )
+        if 17.5 <= t < 24.0:
+            c.draw.rounded_rectangle([700, 560, 900, 610], 8, fill=(*black, 170))
+            c.text("play.key", "Open Door", (800, 585), self.f["body"], white, anchor="mm")
+        if shake:  # số sát thương bay lên
+            for k in range(3):
+                p = (t * 1.3 + k / 3) % 1.0
+                px, py = 620 + 170 * k, 460 - 90 * p
+                n = str(120 + (round(t * 1.3) * 37 + k * 91) % 800)
+                c.text(f"play.dmg{k}", n, (px, py), self.f["title"], (255, 90, 60), outline=2)
+        for a, b, lines in SUBS:
+            if a <= t < b:
+                for i, line in enumerate(lines):
+                    yy = 820 + 36 * i - 18 * (len(lines) - 1)
+                    c.text(
+                        f"play.sub.{a}.{i}",
+                        line,
+                        (W / 2, yy),
+                        self.f["button"],
+                        white,
+                        anchor="mm",
+                        outline=2,
+                    )
+        return c
+
     # ----- cả kịch bản -----
     def frame(self, t: float) -> Canvas:
         from PIL import Image
@@ -614,7 +732,7 @@ def make(args: argparse.Namespace) -> int:
     out.mkdir(parents=True, exist_ok=True)
     scenes = Scenes(args.seed)
     duration, phases = SCENES[args.scene]
-    draw = scenes.frame if args.scene == "menu" else scenes.tabs_frame
+    draw = {"menu": scenes.frame, "tabs": scenes.tabs_frame, "play": scenes.play}[args.scene]
     n = round(duration * FPS)
     events = [{"t": T0, "ev": "start", "pid": 0}]
     frames = []
@@ -696,6 +814,8 @@ class Stats:
     moves: int = 0
     text_changes: list[tuple[float, str, str]] = field(default_factory=list)
     overlap_frames: int = 0
+    sent: int = 0
+    junk: list[tuple[float, str]] = field(default_factory=list)
 
 
 def _inter(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> int:
@@ -717,6 +837,7 @@ class FakeMain:
     def translate(self, segments, ctx) -> dict[int, str]:  # noqa: ANN001, ARG002
         chars = sum(len(s.text) for s in segments)
         self.sim.calls += 1
+        self.sim.note_sent([s.text for s in segments])
         self.sim.step_until(self.sim.now + self.sim.args.latency + chars / 400)
         return {s.region_id: f"[vi] {s.text}" for s in segments}
 
@@ -753,6 +874,9 @@ class GameSim:
         self.now = self.frames[0].t
         self.cur = None
         self.calls = 0
+        self.draft_job = None
+        self.draft_done = 0.0
+        self.drafts = 0
         self.scanner = WindowScanner(
             ocr_factory=lambda lang: engine,  # noqa: ARG005
             translator_factory=lambda name: FakeMain(self),  # noqa: ARG005
@@ -791,6 +915,7 @@ class GameSim:
             fr = self.frames[self.i]
             self.now = fr.t
             self.cur = load_bgra(fr.path)
+            self._draft_step()
             if self.now >= self.busy_until:
                 full = fr.origin != self.last_rect or self.now - self.last_full >= 0.49
                 if not full and sc._quick_once(self.pipeline, self, 0, fr.origin, self.wake):
@@ -819,7 +944,31 @@ class GameSim:
                 self.now = max(self.now, self.frames[self.i].t)
         self.finish()
 
+    def _draft_step(self) -> None:
+        """Luồng nháp của app chạy song song với lượt gọi model chính."""
+        if not self.args.draft:
+            return
+        sc = self.scanner
+        if self.draft_job is not None and self.now >= self.draft_done:
+            job, self.draft_job = self.draft_job, None
+            found = [Translation(s.region_id, s.version, f"[vi] {s.text}") for s in job.batch]
+            self.drafts += len(sc.draft_apply(job, found, 0.0))
+        if self.draft_job is None and (job := sc.draft_pick()) is not None:
+            chars = sum(len(s.text) for s in job.batch)
+            self.draft_job = job
+            self.draft_done = self.now + 0.1 + chars * self.args.draft_cpc
+
     # ----- đo -----
+    def note_sent(self, texts: list[str]) -> None:
+        """Đoạn gửi model mà phần lớn chữ không có trong vài khung gần nhất: OCR đọc nhầm nền."""
+        near = self.truth[max(0, self.i - 6) : self.i + 1]
+        real = frozenset().union(*(tr.words for fr in near for tr in fr))
+        for s in texts:
+            words = _words(s)
+            self.stats.sent += 1
+            if not words or len(words & real) < 0.6 * len(words):
+                self.stats.junk.append((self.now - T0, s))
+
     def measure(self, i: int) -> None:  # noqa: C901, PLR0912
         t = self.now - T0
         truth = self.truth[i]
@@ -1004,6 +1153,9 @@ class GameSim:
             "chồng (khung)": st.overlap_frames,
             "theo pha": by_phase,
             "lượt model": self.calls,
+            "bản nháp": self.drafts,
+            "đoạn gửi model": st.sent,
+            "đoạn đọc nhầm": [f"{t:.2f} s {s[:40]!r}" for t, s in st.junk],
             "khung": len(self.frames),
         }
 
@@ -1038,6 +1190,8 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run")
     r.add_argument("folder", type=Path)
     r.add_argument("--ocr", choices=("windows", "rapid"), default=None)
+    r.add_argument("--draft", action="store_true", help="bật bản nháp trong game")
+    r.add_argument("--draft-cpc", type=float, default=0.0005, help="giây mỗi ký tự bản nháp")
     r.add_argument("--ocr-s", type=float, default=0.2, help="thời gian một lần quét đầy đủ")
     r.add_argument("--latency", type=float, default=1.5, help="độ trễ cố định của model")
     r.add_argument(

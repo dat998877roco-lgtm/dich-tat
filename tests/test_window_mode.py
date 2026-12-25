@@ -915,6 +915,43 @@ def test_game_mode_and_missing_draft_model_keep_old_behaviour(qapp):
         scanner.stop()
 
 
+def test_game_drafts_long_lines_but_not_button_labels(qapp):
+    """Game bật bản nháp: câu thoại có bản nháp ngay rồi bản dịch chính thay vào; nhãn nút một hai
+    từ chờ bản dịch chính (bộ dịch nhanh hay dịch sai nghĩa nhãn ngắn)."""
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30), "Duel Pass": Rect(20, 40, 120, 30)})
+    drafter = DraftTranslator()
+    scanner, _ = make_scanner(scene, SlowTranslator(1.0), draft_factory=lambda lang: drafter)
+    scanner.game_draft = True
+    scanner.start(42, "en", "ollama")
+    try:
+        assert wait(qapp, lambda: texts(scanner) == {f"[nháp] {DIALOG}"}, 2.0)
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}", "[vi] Duel Pass"}, 5.0)
+        assert drafter.calls == [[DIALOG]]
+    finally:
+        scanner.stop()
+
+
+def test_game_draft_waits_for_text_that_is_still_changing(qapp):
+    from dichtat.core.models import TextBlock
+
+    now = [100.0]
+    scanner, _ = make_scanner(
+        Scene(), MockTranslator(), draft_factory=lambda lang: None, clock=lambda: now[0]
+    )
+    rect = Rect(20, 200, 420, 30)
+    tracker = scanner._tracker
+    r = tracker.update([TextBlock((), rect, "Welcome back to the")]).changed[0]
+    scanner._settle[r.region_id] = (r.version, now[0])
+    assert scanner.draft_pick() is None  # vừa đọc được: có thể chỉ là nền đọc nhầm
+    now[0] += 0.3
+    assert scanner.draft_pick().batch[0].text == "Welcome back to the"
+    tracker.update([TextBlock((), rect, "Welcome back to the old")])
+    assert scanner.draft_pick() is None  # chữ đang chạy từng chữ
+    ja = tracker.update([TextBlock((), Rect(20, 300, 200, 30), "早くここから逃げよう")]).changed[0]
+    assert [s.region_id for s in scanner.draft_pick().batch] == [ja.region_id]
+
+
 def test_worth_translating_skips_hud_numbers_and_player_handles():
     """Master Duel 24/12: "LP 8000" và tên "000ku@joker" bị dịch rồi vẽ đè lệch lên chữ gốc."""
     assert not worth_translating("LP 8000")
@@ -1212,6 +1249,7 @@ def test_draft_queue_serves_text_showing_nothing_before_ocr_churn(qapp):
     from dichtat.core.models import TextBlock, Translation
 
     scanner, _ = make_scanner(Scene(), MockTranslator(), draft_factory=lambda lang: None)
+    scanner.follow_scroll = True
     tracker = scanner._tracker
     top = "Mr. Bennet made no answer to his wife that morning."
     low = "Do you not want to know who has taken it, cried his wife."

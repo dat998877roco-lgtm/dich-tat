@@ -154,6 +154,13 @@ class SettingsDialog(QDialog):
             "Bản nháp dịch sát chữ; bản dịch của bộ dịch chính thay vào khi trang đứng yên."
         )
         self.fast_draft.setChecked(s.fast_draft)
+        self.game_draft = QCheckBox("Game, video: hiện ngay bản dịch nháp của câu thoại, phụ đề")
+        self.game_draft.setToolTip(
+            "Câu từ 4 từ trở lên có bản dịch nháp gần như ngay, vài giây sau bản dịch của bộ dịch "
+            "chính thay vào. Dùng chung model với bản nháp khi đọc web, tốn thêm RAM khi chơi. "
+            "Tắt nếu không muốn thấy chữ đổi một lần."
+        )
+        self.game_draft.setChecked(s.game_draft)
         self.comic_mode = QCheckBox("Đọc truyện tranh: tách từng bong bóng thoại (web, vùng chọn)")
         self.comic_mode.setToolTip(
             "Dò bong bóng thoại trên trang truyện (manga, manhua, webtoon) rồi đọc chữ theo từng "
@@ -203,6 +210,7 @@ class SettingsDialog(QDialog):
         tr_form.addRow(self.hint_from_title)
         tr_form.addRow(self.learn_names)
         tr_form.addRow(self.fast_draft)
+        tr_form.addRow(self.game_draft)
         tr_form.addRow(self.comic_mode)
         tr_form.addRow(self.subtitle_only)
         tr_form.addRow(self.watch_after_select)
@@ -381,6 +389,7 @@ class SettingsDialog(QDialog):
             hint_from_title=self.hint_from_title.isChecked(),
             learn_names=self.learn_names.isChecked(),
             fast_draft=self.fast_draft.isChecked(),
+            game_draft=self.game_draft.isChecked(),
             comic_mode=self.comic_mode.isChecked(),
             subtitle_only=self.subtitle_only.isChecked(),
             watch_after_select=self.watch_after_select.isChecked(),

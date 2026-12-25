@@ -542,6 +542,7 @@ class SnipController(QObject):
         ctx = self.window_context(hwnd, lang)
         self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
         subs_only = self.settings.subtitle_only
+        self.window_scanner.game_draft = self.settings.game_draft
         self.window_scanner.start(
             hwnd,
             lang,
@@ -790,6 +791,7 @@ class SnipController(QObject):
         # Chỉ dịch phụ đề: trình duyệt đang chiếu video cũng quét như game, không theo cuộn trang.
         subs_only = self.settings.subtitle_only
         self._window_browser = exe in BROWSER_EXES
+        self.window_scanner.game_draft = self.settings.game_draft
         self.window_scanner.start(
             hwnd,
             lang,
@@ -913,10 +915,12 @@ class SnipController(QObject):
         return self._voice_on
 
     def _draft_translator(self, lang: str) -> Translator | None:
-        """Bộ dịch nháp khi đọc trang (gọi từ luồng dịch nháp của bộ quét). None khi tắt
-        trong Cài đặt, tiếng chưa có model, hoặc bộ dịch giả."""
+        """Bộ dịch nháp khi đọc trang, chơi game (gọi từ luồng dịch nháp của bộ quét). None khi tắt
+        trong Cài đặt (đọc trang: fast_draft, game: game_draft), tiếng chưa có model, hoặc bộ dịch
+        giả."""
         s = self.settings
-        if not s.fast_draft or s.translator == "mock":
+        wanted = s.fast_draft if self.window_scanner.follow_scroll else s.game_draft
+        if not wanted or s.translator == "mock":
             return None
         return self._load_draft(lang)
 
