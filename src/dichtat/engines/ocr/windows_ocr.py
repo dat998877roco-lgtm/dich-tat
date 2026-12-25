@@ -27,6 +27,13 @@ from dichtat.core.models import OcrLine, Rect
 _CJK = r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]"
 _CJK_SPACE = re.compile(rf"(?<={_CJK})\s+(?={_CJK})")
 
+# Hai từ liền nhau trên một dòng Windows OCR cách nhau hơn chừng này lần chiều cao chữ của dòng
+# thì là hai mẩu riêng chứ không phải một câu. Windows OCR hay nối nhãn với giá trị cùng hàng
+# ('Currently Set' ... 'Not Set' trong Master Duel), ngày với tiêu đề tin: dịch chung thành một câu
+# vô nghĩa. Lớn hơn ngưỡng gộp mẩu cùng hàng của merge_row_fragments (1,5) để hai mẩu không bị
+# gộp lại; chữ thường cách nhau chưa tới một lần chiều cao, kể cả dòng căn đều hai bên.
+WORD_GAP_SPLIT = 1.6
+
 # Mã ngôn ngữ của app -> thẻ ngôn ngữ Windows
 LANG_TAGS = {"en": "en-US", "zh": "zh-Hans-CN", "zh-tw": "zh-Hant-TW", "ja": "ja", "ko": "ko"}
 
@@ -130,9 +137,15 @@ class WindowsOcr:
                 )
                 for w in words
             ]
-            rect = boxes_rect(boxes, scale)
-            text = clean_cjk_spaces(line.text) if self._lang in ("zh", "ja", "zh-tw") else line.text
-            out.append(OcrLine(text=text, rect=rect, lang=self._lang))
+            for part in split_at_wide_gaps(boxes):
+                rect = boxes_rect([boxes[i] for i in part], scale)
+                if len(part) == len(words):
+                    text = line.text
+                else:
+                    text = " ".join(words[i].text for i in part)
+                if self._lang in ("zh", "ja", "zh-tw"):
+                    text = clean_cjk_spaces(text)
+                out.append(OcrLine(text=text, rect=rect, lang=self._lang))
         return out
 
     def close(self) -> None:
@@ -185,6 +198,23 @@ def unrotate_box(
     nx = cx + dx * math.cos(t) - dy * math.sin(t)
     ny = cy + dx * math.sin(t) + dy * math.cos(t)
     return nx - w / 2, ny - h / 2, w, h
+
+
+def split_at_wide_gaps(boxes: list[tuple[float, float, float, float]]) -> list[list[int]]:
+    """Chia các từ của một dòng (khung x, y, w, h theo thứ tự đọc) thành từng mẩu, cắt ở chỗ hai từ
+    liền nhau cách nhau theo chiều ngang hơn WORD_GAP_SPLIT lần chiều cao từ cao nhất của dòng.
+    Dòng chữ dọc (từ xếp chồng, khoảng ngang âm) không bị cắt."""
+    if not boxes:
+        return []
+    height = max(b[3] for b in boxes)
+    parts = [[0]]
+    for i in range(1, len(boxes)):
+        prev, cur = boxes[i - 1], boxes[i]
+        if cur[0] - (prev[0] + prev[2]) > WORD_GAP_SPLIT * height:
+            parts.append([i])
+        else:
+            parts[-1].append(i)
+    return parts
 
 
 def boxes_rect(boxes: list[tuple[float, float, float, float]], scale: int) -> Rect:

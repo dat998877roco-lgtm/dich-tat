@@ -2,12 +2,13 @@ import numpy as np
 import pytest
 
 from dichtat.core.metrics import cer, edit_distance, percentile
-from dichtat.core.models import Rect
+from dichtat.core.models import OcrLine, Rect
 from dichtat.engines.ocr.windows_ocr import (
     _text_angle,
     _to_bgra,
     boxes_rect,
     clean_cjk_spaces,
+    split_at_wide_gaps,
     unrotate_box,
     upscale_factor,
 )
@@ -73,6 +74,29 @@ def test_words_rect_scales_back():
         for w in words
     ]
     assert boxes_rect(boxes, 3) == Rect(10, 20, 60, 12)
+
+
+def test_windows_ocr_line_is_cut_where_a_label_and_its_value_sit_far_apart():
+    """Windows OCR đọc 'Currently Set' và 'Not Set' (Master Duel, cách nhau cả trăm điểm ảnh) thành
+    một dòng: cắt ra hai mẩu, và bộ gom dòng không nối chúng lại. Chữ thường, dòng căn đều hai bên
+    và chữ dọc giữ nguyên một dòng."""
+    from dichtat.core.grouping import group_lines
+
+    label_value = [(10, 20, 90, 22), (106, 20, 32, 22), (300, 20, 34, 22), (340, 20, 32, 22)]
+    assert split_at_wide_gaps(label_value) == [[0, 1], [2, 3]]
+    sentence = [(10, 20, 60, 22), (78, 22, 40, 20), (126, 20, 70, 24)]
+    assert split_at_wide_gaps(sentence) == [[0, 1, 2]]
+    justified = [(10, 20, 60, 22), (100, 20, 40, 22), (170, 20, 70, 22)]  # cách 30 điểm ảnh
+    assert split_at_wide_gaps(justified) == [[0, 1, 2]]
+    vertical = [(50, 10, 24, 24), (50, 36, 24, 24), (50, 62, 24, 24)]
+    assert split_at_wide_gaps(vertical) == [[0, 1, 2]]
+    assert split_at_wide_gaps([]) == []
+
+    parts = [
+        OcrLine("Currently Set", boxes_rect(label_value[:2], 1), lang="en"),
+        OcrLine("Not Set", boxes_rect(label_value[2:], 1), lang="en"),
+    ]
+    assert [b.text for b in group_lines(parts)] == ["Currently Set", "Not Set"]
 
 
 def test_windows_ocr_box_rotated_back_by_its_text_angle():
