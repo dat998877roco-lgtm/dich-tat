@@ -19,6 +19,7 @@ from functools import reduce
 import numpy as np
 
 from dichtat.context.headings import is_chapter_heading
+from dichtat.core.chat_log import ChatLog
 from dichtat.core.item_list import split_items
 from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.page_layout import LeadingMemory, PageLayout, other_size, text_units
@@ -240,6 +241,7 @@ def _belongs(
     left_tol_ratio: float,
     page: PageLayout | None = None,
     ink: Callable[[OcrLine], Ink | None] | None = None,
+    chat: ChatLog | None = None,
 ) -> bool:
     prev = block.last.rect
     cur = line.rect
@@ -247,6 +249,12 @@ def _belongs(
     gap = cur.y - prev.bottom
     if gap < -ref_h:
         return False
+    if chat is not None:
+        if chat.opens(line):
+            return False
+        # Tên và lời nhắn hay khác màu nên không xét màu chữ như khung thoại.
+        if (goes_on := chat.goes_on(block.lines, line)) is not None:
+            return goes_on
     # Trang để đọc: so với độ giãn dòng của chính trang đó, không đo được mới dùng mức chung.
     fits = page.step_ok(block.last, line) if page is not None else None
     if not (gap <= max_gap_ratio * ref_h if fits is None else fits):
@@ -364,12 +372,13 @@ def group_lines(
         lines = [ln for ln in lines if not _is_vertical(ln)]
     sorted_lines = sorted(merge_row_fragments(lines), key=lambda ln: (ln.rect.y, ln.rect.x))
     page = PageLayout(sorted_lines, _SENTENCE_END, leading) if reading else None
+    chat = ChatLog(sorted_lines) if page is None and ink is not None else None
     blocks: list[_OpenBlock] = []
     for line in sorted_lines:
         target: _OpenBlock | None = None
         best_gap: int | None = None
         for block in blocks:
-            if _belongs(block, line, max_gap_ratio, left_tol_ratio, page, ink):
+            if _belongs(block, line, max_gap_ratio, left_tol_ratio, page, ink, chat):
                 gap = line.rect.y - block.last.rect.bottom
                 if best_gap is None or gap < best_gap:
                     target, best_gap = block, gap
@@ -383,7 +392,7 @@ def group_lines(
         blocks = [
             _OpenBlock(lines=part, rect=reduce(Rect.union, (ln.rect for ln in part)))
             for block in blocks
-            for part in split_items(block.lines)
+            for part in ([block.lines] if chat.opens(block.lines[0]) else split_items(block.lines))
         ]
     blocks.sort(key=lambda b: (b.rect.y, b.rect.x))
     result: list[TextBlock] = []
