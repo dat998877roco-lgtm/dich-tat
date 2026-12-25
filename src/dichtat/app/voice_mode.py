@@ -33,6 +33,7 @@ from PySide6.QtCore import QObject, Signal
 
 from dichtat.app.window_mode import RateGate
 from dichtat.context.address import AddressBook
+from dichtat.context.disfluency import clean_speech
 from dichtat.context.heard_names import HeardNames
 from dichtat.context.heard_names_cjk import HeardHanNames, HeardKanaNames
 from dichtat.context.live_text import LiveText
@@ -488,7 +489,7 @@ class VoiceTranslator(QObject):
             return
         if self._live_text[0] != number:
             self._live_text = (number, LiveText())
-        text = self._live_text[1].feed(self._right_names(tr.text, tr.language), tr.language)
+        text = self._live_text[1].feed(self._as_meant(tr.text, tr.language), tr.language)
         if text is not None:
             self._live_draft = (number, text, tr.language)
             self._draft_wake.set()
@@ -640,8 +641,15 @@ class VoiceTranslator(QObject):
                 if not voted:  # cả lượt chỉ nhận ngôn ngữ một lần: một phiếu
                     voted = True
                     self._vote_language(tr)
-                text = self._right_names(tr.text, tr.language)
+                text = self._as_meant(tr.text, tr.language)
                 self._add_line(text, tr.language, self._who(audio), gap)
+
+    def _as_meant(self, text: str, language: str | None) -> str:
+        """Lời nói đem dịch: bỏ chỗ nói lắp, ngập ngừng, rồi viết lại đúng tên."""
+        clean = clean_speech(text, language)
+        if clean != text:
+            log.info("Bỏ chỗ ngập ngừng: %r -> %r", text, clean)
+        return self._right_names(clean, language)
 
     def _right_names(self, text: str, language: str | None) -> str:
         """Viết lại đúng tên trong từ điển hồ sơ mà bộ nhận giọng nghe sai (Anh, Nhật, Trung)."""

@@ -230,6 +230,7 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [TA-LiveSub](https://github.com/AnhNgo18/TA-LiveSub) | MIT | Ý tưởng chặn lặp chữ vô tận (`context/repetition.py`), bỏ ngữ cảnh giọng nói cũ quá 45 s; cách tự tìm vùng phụ đề và các ngưỡng (`core/subtitle_roi.py`, viết lại theo `talivesub/autoroi.py`) |
 | [vietgame-localizer](https://github.com/NhatJiroC/vietgame-localizer) (NhatJiroC) | MIT | Ý tưởng dò cặp xưng hô lệch trong một câu, `context/pairs.py`; mã viết riêng |
 | [Live-Trans](https://github.com/wew571/Live-Trans) (wew571) | Apache-2.0 | Ý tưởng so câu cũ mà vẫn giữ dấu kana, dấu hỏi, con số, `meaning_key` trong `context/normalize.py`; mã viết riêng |
+| [subglass](https://github.com/vadym-mykhalchuk/subglass) (vadym-mykhalchuk) | MIT | Ý tưởng bỏ chỗ ngập ngừng, nói lặp trước khi dịch (bản gốc chỉ có tiếng Anh), `context/disfluency.py`; mã viết riêng |
 
 ## Cấu trúc
 

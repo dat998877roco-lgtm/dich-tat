@@ -419,6 +419,21 @@ def test_voice_pipeline_end_to_end(qapp):
     assert source.stopped and not voice.running
 
 
+def test_voice_translates_what_the_speaker_meant(qapp):
+    """Chỗ nói lặp ("we, we should") bỏ trước khi dịch (vòng 52)."""
+    from dichtat.core.models import TranslationContext
+
+    source = FakeSource([np.ones(100, np.float32)])
+    voice, _ = make_voice(source, FakeEngine(["I, I think we, we should leave now."]))
+    done = []
+    voice.line_translated.connect(lambda i, t: done.append(t))
+    voice.start("mock", TranslationContext(), None)
+    try:
+        assert wait_for(qapp, lambda: done == ["[vi] I think we should leave now."])
+    finally:
+        voice.stop()
+
+
 def test_voice_skips_vietnamese_and_reports_errors(qapp):
     from dichtat.core.models import TranslationContext
 
