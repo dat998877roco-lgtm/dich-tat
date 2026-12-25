@@ -20,6 +20,7 @@ from dataclasses import replace
 
 from dichtat.context.cache_key import make_cache_key
 from dichtat.context.headings import heading_translation
+from dichtat.context.names_ja import find_ja_names
 from dichtat.context.normalize import (
     clean_display_text,
     fix_sentence_case,
@@ -36,6 +37,8 @@ from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
 
 log = logging.getLogger(__name__)
+
+_KANA = re.compile("[\u3041-\u30fa]")
 
 
 def _display(source: str, raw: str) -> str | None:
@@ -104,6 +107,8 @@ class TranslationService:
         # Tên riêng đã nhớ theo hồ sơ: (lúc nạp từ DB, tên gốc -> tên đã dịch).
         self._names: dict[str, tuple[float, dict[str, str]]] = {}
         self._names_lock = threading.Lock()
+        # Tên người Nhật đã gặp cùng họ hay kính ngữ, theo hồ sơ (context/names_ja.py).
+        self._ja_names: dict[str, dict[str, str]] = {}
 
     def _key(self, text: str, ctx: TranslationContext) -> str:
         return make_cache_key(
@@ -285,16 +290,37 @@ class TranslationService:
         if not ctx.learn_names:
             return ctx
         names = self._profile_names(ctx.profile_name)
+        read = self._read_ja_names(batch, ctx, names)
         if not names:
-            return ctx
+            return replace(ctx, known_names=read) if read else ctx
         text = "\n".join(_fold(s.text) for s in batch)
         found = [src for src in names if _fold(src) in text and src not in ctx.glossary]
         if not found:
-            return ctx
+            return replace(ctx, known_names=read) if read else ctx
         found.sort(key=len, reverse=True)  # tên dài trước: "Lý Tiêu Dao" trước "Lý"
         found = found[: self.MAX_KNOWN_NAMES]
         self._db.names_used(ctx.profile_name, found)
-        return replace(ctx, known_names=[f"{src} => {names[src]}" for src in found])
+        known = [f"{src} => {names[src]}" for src in found] + read
+        return replace(ctx, known_names=known[: self.MAX_KNOWN_NAMES])
+
+    def _read_ja_names(
+        self, batch: Sequence[Segment], ctx: TranslationContext, names: dict[str, str]
+    ) -> list[str]:
+        """Cách đọc tên người Nhật tra từ bảng trong app, cho bộ dịch hay đọc sai (model trên máy).
+        Tên đã nhớ và tên trong từ điển của người dùng luôn được dùng trước."""
+        if not getattr(self._translator, "needs_name_readings", False) or ctx.target_lang != "vi":
+            return []
+        lang = (ctx.source_lang or "").split("-")[0].lower()
+        texts = [s.text for s in batch]
+        # Không rõ tiếng nguồn: chỉ tra đoạn có kana, chữ Hán không kana có thể là tiếng Trung.
+        if lang != "ja":
+            texts = [] if lang else [t for t in texts if _KANA.search(t)]
+        if not texts:
+            return []
+        with self._names_lock:
+            seen = self._ja_names.setdefault(ctx.profile_name, {})
+            found = find_ja_names(texts, seen)
+        return [f"{a} => {b}" for a, b in found if a not in names and a not in ctx.glossary]
 
     def _learn_names(
         self, batch: Sequence[Segment], out: dict[int, str], ctx: TranslationContext

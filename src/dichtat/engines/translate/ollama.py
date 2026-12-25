@@ -40,6 +40,8 @@ DEFAULT_THREADS = 2
 
 
 class OllamaTranslator:
+    needs_name_readings = True  # hay đọc sai tên người Nhật: service gửi kèm cách đọc tra bảng
+
     def __init__(
         self,
         model: str = DEFAULT_MODEL,
