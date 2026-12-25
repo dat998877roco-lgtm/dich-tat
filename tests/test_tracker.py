@@ -540,19 +540,21 @@ def test_broken_word_pieces_on_one_row_are_absorbed_without_a_joined_translation
     assert only.display_text in (None, "[vi] Mi", "[vi] Ions")
 
 
-def test_short_heading_is_not_found_scattered_inside_a_long_paragraph():
-    """Laptop 25/12: 'CHAPTER XIV' bị coi là mảnh của đoạn văn 687 ký tự vì các mẩu khớp rải rác
-    khắp đoạn cộng lại đủ 80 %; bản dịch đoạn cũ nằm lại gần 6 s sau khi trang cuộn."""
-    from dichtat.core.tracker import fuzzy_contains, loose_key
+def test_heading_over_a_scrolled_paragraph_does_not_keep_it():
+    """Laptop 25/12: trang cuộn mà không dời vùng theo được, tiêu đề 'CHAPTER XIV' nằm trên chỗ
+    đoạn văn cũ và được coi là mảnh đọc lệch của nó (fuzzy_contains cộng mẩu khớp rải rác), đoạn
+    cũ được giữ và bản dịch nằm sai chỗ gần 6 s. Ảnh chỗ đó đã đổi hẳn thì không giữ."""
+    from dichtat.core.tracker import Presence
 
-    para = loose_key(
+    para = (
         "He was interrupted by a summons from the house, and the whole party walked over to the "
         "parsonage together, where Mr. Collins had been expecting them for some time. To "
-        "Catherine and Lydia, who had nothing better to do, it seemed the end of all pleasure. "
-        "Elizabeth, however, had a great deal of interest in the visit, and she observed the "
-        "room with a keen eye, while her cousin explained every piece of furniture with pride."
+        "Catherine and Lydia, who had nothing better to do, it seemed the end of all pleasure."
     )
-    for heading in ("CHAPTER XIV", "PREFACE", "Illustration"):
-        assert not fuzzy_contains(loose_key(heading), para)
-    for piece in ("whole party walked", "parsnage togeher", "Mr Colins had ben"):  # đọc lệch
-        assert fuzzy_contains(loose_key(piece), para)
+    for seen, kept in ((Presence.GONE, False), (Presence.UNSURE, True)):
+        tracker = RegionTracker()
+        tracker.update([TextBlock((), Rect(100, 700, 800, 110), para)])
+        heading = TextBlock((), Rect(100, 780, 300, 30), "CHAPTER XIV")
+        tracker.update([heading], presence=lambda r, seen=seen: seen)
+        texts = [r.source_text for r in tracker.regions()]
+        assert (para in texts) is kept

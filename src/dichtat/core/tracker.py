@@ -63,7 +63,6 @@ KNOWN_TEXTS_MAX = 6  # số chữ cũ (và bản dịch) mỗi vùng còn nhớ 
 COVERED_GONE = 0.5
 # Đoạn chữ dài (khóa lỏng từ chừng này ký tự) đọc lại ở chỗ mới khác vài ký tự vẫn là cùng đoạn.
 LONG_KEY = 30
-FUZZY_SPAN = 1.5  # fuzzy_contains: các mẩu khớp nằm trong khúc dài tối đa chừng này lần chữ ngắn
 # Vùng chỉ còn được giữ nhờ một mảnh chữ của nó: khối chữ khác (từ chừng này chữ cái, không phải
 # mảnh của vùng) nằm trong khung vùng từ chừng này phần diện tích của khối thì vùng đã lỗi thời.
 OTHER_TEXT_LETTERS = 3
@@ -123,27 +122,13 @@ def is_minor_change(old: str, new: str, new_lines: Sequence[str] = ()) -> bool:
 
 
 def fuzzy_contains(small: str, big: str) -> bool:
-    """Khóa lỏng `small` nằm trong `big`, cho phép OCR đọc lệch vài ký tự.
-
-    Các mẩu khớp phải nằm gọn trong một khúc của `big` dài cỡ `small`: cộng mẩu rải rác khắp
-    một đoạn văn dài thì chữ nào cũng "nằm trong" (laptop 25/12: tiêu đề 'CHAPTER XIV' bị coi là
-    mảnh của đoạn 687 ký tự, bản dịch đoạn cũ nằm lại gần 6 s sau khi cuộn)."""
+    """Khóa lỏng `small` nằm trong `big`, cho phép OCR đọc lệch vài ký tự."""
     if not small:
         return True
     if small in big:
         return True
     sm = difflib.SequenceMatcher(None, small, big, autojunk=False)
-    blocks = [b for b in sm.get_matching_blocks() if b.size]
-    need, span = 0.8 * len(small), FUZZY_SPAN * len(small) + 2
-    got, first = 0, 0
-    for block in blocks:  # các mẩu đã theo thứ tự trong cả hai chuỗi
-        got += block.size
-        while block.b + block.size - blocks[first].b > span:
-            got -= blocks[first].size
-            first += 1
-        if got >= need:
-            return True
-    return False
+    return sum(b.size for b in sm.get_matching_blocks()) >= 0.8 * len(small)
 
 
 def similar_long(a: str, b: str) -> bool:
@@ -311,7 +296,9 @@ class RegionTracker:
                     continue
                 region = self._best_match(block.rect, candidates, matched)
                 if region is None:
-                    kept = self._regroup(block, candidates, removed_now, matched, doubtful, parts)
+                    kept = self._regroup(
+                        block, candidates, removed_now, matched, doubtful, parts, presence
+                    )
                     if kept is not None:
                         # OCR lúc gộp lúc tách các dòng gần nhau: khối này chỉ là các vùng đã có
                         # gộp lại, hoặc một mảnh của vùng đã có. Giữ nguyên các vùng cũ.
@@ -521,6 +508,7 @@ class RegionTracker:
         matched: set[int],
         doubtful: Collection[int] = (),
         parts: dict[int, list[TextBlock]] | None = None,
+        presence: Callable[[TextRegion], Presence] | None = None,
     ) -> list[TextRegion] | None:
         """Khối mới không ghép được theo độ chồng: xem nó có đè lên các vùng đã có không.
 
@@ -555,7 +543,18 @@ class RegionTracker:
                 fuzzy_contains(loose_key(r.source_text), key) for r in real
             ):
                 return real
-            part_of = [r for r in real if fuzzy_contains(key, loose_key(r.source_text))]
+            # Khối là mảnh đọc lệch của vùng: chỉ tin khi ảnh chỗ vùng chưa đổi hẳn. fuzzy_contains
+            # cộng mẩu khớp rải rác nên chữ ngắn nào cũng "nằm trong" đoạn văn dài (laptop 25/12:
+            # 'CHAPTER XIV' giữ đoạn văn đã cuộn đi, bản dịch nằm sai chỗ gần 6 s).
+            part_of = [
+                r
+                for r in real
+                if key in loose_key(r.source_text)
+                or (
+                    fuzzy_contains(key, loose_key(r.source_text))
+                    and (presence is None or presence(r) is not Presence.GONE)
+                )
+            ]
             if part_of:
                 if parts is not None:
                     parts.setdefault(part_of[0].region_id, []).append(block)
