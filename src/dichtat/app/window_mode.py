@@ -239,6 +239,10 @@ SPEECH_MARKS = frozenset(".…‥・·•!?！？。、，,~〜～ー-—\"'“�
 # nhưng không chờ quá SPEAKER_HOLD_S kể từ lúc nhãn hiện (chữ bên dưới đổi mãi: đồng hồ, số đếm).
 SPEAKER_HOLD_CHARS = 24
 SPEAKER_HOLD_S = 4.0
+# Danh sách đang cuộn, bảng đang trượt (có chữ vừa dời chỗ): dòng mới lộ ra trước đợi các dòng đang
+# lộ ra tiếp để gửi cùng lô, không đợi quá chừng này giây. Gửi ngay dòng đầu thì các dòng sau phải
+# đợi hết RateGate (cảnh "scroll" 25/12: 6 s thay vì 2,5 s).
+MOVING_HOLD_S = 1.5
 
 
 def speaker_of(label: Rect, body: Rect) -> bool:
@@ -681,6 +685,7 @@ class WindowScanner(QObject):
         self._lock = threading.Lock()
         self._drafting = False  # luồng nháp đang chạy và đã dịch được (đọc trang)
         self._last_scroll_t = -math.inf  # lần cuối thấy trang cuộn (đồng hồ self._clock)
+        self._followed_t = -math.inf  # lần cuối bản dịch trong game dời theo chữ
         self._scroll_starts: list[float] = []  # lúc bắt đầu các lần cuộn gần đây
         self._scroll_dir = 0  # chiều chữ trôi lần cuộn cuối: -1 lên (đọc tiếp), +1 xuống
         self._frame: np.ndarray | None = None
@@ -758,7 +763,7 @@ class WindowScanner(QObject):
         self._tracker.clear()
         self._last_covered = []
         self._drafting = False
-        self._last_scroll_t = -math.inf
+        self._last_scroll_t = self._followed_t = -math.inf
         self._scroll_starts = []
         self._scroll_dir = 0
         self.recent.clear()
@@ -997,6 +1002,9 @@ class WindowScanner(QObject):
         moved = list(pipeline.last_moved)
         if moved or pipeline.last_dy:
             self._saw_scroll(self._clock(), pipeline.last_dy)
+        if pipeline.followed:
+            self._followed_t = self._clock()
+            moved += pipeline.followed
         if pipeline.fade_changed and not removed and not moved:
             # Chữ vừa chìm hẳn hoặc rõ lại: chỉ vẽ lại lớp dịch, không cần quét đầy đủ ngay.
             with self._lock:
@@ -1388,6 +1396,7 @@ class WindowScanner(QObject):
         order: dict[int, tuple[int, int]] = {}
         captions: set[int] = set()
         settled: set[tuple[int, int]] = set()
+        fresh: list[tuple[int, int]] = []  # vừa đứng yên
         next_due: float | None = None
         with self._lock:
             settle = dict(self._settle)
@@ -1428,8 +1437,12 @@ class WindowScanner(QObject):
                 arriving.append(r.rect)
             else:
                 settled.add((r.region_id, r.version))
+                if version == r.version and now - since < MOVING_HOLD_S:
+                    fresh.append((r.region_id, r.version))
                 if len(text) <= SPEAKER_HOLD_CHARS and version == r.version:
                     short.append(((r.region_id, r.version), r.rect, since))
+        if arriving and now - self._followed_t < MOVING_HOLD_S:
+            settled.difference_update(fresh)  # next_due đã có: lúc dòng đang hiện đứng yên
         if arriving and not self.follow_scroll:
             # Tên người nói hiện trước, lời thoại còn đang chạy từng chữ: gửi riêng cái tên là phí
             # một lượt gọi model, câu thoại phải chờ lượt sau (game_sim 25/12, tách "Guide" khỏi

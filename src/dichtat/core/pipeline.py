@@ -21,6 +21,7 @@ from typing import Protocol
 import numpy as np
 
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
+from dichtat.core.follow import Look, find_all, take_look, to_gray
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines, line_ink
 from dichtat.core.models import (
@@ -46,7 +47,7 @@ from dichtat.core.scroll import STEP as SCROLL_STEP
 from dichtat.core.scroll import estimate_scroll, gray_small
 from dichtat.core.service import TranslationService
 from dichtat.core.subtitle_roi import SubtitleLocator, subtitle_boxes
-from dichtat.core.tracker import Presence, RegionTracker
+from dichtat.core.tracker import Presence, RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 
 
@@ -229,6 +230,9 @@ class ScreenPipeline:
         # nhỏ (_sigs) chỉ còn dùng để dời vùng theo trang cuộn.
         self._inks: dict[int, InkSignature] = {}
         self._low_ncc: dict[int, int] = {}  # vùng -> số lần liền tương quan ảnh thu nhỏ thấp
+        # Game: ảnh từng vùng lúc đọc, để tìm lại khi chữ dời chỗ (core/follow.py).
+        self._looks: dict[int, Look] = {}
+        self.followed: list[int] = []  # id vùng vừa dời theo chữ ở lần kiểm tra nhanh gần nhất
         # vùng -> (độ đậm nét lớn nhất từng thấy (ink rms), độ sáng nền lúc đó)
         self._peak: dict[int, tuple[float, float | None]] = {}
         self._last_ink: dict[int, float] = {}  # vùng -> độ đậm nét ở lần xét màn tối trước
@@ -276,6 +280,8 @@ class ScreenPipeline:
         self._force = []
         self._under_cover = []
         self._recent_gone = []
+        self._looks.clear()
+        self.followed = []
         self._doubt.clear()
         self._comic_dirty = True
         self._leading = LeadingMemory()
@@ -530,6 +536,34 @@ class ScreenPipeline:
             self._peak.pop(rid, None)
             self._last_ink.pop(rid, None)
             self._dim.pop(rid, None)
+            self._looks.pop(rid, None)
+
+    def _follow_moved(self, frame: np.ndarray, origin: Rect, gone: Sequence[int]) -> list[int]:
+        """Các vùng `gone` không còn chữ ở chỗ cũ: chữ dời đi gần đó thì dời khung theo, giữ bản
+        dịch. Trả về id đã dời. Chỉ trong game: trang web đã có _follow_scroll."""
+        if not gone or self.follow_scroll or self.comic is not None or self.subtitles is not None:
+            return []
+        regions = [r for rid in gone if (r := self.tracker.get(rid)) is not None and not r.faded]
+        spots = [(r.region_id, r.rect.offset(-origin.x, -origin.y)) for r in regions]
+        steps = find_all(self._looks, to_gray(frame), spots) if spots else {}
+        left = [r.rect for r in self.tracker.regions() if r.region_id not in gone]
+        moved = []
+        for region in regions:
+            if (step := steps.get(region.region_id)) is None:
+                continue
+            target = region.rect.offset(*step)
+            if any(overlap(target, other) >= 0.3 for other in left):
+                continue  # chỗ đó đang là chữ khác
+            left.append(target)
+            region.rect = target
+            region.pending_rect = None
+            local = target.offset(-origin.x, -origin.y)
+            if (sig := region_signature(frame, local)) is not None:
+                self._sigs[region.region_id] = sig
+            self._set_ink(region.region_id, frame, local)
+            self._low_ncc.pop(region.region_id, None)
+            moved.append(region.region_id)
+        return moved
 
     def _drop_covered(self, origin: Rect, hidden: Sequence[Rect]) -> list[int]:
         """Bỏ các vùng chữ chạm phần bị cửa sổ khác che và nhớ chỗ của chúng. Trả về id đã bỏ."""
@@ -577,21 +611,28 @@ class ScreenPipeline:
         self._screen_dim(frame, origin)
         check = self._presence(frame, origin, confirm=LOW_NCC_CONFIRM)
         gone = []
-        reread = []
         now = self.clock()
         self._recent_gone = [g for g in self._recent_gone if now - g[0] <= RECENT_GONE_S]
         for r in self.tracker.regions():
             if not r.rolling and check(r) is Presence.GONE:
                 gone.append(r.region_id)
-                reread.append(r.rect.offset(-origin.x, -origin.y))
+        reread = [
+            r.rect.offset(-origin.x, -origin.y)
+            for r in self.tracker.regions()
+            if r.region_id in gone
+        ]
+        self.followed = self._follow_moved(frame, origin, gone)
+        gone = [rid for rid in gone if rid not in self.followed]
+        for r in self.tracker.regions():
+            if r.region_id in gone:
                 if text := r.display_text:
                     self._recent_gone.append((now, r.rect, text))
         removed = self.tracker.remove(gone)
         self._forget(removed)
-        # Chỗ chữ vừa mất có thể đã là chữ khác (nút 'START' thành 'BACK' khi hoà cảnh): lần quét
-        # đầy đủ tới đọc lại chỗ đó. Ảnh so sánh của lần quét trước có thể đã mang chữ mới mà độ
-        # sáng từng ô gần như không đổi, nên vùng thay đổi không chứa chỗ đó: chữ mới không bao
-        # giờ được đọc (cảnh game giả 24/12).
+        # Chỗ chữ vừa mất hoặc vừa dời đi có thể đã là chữ khác (nút 'START' thành 'BACK' khi hoà
+        # cảnh, dòng kế tiếp của danh sách vừa cuộn): lần quét đầy đủ tới đọc lại chỗ đó. Ảnh so
+        # sánh của lần quét trước có thể đã mang chữ mới mà độ sáng từng ô gần như không đổi, nên
+        # vùng thay đổi không chứa chỗ đó: chữ mới không bao giờ được đọc (cảnh game giả 24/12).
         h, w = frame.shape[:2]
         self._force.extend(p for rect in reread if (p := _padded(rect, w, h)) is not None)
         return [*scrolled_out, *removed]
@@ -794,6 +835,7 @@ class ScreenPipeline:
 
     def _after_update(self, update, frame: np.ndarray, origin: Rect) -> list[Segment]:  # noqa: ANN001
         self._forget(update.removed)
+        gray = None if self.follow_scroll or not update.seen else to_gray(frame)
         for rid in update.seen:
             region = self.tracker.get(rid)
             if region is None:
@@ -806,6 +848,11 @@ class ScreenPipeline:
                 self._sigs[rid] = sig
             self._set_ink(rid, frame, local)
             self._low_ncc.pop(rid, None)
+            if (
+                gray is not None
+                and (look := take_look(gray, local, region.source_text)) is not None
+            ):
+                self._looks[rid] = look
         changed = sorted(update.changed, key=self._priority)
         return [Segment(r.region_id, r.version, r.source_text, r.kind) for r in changed]
 

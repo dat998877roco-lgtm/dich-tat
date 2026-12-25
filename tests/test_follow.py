@@ -1,0 +1,143 @@
+"""Bản dịch trong game bám theo chữ vừa dời chỗ (core/follow.py)."""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+import pytest
+
+from dichtat.core.follow import find, find_all, take_look, to_gray
+from dichtat.core.models import OcrLine, Rect
+from dichtat.core.pipeline import ScreenPipeline
+
+SIZE = (500, 800)
+
+
+def screen(*texts: tuple[str, int, int], shade: int = 30) -> np.ndarray:
+    img = np.full((*SIZE, 3), shade, np.uint8)
+    for text, x, y in texts:
+        cv2.putText(img, text, (x, y + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (235, 235, 235), 2)
+    return img
+
+
+def box(text: str, x: int, y: int) -> Rect:
+    (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 2)
+    return Rect(x - 2, y + 24 - h - 2, w + 4, h + 10)
+
+
+def look_for(text: str, x: int, y: int):
+    return take_look(to_gray(screen((text, x, y))), box(text, x, y), text)
+
+
+@pytest.mark.parametrize("step", [(0, -64), (37, 0), (-150, 121), (3, -7)])
+def test_finds_moved_text(step):
+    dx, dy = step
+    look = look_for("Track the white stag", 200, 200)
+    after = to_gray(screen(("Track the white stag", 200 + dx, 200 + dy), ("Win a duel", 40, 420)))
+    assert find(look, after, box("Track the white stag", 200, 200))[1:] == step
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        [],
+        [("Brew a healing potion", 200, 150)],
+        [("Potion x3", 200, 130), ("Potion x3", 200, 270)],  # hai chỗ như nhau: không đoán
+        [("Potion x3", 200, 460)],  # quá xa
+    ],
+)
+def test_does_not_guess(others):
+    look = look_for("Potion x3", 200, 200)
+    assert find(look, to_gray(screen(*others)), box("Potion x3", 200, 200)) is None
+
+
+def test_nothing_to_look_for():
+    flat = to_gray(screen())
+    assert take_look(flat, Rect(100, 100, 200, 30)) is None  # không có nét
+    assert take_look(flat, Rect(-5, 100, 200, 30)) is None  # vắt qua mép
+    assert find_all({}, flat, [(1, Rect(100, 100, 200, 30))]) == {}
+
+
+def test_twin_lines_follow_their_group():
+    """Hai dòng giống hệt nhau: độ dời của dòng khác trong cùng danh sách cho biết dòng nào."""
+    rows = [("Obtained a wolf fang", 100, 150), ("Rusty key", 100, 210), ("Rusty key", 100, 270)]
+    before, after = (to_gray(screen(*[(t, x, y - d) for t, x, y in rows])) for d in (0, 60))
+    spots = [(i, box(*row)) for i, row in enumerate(rows)]
+    looks = {i: take_look(before, rect) for i, rect in spots}
+    assert find_all(looks, after, spots) == {0: (0, -60), 1: (0, -60), 2: (0, -60)}
+
+
+def test_numbered_line_only_moves_with_others():
+    looks = {1: look_for("Potion x3", 100, 150), 2: look_for("Healing herb", 100, 210)}
+    spots = [(1, box("Potion x3", 100, 150)), (2, box("Healing herb", 100, 210))]
+    alone = to_gray(screen(("Potion x5", 100, 190)))
+    assert find_all(looks, alone, spots) == {}
+    both = to_gray(screen(("Potion x3", 100, 190), ("Healing herb", 100, 250)))
+    assert find_all(looks, both, spots) == {1: (0, 40), 2: (0, 40)}
+
+
+def test_two_lines_never_share_one_place():
+    """ "Potion x3" cuộn mất, "Potion x5" còn: chỗ đó là của "Potion x5"."""
+    rows = [("Potion x3", 100, 150), ("Potion x5", 100, 210), ("Healing herb", 100, 270)]
+    looks = {i: look_for(*row) for i, row in enumerate(rows)}
+    spots = [(i, box(*row)) for i, row in enumerate(rows)]
+    after = to_gray(screen(("Potion x5", 100, 130), ("Healing herb", 100, 190)))
+    assert find_all(looks, after, spots) == {1: (0, -80), 2: (0, -80)}
+
+
+class ScriptedOcr:
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, int, int]] = []
+
+    def recognize(self, image, lang=None):  # noqa: ANN001, ANN201, ARG002
+        if image.shape[:2] != SIZE:
+            return []
+        return [OcrLine(t, box(t, x, y), 1.0, "en") for t, x, y in self.rows]
+
+
+def pipeline_with(rows, **kwargs) -> tuple[ScreenPipeline, Rect]:
+    ocr = ScriptedOcr()
+    ocr.rows = rows
+    pipe = ScreenPipeline(ocr, ocr_lang="en", **kwargs)
+    origin = Rect(1000, 50, SIZE[1], SIZE[0])
+    pipe.scan(screen(*rows), origin)
+    return pipe, origin
+
+
+ROWS = [("Repair the broken bridge", 60, 200), ("Light the northern beacon", 60, 300)]
+
+
+def test_quick_check_moves_regions_with_their_text():
+    pipe, origin = pipeline_with(ROWS)
+    before = {r.region_id: r.rect for r in pipe.tracker.regions()}
+    assert len(before) == 2
+    gone = pipe.quick_check(screen(*[(t, x, y - 70) for t, x, y in ROWS]), origin)
+    assert gone == [] and set(pipe.followed) == set(before)
+    assert {r.region_id: r.rect for r in pipe.tracker.regions()} == {
+        rid: rect.offset(0, -70) for rid, rect in before.items()
+    }
+    # Chỗ cũ có thể đã là dòng mới lộ ra: lần quét tới phải đọc lại.
+    assert any(f.intersection(box(*ROWS[1])) for f in pipe._force)
+    # Đứng yên ở chỗ mới: không còn gì để dời.
+    pipe.quick_check(screen(*[(t, x, y - 70) for t, x, y in ROWS]), origin)
+    assert pipe.followed == []
+
+
+def test_quick_check_removes_text_that_left():
+    pipe, origin = pipeline_with(ROWS)
+    gone = pipe.quick_check(screen(("Repair the broken bridge", 60, 130)), origin)
+    assert len(gone) == 1 and len(pipe.followed) == 1
+    assert [r.source_text for r in pipe.tracker.regions()] == ["Repair the broken bridge"]
+
+
+def test_web_reading_keeps_its_own_way():
+    pipe, origin = pipeline_with(ROWS, follow_scroll=True)
+    pipe.quick_check(screen(("Repair the broken bridge", 160, 130)), origin)
+    assert pipe.followed == [] and not pipe._looks
+
+
+def test_reset_forgets_looks():
+    pipe, _ = pipeline_with(ROWS)
+    assert pipe._looks
+    pipe.reset()
+    assert not pipe._looks and pipe.followed == []
