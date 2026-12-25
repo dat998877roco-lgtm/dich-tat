@@ -281,6 +281,8 @@ class _OracleModel:
 
     _eos = 0
     _shortlist = (0, None, None)
+    _fast = None
+    _best = firefox_mt.MarianModel._best
 
     def __init__(self, truth):
         import numpy as np
@@ -349,6 +351,7 @@ def test_real_model_shortlist_output_matches_full_vocabulary(monkeypatch):
     ]
     monkeypatch.setattr(firefox_mt, "SHORTLIST_TOP", 0)
     model._always, model._case_pair = model._shortlist_extras()
-    small = model.translate(texts)
+    # Từng câu một: bản 8 bit làm tròn theo cả lô, câu khác lô có thể khác vài chữ
+    small = model.translate(texts, batch_size=1)
     model._shortlist = None
-    assert small == model.translate(texts)
+    assert small == model.translate(texts, batch_size=1)
