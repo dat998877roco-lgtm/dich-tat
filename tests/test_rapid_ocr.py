@@ -407,3 +407,41 @@ def test_handwriting_model_output_gets_word_spaces():
         img = Image.new("RGB", (480, 80), (250, 248, 240))
         ImageDraw.Draw(img).text((12, 20), text, fill=(30, 30, 40), font=font)
         assert [ln.text for ln in ocr._read(np.asarray(img), "ko-hw", "ko")] == [text]
+
+
+def _box(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+def _span(box):
+    return float(box[:, 0].min()), float(box[:, 0].max())
+
+
+def test_widen_ends_keeps_away_from_neighbours_and_edges():
+    from dichtat.engines.ocr.rapid_ocr import END_MARGIN, widen_ends
+
+    m = END_MARGIN * 20
+    boxes = [_box(100, 10, 198, 30), _box(5, 50, 100, 70), _box(110, 50, 195, 70)]
+    wide = widen_ends(boxes, 200)
+    assert _span(wide[0]) == (100 - m, 199)  # không ra ngoài ảnh
+    assert _span(wide[1]) == (0, 100)  # bên phải có khung sát trên cùng dòng
+    assert _span(wide[2]) == (110, 199)
+    assert np.array_equal(wide[0][:, 1], [10, 10, 30, 30])
+    tall, tilted = _box(50, 10, 70, 120), [[10, 10], [110, 40], [105, 60], [5, 30]]
+    kept = widen_ends([tall, tilted], 400)
+    assert np.array_equal(kept, np.float32([tall, tilted]))
+    assert widen_ends(np.empty((0, 4, 2)), 100).shape == (0, 4, 2)
+
+
+@needs_ocr
+@needs_font
+@pytest.mark.parametrize(
+    ("lang", "text"),
+    [("zh", "一直没有领悟到这些"), ("zh", "一些要点摘要如下"), ("ja", "一部の疾患の原因は")],
+)
+def test_thin_first_character_is_kept(engines, lang, text):
+    img = render([text], 26, fg=(250, 250, 250), bg=(30, 40, 50), lang=lang)
+    lines = engines[lang].recognize(img)
+    assert "".join(ln.text for ln in lines) == text
+    ink = np.flatnonzero((img[:, :, 0] > 150).any(axis=0))
+    assert lines[0].rect.x <= ink[0]  # khung che cả chữ 一

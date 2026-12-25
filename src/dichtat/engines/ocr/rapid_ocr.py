@@ -242,6 +242,53 @@ def polygon_rect(box: Any) -> Rect:
     return Rect(x0, y0, max(1, int(x1) - x0), max(1, int(y1) - y0))
 
 
+# Bước tìm chữ hay bỏ sót nét ngang mảnh ở đầu dòng: 一切 đọc thành 切, 一緒に thành 緒に (120 dòng
+# Trung, Nhật bắt đầu bằng 一: mất chữ này ở 52 dòng). Nới hai đầu khung chừng này lần chiều cao
+# dòng trước khi đọc. Chỉ cho tiếng Nhật, Trung: tiếng Anh, Hàn không mất chữ kiểu này.
+END_MARGIN = 0.35
+YI_MARGIN = 0.6  # dòng đọc ra bắt đầu bằng 一: khung che bản gốc nới chừng này cho kín cả chữ
+WIDEN_LANGS = frozenset({"ja", "zh", "zh-tw"})
+
+
+def widen_ends(boxes: Any, width: int, margin: float = END_MARGIN) -> np.ndarray:
+    """Nới hai đầu các khung chữ ngang. Bên nào có khung khác nằm sát trên cùng dòng thì giữ
+    nguyên bên đó, để không đọc trùng chữ của khung kia. Khung đứng hoặc nghiêng giữ nguyên."""
+    out = np.array(boxes, dtype=np.float32)
+    if out.ndim != 3 or out.shape[1:] != (4, 2):
+        return out
+    bounds = [(*b.min(axis=0), *b.max(axis=0)) for b in out]
+    for i, (x0, y0, x1, y1) in enumerate(bounds):
+        h = y1 - y0
+        if x1 - x0 < h or abs(out[i, 0, 1] - out[i, 1, 1]) > 0.2 * h:
+            continue
+        left, right = max(0.0, x0 - margin * h), min(float(width - 1), x1 + margin * h)
+        for j, (a0, b0, a1, b1) in enumerate(bounds):
+            if j == i or min(b1, y1) - max(b0, y0) <= 0.3 * min(h, b1 - b0):
+                continue
+            if a0 < x0 and a1 > x0 - 2 * h:
+                left = x0
+            if a1 > x1 and a0 < x1 + 2 * h:
+                right = x1
+        out[i, (0, 3), 0] -= max(0.0, x0 - left)
+        out[i, (1, 2), 0] += max(0.0, right - x1)
+    return out
+
+
+def _widen_crops(engine: Any) -> None:
+    """Cho RapidOCR cắt ảnh từng dòng theo khung đã nới. Khung trả về vẫn là khung gốc."""
+    crop = getattr(engine, "crop_text_regions", None)
+    if crop is None:  # bản RapidOCR khác không có bước này: đọc như cũ
+        return
+
+    def crop_wide(img: np.ndarray, *args: Any, **kwargs: Any) -> Any:
+        # RapidOCR 3.10 gọi crop_text_regions(img, boxes). Bản khác gọi kiểu khác thì để nguyên.
+        if args:
+            args = (widen_ends(args[0], img.shape[1]), *args[1:])
+        return crop(img, *args, **kwargs)
+
+    engine.crop_text_regions = crop_wide
+
+
 def to_bgr(image: np.ndarray) -> np.ndarray:
     """BGRA/BGR/xám -> BGR liên tục trong bộ nhớ (RapidOCR nhận BGR như OpenCV)."""
     if image.ndim == 2:
@@ -405,6 +452,8 @@ class RapidOcr:
             except Exception as e:
                 hint = " (lần đầu cần mạng để tải mô hình)" if lang not in BUNDLED_LANGS else ""
                 raise RuntimeError(f"Không nạp được mô hình đọc chữ {lang}{hint}: {e}") from e
+            if lang in WIDEN_LANGS:
+                _widen_crops(eng)
             if extra is not None:  # để xem log biết đang đọc bằng model nào (laptop 24/12)
                 log.info("Đã nạp %s: %s", extra.label, folder.name)
             self._engines[lang] = eng
@@ -456,6 +505,7 @@ class RapidOcr:
             return []
         words = getattr(result, "word_results", None) or () if hw else ()
         gray = bgr.mean(axis=2).astype(np.uint8) if words else None
+        wide = widen_ends(boxes, bgr.shape[1], YI_MARGIN) if engine in WIDEN_LANGS else boxes
         lines: list[OcrLine] = []
         for i, (box, text, score) in enumerate(zip(boxes, txts, scores, strict=False)):
             text = str(text)
@@ -465,6 +515,9 @@ class RapidOcr:
             text = clean_cjk_spaces(text).strip()
             if not text or float(score) < self._min_score:
                 continue
+            if engine in WIDEN_LANGS and text[0] == "一":
+                # Chữ 一 thường nằm ngoài khung gốc: khung phải che cả nó. Chỉ nới bên trái.
+                box = np.array([wide[i][0], box[1], box[2], wide[i][3]])
             lines.append(OcrLine(text, polygon_rect(box), float(score), code))
         # Thứ tự đọc: trên xuống, trái sang
         lines.sort(key=lambda ln: (ln.rect.y, ln.rect.x))
