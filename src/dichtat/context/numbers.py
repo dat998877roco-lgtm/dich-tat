@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from dichtat.context.normalize import loose_key
+from dichtat.context.normalize import meaning_key
 
 _NUM = re.compile(r"\d+(?:[.,:/]\d+)*")
 _MARK = re.compile("\ue000(\\d+)(s?)\ue001")
@@ -28,7 +28,7 @@ def template_key(text: str) -> str | None:
     """Khóa so sánh của mẫu: mọi con số thành "0". None nếu chữ không có số hoặc quá ít chữ."""
     if not _NUM.search(text):
         return None
-    key = loose_key(_NUM.sub("0", text), fold_case=False)
+    key = meaning_key(_NUM.sub("0", text))
     if sum(ch.isalpha() for ch in key) < MIN_LETTERS:
         return None
     return key

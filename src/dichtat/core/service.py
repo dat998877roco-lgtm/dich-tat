@@ -28,7 +28,7 @@ from dichtat.context.normalize import (
     clean_display_text,
     fix_sentence_case,
     fix_vi_spelling,
-    loose_key,
+    meaning_key,
     normalize_text,
 )
 from dichtat.context.numbers import fill_template, make_template, template_key
@@ -152,18 +152,20 @@ class TranslationService:
     ) -> str | None:
         """Khóa bộ nhớ dịch phụ theo chữ đã bỏ dấu câu, khoảng trắng, dấu lạ: cùng một dòng chữ
         game mà OCR đọc lệch chút ít ("Duel Pass." / "Duel Pass" / "Duel Pas s") dùng lại bản dịch
-        đã có, không tốn thêm lượt gọi model. Chữ quá ngắn thì không dùng (dễ trùng nhầm)."""
-        key = loose_key(text, fold_case=False)
+        đã có, không tốn thêm lượt gọi model. Dấu làm đổi nghĩa thì giữ (meaning_key).
+        Chữ quá ngắn thì không dùng (dễ trùng nhầm)."""
+        key = meaning_key(text)
         if len(key) < 4:
             return None
-        return self._key("\u241f" + key, ctx, speaker)
+        # "2": khóa trước vòng 49 bỏ cả dấu hỏi, dấu trừ, dấu kana nên có thể đang giữ bản dịch sai.
+        return self._key("\u241f2" + key, ctx, speaker)
 
     def _template_key(
         self, text: str, ctx: TranslationContext, speaker: Address | None = None
     ) -> str | None:
         """Khóa mẫu theo con số: "Gold 3,450" và "Gold 12,800" cùng khóa."""
         key = template_key(text)
-        return None if key is None else self._key("\u2400" + key, ctx, speaker)
+        return None if key is None else self._key("\u24002" + key, ctx, speaker)
 
     def lookup(
         self, segments: Sequence[Segment], ctx: TranslationContext
