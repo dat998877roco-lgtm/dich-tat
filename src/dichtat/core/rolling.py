@@ -32,6 +32,15 @@ PART_MIN = 3.0  # câu dở chỉ hiện thêm khi có thêm chừng này từ (
 SAME_WORD = 0.7  # OCR đọc lệch vài chữ cái: giống từ đã có từ mức này là cùng từ
 SAME_ROW = 0.85  # tương tự, cho cả dòng (bỏ dấu cách: OCR hay dính hai từ)
 CLAUSE_MIN = 5.0  # dấu phẩy sau chừng này từ (kể từ phần đã hiện) cũng là chỗ hiện thêm
+# Dòng dưới cùng thấp hơn chừng này lần cỡ chữ: trình phát che mất chân chữ. Laptop 25/12, YouTube:
+# khung cao 25 so với 32, Windows OCR đọc 'non-eurooean', 'histo', 'immi rant rou s'. Chữ của dòng
+# đó là chữ tạm tới khi nó nhảy lên trên hoặc người nói ngừng.
+CLIPPED_ROW = 0.85
+# Dòng thấp vì không có chữ có chân ("is a cat at home") cũng trông như bị che. Chỉ coi dòng dưới là
+# chữ tạm sau chừng này lần đọc lại ở dòng trên có thêm g, p, y mà lần đầu không có một chữ nào.
+CLIP_VOTES = 2
+REREAD_SAME = 0.6  # lần đọc lại ở dòng trên giống lần đọc cũ từ mức này thì thay
+_DESCENDERS = frozenset("gjpqy")
 
 DETECT_S = 8.0  # hai lần dài thêm và một lần nhảy dòng phải thấy trong khoảng này
 DETECT_GROWTHS = 2
@@ -90,6 +99,29 @@ def _continues(old: str, new: str) -> bool:
     return a == b or difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= SAME_ROW
 
 
+def _alike(old: Sequence[str], new: Sequence[str]) -> float:
+    a, b = "".join(_fold(w) for w in old), "".join(_fold(w) for w in new)
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a and b else 0.0
+
+
+def _descenders(words: Sequence[str]) -> int:
+    return sum(c in _DESCENDERS for w in words for c in _fold(w))
+
+
+def _fuller(old: Sequence[str], new: Sequence[str]) -> bool:
+    """`new` là `old` đọc lại trọn hơn: giống nhau, và có thêm chữ có chân (g, p, y...) hoặc dài
+    hơn. Lần đọc lại tệ hơn lần đầu thì giữ lần đầu."""
+    a, b = "".join(_fold(w) for w in old), "".join(_fold(w) for w in new)
+    if not a or not b or a == b or _alike(old, new) < REREAD_SAME:
+        return False
+    return _descenders(new) > _descenders(old) or len(b) > len(a)
+
+
+def _moved(pos: int, i1: int, i2: int, size: int) -> int:
+    """Vị trí `pos` trong chuỗi từ sau khi từ i1 tới i2 được thay bằng `size` từ."""
+    return pos + size - (i2 - i1) if pos >= i2 else min(pos, i1 + size)
+
+
 def _weight(words: Sequence[str]) -> float:
     return sum(CJK_WEIGHT if _IS_CJK.match(w) else 1.0 for w in words)
 
@@ -121,6 +153,9 @@ class CaptionStream:
         self._sent_partial = True
         self._sent_at = float("-inf")
         self._last_new = float("-inf")
+        self._soft: int | None = None  # từ vị trí này là chữ của dòng dưới bị che chân
+        self._dirty = False  # câu đang hiện vừa được sửa từ: đưa ra lại
+        self._clip_votes = 0  # số lần đọc lại cho thấy trình phát che chân chữ dòng dưới
 
     def matches(self, rows: Sequence[str]) -> bool:
         return self._align([t for row in rows for t in tokens(row)]) is not None
@@ -142,8 +177,8 @@ class CaptionStream:
             return None
         return base + last.a - last.b, base + last.a + last.size, last.b + last.size
 
-    def feed(self, rows: Sequence[str], now: float) -> Step:
-        """Các dòng đang hiện, từ trên xuống."""
+    def feed(self, rows: Sequence[str], now: float, clipped: bool = False) -> Step:
+        """Các dòng đang hiện, từ trên xuống. `clipped`: dòng dưới cùng bị che chân chữ."""
         new: list[str] = []
         breaks: list[int] = []
         for row in rows:
@@ -165,7 +200,52 @@ class CaptionStream:
             self._last_new = now
         self._ends = {e for e in self._ends if e <= len(self.words)}
         self._ends |= {offset + b for b in breaks[:-1] if offset + b > 0}
+        if len(breaks) > 1:
+            self._correct(new[: breaks[-2]], len(new) - breaks[-2])
+        last = len(new) - (breaks[-2] if len(breaks) > 1 else 0)
+        clips = clipped and self._clip_votes >= CLIP_VOTES
+        self._soft = max(0, len(self.words) - last) if clips else None
         return Step.MORE if used < len(new) else Step.SAME
+
+    def _correct(self, upper: list[str], tail: int) -> None:
+        """Dòng đã nhảy lên trên được đọc trọn: thay các từ lần trước đọc cụt ở dòng dưới ('immi
+        rant rou s' thành 'immigrant groups'). `tail`: số từ của dòng dưới cùng, ở cuối chuỗi,
+        không đụng tới. Câu đang hiện có từ bị sửa thì đưa ra lại."""
+        end = len(self.words) - tail
+        # Các dòng trên nằm ngay trước dòng dưới cùng. Khớp xa hơn thì từ hay gặp ("people") ghép
+        # nhầm vào câu trước. Thêm chỗ cho từ cụt bị tách đôi ('immi rant').
+        base = max(0, end - len(upper) - len(upper) // 2 - 2)
+        old = self.words[base:end]
+        found = difflib.SequenceMatcher(
+            None, [_fold(w) for w in old], [_fold(w) for w in upper], autojunk=False
+        )
+        edits = []
+        for tag, i1, i2, j1, j2 in found.get_opcodes():
+            if tag != "replace":
+                continue
+            new = upper[j1:j2]
+            # Đầu, cuối dòng trên: phần chuỗi cũ khớp vào đó có thể kéo dài sang dòng khác.
+            if j1 == 0:
+                i1 = max(
+                    range(max(i1, i2 - len(new) - 3), i2), key=lambda k: _alike(old[k:i2], new)
+                )
+            if j2 == len(upper):
+                i2 = max(
+                    range(i1 + 1, min(i2, i1 + len(new) + 3) + 1),
+                    key=lambda k: _alike(old[i1:k], new),
+                )
+            if _fuller(old[i1:i2], new):
+                edits.append((base + i1, base + i2, new))
+                if _descenders(new) and not _descenders(old[i1:i2]):
+                    self._clip_votes += 1
+        for i1, i2, words in reversed(edits):
+            if self._start <= i1 < self._sent:
+                self._dirty = True
+            self.words[i1:i2] = words
+            size = len(words)
+            self._start = _moved(self._start, i1, i2, size)
+            self._sent = _moved(self._sent, i1, i2, size)
+            self._ends = {_moved(e, i1, i2, size) for e in self._ends if not i1 < e < i2}
 
     @property
     def waiting(self) -> bool:
@@ -186,21 +266,28 @@ class CaptionStream:
                 # Câu đang hiện đã trọn: sang câu sau khi câu sau đủ dài.
                 ready = quiet or _weight(rest) >= MIN_UNIT
                 if not ready or now - self._sent_at < HOLD_S:
-                    return None
-                self._start = self._sent
+                    return self._resend()
+                self._start, self._dirty = self._sent, False
         end, partial = self._cut(stable, quiet)
         if end <= self._start or (end == self._sent and partial == self._sent_partial):
-            return None
+            return self._resend()
         if end < self._sent:
-            return None
+            return self._resend()
         if partial and _weight(words[self._sent : end]) < PART_MIN:
-            return None
+            return self._resend()
         same_text = end == self._sent
-        self._sent, self._sent_partial = end, partial
+        self._sent, self._sent_partial, self._dirty = end, partial, False
         if not same_text:
             self._sent_at = now
         self._trim()
         return Unit(join_tokens(words[self._start : self._sent]), partial)
+
+    def _resend(self) -> Unit | None:
+        """Phần câu đang hiện vừa được sửa từ (đọc lại ở dòng trên): đưa ra lại để dịch lại."""
+        if not self._dirty or self._sent <= self._start:
+            return None
+        self._dirty = False
+        return Unit(join_tokens(self.words[self._start : self._sent]), self._sent_partial)
 
     def _closes(self, end: int) -> bool:
         """Câu kết thúc ở từ thứ `end` là hết hẳn, từ sau thuộc câu khác."""
@@ -213,10 +300,18 @@ class CaptionStream:
     def _stable_end(self, quiet: bool) -> int:
         """Tới từ nào thì chữ đã yên: cuối dòng đã đầy, hết câu, dấu phẩy; từ cuối cùng có thể
         đang hiện dở nên không tính."""
-        words = self.words
-        if quiet or _SENTENCE_END.search(words[-1]):
+        if quiet:
+            return len(self.words)
+        # Dòng dưới bị che chân chữ: chữ của nó chưa tính là yên, đợi nó nhảy lên được đọc lại.
+        words = self.words if self._soft is None else self.words[: self._soft]
+        if not words:
+            return 0
+        if _SENTENCE_END.search(words[-1]):
             return len(words)
-        best = max((e for e in self._ends if e < len(words)), default=0)
+        if self._soft is None:
+            best = max((e for e in self._ends if e < len(words)), default=0)
+        else:
+            best = len(words)  # các dòng trên đã đầy
         for i in range(len(words) - 2, max(best, self._start) - 1, -1):
             if _SENTENCE_END.search(words[i]):
                 return i + 1
@@ -312,7 +407,8 @@ class RollingCaptions:
         ids = {id(ln) for ln in mine}
         rest = [ln for ln in lines if id(ln) not in ids]
         rows = _rows(mine)
-        step = self._stream.feed([_row_text(r) for r in rows], now)
+        clipped = max(ln.rect.h for ln in rows[-1]) < CLIPPED_ROW * self._height
+        step = self._stream.feed([_row_text(r) for r in rows], now, clipped)
         if step is Step.MORE:
             self._resets = 0
         elif step is Step.OTHER:

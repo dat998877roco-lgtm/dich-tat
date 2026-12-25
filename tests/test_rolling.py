@@ -290,3 +290,58 @@ def test_paused_caption_left_on_screen_for_long_still_goes_when_it_changes():
         now[0] += 0.5
         pipe.scan(empty, origin)
     assert not any(r.rolling for r in pipe.tracker.regions())
+
+
+CLIPPED_SPEECH = (
+    "American history should be taught as a story of many people. Black Americans and immigrant "
+    "groups from every region helped shape it. Young people deserve a very strong grasp of that "
+    "history, not just a page in a gray textbook."
+)
+
+
+def _clip(text: str) -> str:
+    """Dòng dưới bị trình phát che chân chữ: OCR mất g, p, q, y, j."""
+    return " ".join(
+        w for w in ("".join(c for c in word if c not in "gpqyj") for word in text.split()) if w
+    )
+
+
+def test_caption_row_with_cut_off_letters_waits_and_is_reread_when_it_rises():
+    """Laptop 25/12, YouTube: dòng dưới cùng bị che chân chữ (khung cao 25 so với 32), Windows OCR
+    đọc 'immi rant rou s', 'histo'. Lên dòng trên thì đọc đúng. Chữ dòng dưới là chữ tạm; lời đã
+    đưa đi dịch không được có từ cụt."""
+    caps = RollingCaptions()
+    units = []
+    total = len(CLIPPED_SPEECH.split())
+    for k in range(int(total / 1.5) + 8):
+        rows = rows_at(CLIPPED_SPEECH, min(total, 1 + int(k * 1.5)))
+        shown = [
+            OcrLine(
+                text if i < len(rows) - 1 else _clip(text),
+                Rect(X, Y + STEP * i, 16 * len(text), 32 if i < len(rows) - 1 else 25),
+            )
+            for i, text in enumerate(rows)
+        ]
+        found = caps.scan(shown, [Rect(0, 0, 1600, 900)], k * 0.5)
+        if found.unit is not None:
+            units.append(found.unit)
+    assert caps.area is not None
+    finished = [u.text for u in units if not u.partial]
+    assert "Black Americans and immigrant groups from every region helped shape it." in finished
+    clipped_words = {"immirant", "rous", "histor", "stor", "eole", "oun", "ver"}
+    for unit in units[:-1]:  # câu cuối hết lời thì dòng dưới không còn nhảy lên được nữa
+        assert not clipped_words & set(unit.text.lower().replace(".", " ").split()), unit.text
+
+
+def test_reread_line_replaces_cut_words_in_the_sentence_being_shown():
+    stream = CaptionStream()
+    stream.feed(["Black Americans and immi rant rou s from"], 0.0)
+    first = stream.unit(1.0)  # người nói ngừng: đưa ra cả phần cụt
+    assert first is not None and "rou s" in first.text
+    stream.feed(["Black Americans and immigrant groups from", "every"], 1.2)
+    again = stream.unit(1.3)
+    assert again is not None and again.text == "Black Americans and immigrant groups from"
+    assert stream.unit(1.4) is None
+    # Lần đọc lại tệ hơn lần đầu thì giữ lần đầu.
+    stream.feed(["Black Americans and immi rant rou s from", "every"], 1.5)
+    assert "immigrant groups" in join_tokens(stream.words)
