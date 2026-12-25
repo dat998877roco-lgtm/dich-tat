@@ -151,6 +151,21 @@ def test_lone_game_button_word_by_table_not_by_model(db):
     assert len(tr.calls) == 6
 
 
+def test_bar_beside_a_button_read_as_i_is_dropped(db):
+    """Laptop 25/12, Master Duel: vạch xanh cạnh nút bị OCR đọc thành "I": "I SHOP" ra "Tôi mua
+    sắm". Bỏ "I", "|", "l" trước tên mục viết hoa; "I QUIT", "I shop here" vẫn để model."""
+    tr = MockTranslator()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext(profile_name="Master Duel", source_lang="en", target_lang="vi")
+    texts = ["I SHOP", "I DECK", "| SOLO", "lSHOP", "DECK"]
+    out = svc.translate([Segment(i, 1, t) for i, t in enumerate(texts)], ctx)
+    assert [t.text for t in out] == ["CỬA HÀNG", "BỘ BÀI", "CHƠI ĐƠN", "CỬA HÀNG", "BỘ BÀI"]
+    assert tr.calls == []
+    for text in ("I QUIT", "I shop here", "INVENTORY BAG", "I Shop"):
+        svc.translate([Segment(9, 1, text)], ctx)
+    assert len(tr.calls) == 4
+
+
 def test_user_correction_still_wins_over_heading_rule(db):
     svc = TranslationService(MockTranslator(), db)
     ctx = TranslationContext(profile_name="web", target_lang="vi")

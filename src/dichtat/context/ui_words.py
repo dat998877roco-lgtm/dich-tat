@@ -41,9 +41,19 @@ UI_WORDS_EN: dict[str, str] = {
     "new game": "trò chơi mới",
     "start": "bắt đầu",
     "next": "tiếp",
+    "deck": "bộ bài",
+    "solo": "chơi đơn",
 }
 
 _WORDS = re.compile(r"[A-Za-z]+(?: [A-Za-z]+)?")
+# Vạch màu cạnh nút bị OCR đọc thành "I", "|", "l": laptop 25/12, Master Duel, "I SHOP" ->
+# "Tôi mua sắm", "I DECK" -> "Bộ bài của tôi". Chỉ bỏ trước tên mục viết hoa (danh từ): "I QUIT"
+# có thể là lời thoại "Tôi bỏ cuộc".
+_BAR = re.compile(r"[|Il1]\s*(?=[A-Z])")
+_BAR_NOUNS = frozenset(
+    "shop store settings options missions quests inventory friends notices notifications news "
+    "profile deck solo".split()
+)
 
 
 def ui_word_translation(
@@ -58,6 +68,10 @@ def ui_word_translation(
     if source_lang and source_lang.split("-")[0].lower() != "en":
         return None
     s = " ".join(text.split())
+    if (bar := _BAR.match(s)) is not None:
+        rest = s[bar.end() :]
+        if rest.isupper() and rest.lower() in _BAR_NOUNS:
+            s = rest
     if not _WORDS.fullmatch(s):
         return None
     word = UI_WORDS_EN.get(s.lower())
