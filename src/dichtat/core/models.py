@@ -186,6 +186,7 @@ class Segment:
     text: str
     kind: ContentKind = ContentKind.UNKNOWN
     speaker: Address | None = None  # cách xưng hô của người nói câu này, None = không biết
+    before: str = ""  # câu nói ngay trước, chỉ có khi nghĩa của câu này tùy vào nó ("Right.")
 
 
 @dataclass(frozen=True, slots=True)

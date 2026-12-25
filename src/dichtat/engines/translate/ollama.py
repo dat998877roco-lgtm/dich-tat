@@ -65,6 +65,19 @@ def predict_cap(segments: Sequence[Segment]) -> int:
     )
 
 
+def with_lines_before(segments: Sequence[Segment]) -> list[Segment]:
+    """Chèn câu nói trước (Segment.before) vào ngay trước câu ngắn cần nó, với id riêng. Bản dịch
+    của câu chèn bị bỏ. Câu trước đã có sẵn trong lô thì thôi."""
+    out: list[Segment] = []
+    spare = max((s.region_id for s in segments), default=0) + 1
+    for seg in segments:
+        if seg.before and not (out and out[-1].text == seg.before):
+            out.append(Segment(spare, 1, seg.before, seg.kind))
+            spare += 1
+        out.append(seg)
+    return out
+
+
 class OllamaTranslator:
     name_reading_langs = ("ja",)  # hay đọc sai tên người Nhật: service gửi kèm cách đọc tra bảng
 
@@ -135,7 +148,8 @@ class OllamaTranslator:
         if not segments:
             return {}
         names = terms(ctx.glossary, ctx.known_names)
-        segments = [replace(s, text=convert(s.text, names)) for s in segments]
+        wanted = {s.region_id for s in segments}
+        segments = [replace(s, text=convert(s.text, names)) for s in with_lines_before(segments)]
         system = build_system_prompt(ctx) + (
             "\n\nChỉ trả về JSON đúng schema: "
             + json.dumps(OUTPUT_SCHEMA, ensure_ascii=False, separators=(",", ":"))
@@ -168,7 +182,7 @@ class OllamaTranslator:
         content = (data.get("message") or {}).get("content") if isinstance(data, dict) else None
         if not isinstance(content, str) or not content.strip():
             raise TranslationError("Bộ dịch trên máy không trả bản dịch.")
-        return parse_translations(content, {s.region_id for s in segments})
+        return parse_translations(content, wanted)
 
     def find_address(self, lines: Sequence[tuple[int, str]]) -> tuple[Address, Address] | None:
         """Hỏi riêng một lượt: hai người (1 và 2) trong các câu gốc này xưng hô với nhau thế nào.

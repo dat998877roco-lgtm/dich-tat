@@ -36,6 +36,7 @@ from dichtat.context.address import AddressBook
 from dichtat.context.heard_names import HeardNames
 from dichtat.context.heard_names_cjk import HeardHanNames, HeardKanaNames
 from dichtat.context.live_text import LiveText
+from dichtat.context.short_reply import line_before
 from dichtat.context.unfinished import MAX_GAP_S, fits, join_pieces, unfinished
 from dichtat.core.models import Address, ContentKind, Segment, Translation, TranslationContext
 from dichtat.core.service import TranslationService
@@ -74,6 +75,7 @@ LANG_LOCK_HITS = 3  # ... cùng một tiếng từ chừng ấy lượt thì kh�
 # Câu nghe trước câu đang dịch quá chừng này giây thì không gửi kèm làm ngữ cảnh nữa: thường
 # đã sang cảnh khác, video khác, người nói khác (ý tưởng từ TA-LiveSub, MIT).
 CONTEXT_MAX_AGE_S = 45.0
+REPLY_MAX_AGE_S = 15.0  # câu ngắn nghe sau câu trước quá chừng này giây thì không còn là câu đáp
 # Bộ sửa tên riêng nghe sai của từng tiếng. Tiếng Hàn nghe tên gần như luôn đúng nên không cần.
 NAME_FIXERS: dict[str, Callable[[Iterable[str]], NameFixer]] = {
     "en": HeardNames,
@@ -950,6 +952,14 @@ class VoiceTranslator(QObject):
             self.line_translated.emit(line.line_id, text)
             self.stats["translated"] += 1
 
+    def _said_before(self, line: VoiceLine) -> str:
+        """Câu nghe ngay trước `line` nếu `line` là câu đáp ngắn cần nó mới rõ nghĩa."""
+        with self._pending_lock:
+            earlier = [(t, heard) for i, t, heard in self._recent if i < line.line_id]
+        if not earlier or line.heard_at - earlier[-1][1] > REPLY_MAX_AGE_S:
+            return ""
+        return line_before(line.text, earlier[-1][0])
+
     def translate_step(self, service: TranslationService, stop: threading.Event) -> float:
         """Một vòng dịch. Trả về số giây nên chờ trước vòng sau (nếu không bị đánh thức)."""
         lines = self._take_pending()
@@ -966,6 +976,7 @@ class VoiceTranslator(QObject):
                 ln.text,
                 ContentKind.DIALOGUE,
                 speaker=self._address.of(ln.speaker, ln.heard_at),
+                before=self._said_before(ln),
             )
             for ln in lines
         ]

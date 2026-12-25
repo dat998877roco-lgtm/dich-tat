@@ -195,6 +195,7 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | Dự án | Giấy phép | Dùng vào |
 | --- | --- | --- |
 | [MORT](https://github.com/kmonkeyhead/MORT) | MIT | Ý tưởng nền "phục hồi" dưới chữ: `render/style.py` (`background_patch`) |
+| [screen-translate](https://github.com/xumengzhi/screen-translate) (xumengzhi) | MIT | Ý một câu đáp ngắn phải dịch theo câu trước, `context/short_reply.py`; mã viết riêng |
 | [LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator) | Apache-2.0 | Cách đọc cửa sổ Live Captions (tên lớp, AutomationId, ẩn cửa sổ), cách tách câu: `engines/stt/live_captions.py` |
 | [whisper_streaming](https://github.com/ufal/whisper_streaming) | MIT | Tham khảo cho hướng phụ đề hiện dần từng chữ (chưa làm) |
 | [Textractor](https://github.com/Artikash/Textractor) | GPL-3.0 | Chỉ tham khảo ý tưởng (không lấy code): tiện ích "Copy to Clipboard" để nối với app, cách gỡ ký tự/câu lặp trong `app/clipboard_mode.py` |
