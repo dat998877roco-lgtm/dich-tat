@@ -313,6 +313,28 @@ def test_dialogue_gets_the_room_of_its_bubble():
     assert r.x <= 110 and r.right >= 290 and r.y <= 122 and r.bottom >= 237
 
 
+def test_drawing_room_covers_every_line_read_into_the_dialogue():
+    """Laptop 25/12, truyện Hàn với bộ dò 11 MB: nét chữ gốc lòi ra cạnh hoặc dưới bản dịch. Khung
+    chữ của bộ dò hẹp hơn dòng chữ thật; dòng vẫn được nhận (tâm trong khung) nhưng phần thò ra
+    ngoài không được che. Khung vẽ phải ôm trọn mọi dòng đã đọc, có bong bóng hay không."""
+    from dichtat.core.comic import drawing_room, read_comic
+
+    alone = ComicBox(Rect(200, 100, 80, 40), 0.9, False)
+    wide = line("간판 앞에서 보자", 190, 104, 110, 22)  # thò ra trái 10, phải 20
+    below = line("내일", 210, 132, 40, 20)  # thò xuống dưới 12
+    r = drawing_room(alone, [wide, below])
+    assert (r.x, r.y, r.right, r.bottom) == (190, 100, 300, 152)
+    assert drawing_room(alone) == alone.rect
+
+    bubble = ComicBox(Rect(170, 150, 60, 60), 0.9, True, Rect(100, 100, 200, 160))
+    low = line("끝", 180, 200, 40, 50)  # dòng cuối dài quá đáy phần 72% của bong bóng
+    assert drawing_room(bubble, [low]).bottom == 250
+
+    image = np.zeros((300, 400, 3), np.uint8)
+    blocks = read_comic(image, [alone], lambda img: [wide, below], "ko")
+    assert [b.rect for b in blocks] == [Rect(190, 100, 110, 52)]
+
+
 def test_read_comic_returns_bubble_room_as_block_rect():
     from dichtat.core.comic import read_comic
 

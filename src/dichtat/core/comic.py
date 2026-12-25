@@ -50,16 +50,18 @@ class ComicBox:
 BUBBLE_ROOM = 0.72
 
 
-def drawing_room(box: ComicBox) -> Rect:
+def drawing_room(box: ComicBox, lines: Sequence[OcrLine] = ()) -> Rect:
     """Khung để đặt bản dịch của một lời thoại: phần trong bong bóng (luôn ôm trọn chữ gốc để che
-    hết), hoặc chính khung chữ khi không có bong bóng."""
-    rect, bubble = box.rect, box.bubble
-    if bubble is None:
-        return rect
-    w, h = round(bubble.w * BUBBLE_ROOM), round(bubble.h * BUBBLE_ROOM)
-    inner = Rect(bubble.x + (bubble.w - w) // 2, bubble.y + (bubble.h - h) // 2, w, h)
-    x0, y0 = min(rect.x, inner.x), min(rect.y, inner.y)
-    x1, y1 = max(rect.right, inner.right), max(rect.bottom, inner.bottom)
+    hết), hoặc chính khung chữ khi không có bong bóng. Luôn ôm trọn các dòng OCR `lines` đã đọc
+    vào lời thoại này: khung chữ của bộ dò có khi hẹp hơn dòng chữ thật (dòng được nhận khi tâm
+    nằm trong khung nới MARGIN), phần chữ ngoài khung không được che sẽ lòi ra cạnh bản dịch."""
+    parts = [box.rect, *(ln.rect for ln in lines)]
+    bubble = box.bubble
+    if bubble is not None:
+        w, h = round(bubble.w * BUBBLE_ROOM), round(bubble.h * BUBBLE_ROOM)
+        parts.append(Rect(bubble.x + (bubble.w - w) // 2, bubble.y + (bubble.h - h) // 2, w, h))
+    x0, y0 = min(r.x for r in parts), min(r.y for r in parts)
+    x1, y1 = max(r.right for r in parts), max(r.bottom for r in parts)
     return Rect(x0, y0, x1 - x0, y1 - y0)
 
 
@@ -157,7 +159,7 @@ def read_comic(
         whole = read_box(image, rect) if read_box is not None else None
         if whole is not None and whole[0].strip() and whole[1]:
             text, lines = whole
-            out.append(TextBlock(tuple(lines), drawing_room(box), text, lines[0].lang))
+            out.append(TextBlock(tuple(lines), drawing_room(box, lines), text, lines[0].lang))
             continue
         mine = []
         for i, ln in enumerate(everything):
@@ -190,7 +192,7 @@ def read_comic(
             continue
         text = join_vertical(mine) if is_vertical(mine) else join_horizontal(mine, sep)
         if text.strip():
-            out.append(TextBlock(tuple(mine), drawing_room(box), text, mine[0].lang))
+            out.append(TextBlock(tuple(mine), drawing_room(box, mine), text, mine[0].lang))
     # Chữ tượng thanh ngoài bong bóng: lượt OCR cả màn hình ở trên đã đọc rồi, chỉ cần giữ lại.
     for box in weak:
         mine = []
@@ -200,6 +202,6 @@ def read_comic(
                 mine.append(ln)
         if mine:
             text = join_vertical(mine) if is_vertical(mine) else join_horizontal(mine, sep)
-            out.append(TextBlock(tuple(mine), drawing_room(box), text, mine[0].lang))
+            out.append(TextBlock(tuple(mine), drawing_room(box, mine), text, mine[0].lang))
     out.sort(key=lambda b: (b.rect.y, b.rect.x))
     return out
