@@ -80,6 +80,7 @@ from dichtat.context.profiles import (
     resolve_profile,
 )
 from dichtat.core.models import Rect, TranslationContext
+from dichtat.engines.audio.speaker import SpeakerId
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey, hotkey_label
@@ -383,6 +384,7 @@ class SnipController(QObject):
             db_factory=db_factory,
             segmenter_factory=self._voice_segmenter,
             min_call_s=self._clip_min_call_s(settings),
+            speaker_id=SpeakerId(),
         )
         self.voice.line_heard.connect(self._on_voice_heard)
         self.voice.line_translated.connect(self._on_voice_translated)
@@ -602,7 +604,7 @@ class SnipController(QObject):
             self._restart_window()
         voice_changed = tr_changed or any(
             getattr(old, f) != getattr(new, f)
-            for f in ("voice_model", "voice_lang", "voice_source")
+            for f in ("voice_model", "voice_lang", "voice_source", "voice_speakers")
         )
         if self._voice_on and voice_changed:
             self.stop_voice()
@@ -1036,6 +1038,7 @@ class SnipController(QObject):
         self.subtitles.clear()
         self.subtitles.set_area(self._subtitle_area())
         self.subtitles.show()
+        self.voice.speakers_on = self.settings.voice_speakers
         self.voice.start(
             self.settings.translator,
             self._voice_context(),

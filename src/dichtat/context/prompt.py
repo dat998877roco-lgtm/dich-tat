@@ -89,7 +89,11 @@ def build_system_prompt(ctx: TranslationContext) -> str:
 
 
 def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> str:
-    items = [{"id": s.region_id, "kind": s.kind.value, "text": s.text} for s in segments]
+    items = [
+        {"id": s.region_id, "kind": s.kind.value, "text": s.text}
+        | ({"speaker": s.speaker.note()} if s.speaker else {})
+        for s in segments
+    ]
     body: dict[str, object] = {"segments": items}
     if ctx.source_lang:
         body["source_lang"] = ctx.source_lang
@@ -145,6 +149,11 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
         intro += (
             " Đoạn kind=dialogue là lời thoại nói trong game/video (phụ đề): dịch như lời nói "
             "tự nhiên, ngắn gọn để kịp đọc; giữ xưng hô và mạch câu với recent_context."
+        )
+    if any(s.speaker for s in segments):
+        intro += (
+            " speaker là cách xưng hô của người đang nói đoạn đó: phải dùng đúng, kể cả khi câu "
+            "trước trong recent_context xưng hô khác; câu gốc không nhắc tới ai thì không cần thêm."
         )
     return intro + "\n\n" + json.dumps(body, ensure_ascii=False)
 

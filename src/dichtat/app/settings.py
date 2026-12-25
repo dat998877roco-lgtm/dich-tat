@@ -60,6 +60,9 @@ class Settings:
     # Lọc nhạc nền trước khi tìm chỗ có lời thoại (model GTCRN 535 KB, tải lần đầu): nhạc game,
     # video to hơn giọng thì câu không bị bỏ. Âm đem đi nhận chữ vẫn là âm gốc.
     voice_denoise: bool = True
+    # Nhận ra ai đang nói (model CAM++ 28 MB, tải lần đầu) để xưng hô đúng vai khi hai người nói
+    # chuyện. Chỉ dùng khi dịch bằng model trên máy (Ollama).
+    voice_speakers: bool = True
     # tự nhớ tên riêng (người, nơi, chiêu thức) model đã dịch, giữ cách viết thống nhất
     learn_names: bool = True
     # Đọc web: hiện ngay bản nháp của model dịch Firefox (chạy trên máy, tải ~32 MB lần đầu; Trung

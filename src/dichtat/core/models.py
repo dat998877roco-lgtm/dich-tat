@@ -160,6 +160,18 @@ class TextRegion:
 
 
 @dataclass(frozen=True, slots=True)
+class Address:
+    """Cách nói của một người với người kia (nghe giọng, context/address.py)."""
+
+    me: str  # tự xưng
+    you: str  # gọi người nghe
+
+    def note(self) -> str:
+        """Lời dặn gửi kèm câu cần dịch (Segment.speaker)."""
+        return f'tự xưng "{self.me}", gọi người nghe là "{self.you}"'
+
+
+@dataclass(frozen=True, slots=True)
 class Segment:
     """Một đoạn gửi đi dịch, gắn với vùng chữ và version tại thời điểm gửi."""
 
@@ -167,6 +179,7 @@ class Segment:
     version: int
     text: str
     kind: ContentKind = ContentKind.UNKNOWN
+    speaker: Address | None = None  # cách xưng hô của người nói câu này, None = không biết
 
 
 @dataclass(frozen=True, slots=True)

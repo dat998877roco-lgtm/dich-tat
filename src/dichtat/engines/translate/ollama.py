@@ -21,8 +21,14 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 
+from dichtat.context.address import (
+    ADDRESS_SCHEMA,
+    ADDRESS_SYSTEM,
+    build_address_message,
+    parse_address,
+)
 from dichtat.context.prompt import OUTPUT_SCHEMA, build_system_prompt, build_user_message
-from dichtat.core.models import Segment, TranslationContext
+from dichtat.core.models import Address, Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.engines.translate.parsing import parse_translations
 
@@ -46,6 +52,7 @@ DEFAULT_THREADS = 2
 PREDICT_BASE = 64
 PREDICT_PER_SEGMENT = 40
 PREDICT_PER_CHAR = 4
+ADDRESS_MAX_TOKENS = 160  # hỏi cách xưng hô: trả lời dài chừng 70 token
 
 
 def predict_cap(segments: Sequence[Segment]) -> int:
@@ -157,6 +164,28 @@ class OllamaTranslator:
         if not isinstance(content, str) or not content.strip():
             raise TranslationError("Bộ dịch trên máy không trả bản dịch.")
         return parse_translations(content, {s.region_id for s in segments})
+
+    def find_address(self, lines: Sequence[tuple[int, str]]) -> tuple[Address, Address] | None:
+        """Hỏi riêng một lượt: hai người (1 và 2) trong các câu gốc này xưng hô với nhau thế nào.
+        None khi model không chắc hoặc lỗi: dịch tiếp như khi không biết."""
+        body = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": ADDRESS_SYSTEM},
+                {"role": "user", "content": build_address_message(lines)},
+            ],
+            "format": ADDRESS_SCHEMA,
+            "stream": False,
+            "think": False,
+            "keep_alive": self._keep_alive,
+            "options": {**self._options, "num_predict": ADDRESS_MAX_TOKENS},
+        }
+        try:
+            data = self._post("/api/chat", body)
+            return parse_address(json.loads((data.get("message") or {}).get("content") or ""))
+        except (TranslationError, ValueError, AttributeError) as e:
+            log.info("Không hỏi được cách xưng hô từ model trên máy: %s", e)
+            return None
 
     def available_models(self) -> list[str]:
         """Tên các model đã tải về máy (GET /api/tags)."""

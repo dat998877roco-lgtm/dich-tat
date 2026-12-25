@@ -18,6 +18,7 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import replace
 
+from dichtat.context.address import enforce
 from dichtat.context.cache_key import make_cache_key
 from dichtat.context.headings import heading_translation
 from dichtat.context.names_ja import find_ja_names
@@ -33,7 +34,7 @@ from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.context.repetition import trim_repetition
 from dichtat.context.sound_effects import translate_sfx
 from dichtat.context.ui_words import ui_word_translation
-from dichtat.core.models import Segment, Translation, TranslationContext
+from dichtat.core.models import Address, Segment, Translation, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
 
@@ -53,6 +54,13 @@ def _display(source: str, raw: str) -> str | None:
     if not text and sum(ch.isalpha() for ch in source) >= 2:
         return None
     return text
+
+
+def _same(seg: Segment) -> str:
+    """Hai đoạn cùng khóa này thì dùng chung một bản dịch. Cùng chữ mà hai người nói khác nhau thì
+    xưng hô khác nhau ("I know." của bố và của con)."""
+    norm = normalize_text(seg.text)
+    return f"{norm}\u241e{seg.speaker.note()}" if seg.speaker else norm
 
 
 def _sfx_lang(ctx: TranslationContext) -> bool:
@@ -111,29 +119,34 @@ class TranslationService:
         # Tên người Nhật đã gặp cùng họ hay kính ngữ, theo hồ sơ (context/names_ja.py).
         self._ja_names: dict[str, dict[str, str]] = {}
 
-    def _key(self, text: str, ctx: TranslationContext) -> str:
+    def _key(self, text: str, ctx: TranslationContext, speaker: Address | None = None) -> str:
         return make_cache_key(
             text,
             target_lang=ctx.target_lang,
             source_lang=ctx.source_lang,
             profile_name=ctx.profile_name,
             glossary_version=ctx.glossary_version,
-            model=f"{self._translator.model_id}|prompt{PROMPT_VERSION}",
+            model=f"{self._translator.model_id}|prompt{PROMPT_VERSION}"
+            + (f"|{speaker.note()}" if speaker else ""),
         )
 
-    def _loose_key(self, text: str, ctx: TranslationContext) -> str | None:
+    def _loose_key(
+        self, text: str, ctx: TranslationContext, speaker: Address | None = None
+    ) -> str | None:
         """Khóa bộ nhớ dịch phụ theo chữ đã bỏ dấu câu, khoảng trắng, dấu lạ: cùng một dòng chữ
         game mà OCR đọc lệch chút ít ("Duel Pass." / "Duel Pass" / "Duel Pas s") dùng lại bản dịch
         đã có, không tốn thêm lượt gọi model. Chữ quá ngắn thì không dùng (dễ trùng nhầm)."""
         key = loose_key(text, fold_case=False)
         if len(key) < 4:
             return None
-        return self._key("\u241f" + key, ctx)
+        return self._key("\u241f" + key, ctx, speaker)
 
-    def _template_key(self, text: str, ctx: TranslationContext) -> str | None:
+    def _template_key(
+        self, text: str, ctx: TranslationContext, speaker: Address | None = None
+    ) -> str | None:
         """Khóa mẫu theo con số: "Gold 3,450" và "Gold 12,800" cùng khóa."""
         key = template_key(text)
-        return None if key is None else self._key("\u2400" + key, ctx)
+        return None if key is None else self._key("\u2400" + key, ctx, speaker)
 
     def lookup(
         self, segments: Sequence[Segment], ctx: TranslationContext
@@ -169,8 +182,8 @@ class TranslationService:
                 self.stats["rules"] += 1
                 results.append(Translation(seg.region_id, seg.version, rule, from_cache=True))
                 continue
-            cached = self._db.cache_get(self._key(seg.text, ctx))
-            if cached is None and (lk := self._loose_key(seg.text, ctx)) is not None:
+            cached = self._db.cache_get(self._key(seg.text, ctx, seg.speaker))
+            if cached is None and (lk := self._loose_key(seg.text, ctx, seg.speaker)) is not None:
                 cached = self._db.cache_get(lk)
             text = None if cached is None else _display(seg.text, cached)
             if text is not None:
@@ -178,7 +191,7 @@ class TranslationService:
                 results.append(Translation(seg.region_id, seg.version, text, from_cache=True))
                 continue
             # Câu chỉ khác con số với câu đã dịch: điền số mới vào bản dịch cũ.
-            tk = self._template_key(seg.text, ctx)
+            tk = self._template_key(seg.text, ctx, seg.speaker)
             stored = None if tk is None else self._db.cache_get(tk)
             filled = None if stored is None else fill_template(stored, seg.text)
             text = None if filled is None else _display(seg.text, filled)
@@ -195,7 +208,7 @@ class TranslationService:
         # Cùng một câu xuất hiện nhiều vùng (ví dụ tên vật phẩm lặp lại): chỉ gửi 1 lần.
         unique: dict[str, Segment] = {}
         for seg in pending:
-            unique.setdefault(normalize_text(seg.text), seg)
+            unique.setdefault(_same(seg), seg)
         to_send = list(unique.values())
 
         translated_by_norm: dict[str, str] = {}
@@ -231,7 +244,7 @@ class TranslationService:
             self._retry_leftovers(batch, bctx, ctx, translated_by_norm)
 
         for seg in pending:
-            text = translated_by_norm.get(normalize_text(seg.text))
+            text = translated_by_norm.get(_same(seg))
             if text is not None:
                 results.append(Translation(seg.region_id, seg.version, text))
         return results
@@ -250,8 +263,7 @@ class TranslationService:
             return
         tried = 0
         for seg in batch:
-            norm = normalize_text(seg.text)
-            text = translated_by_norm.get(norm)
+            text = translated_by_norm.get(_same(seg))
             runs = leftover_cjk(text) if text else []
             if not runs or tried >= self.MAX_SINGLE_RETRIES:
                 continue
@@ -383,16 +395,18 @@ class TranslationService:
             text = None if raw is None else _display(seg.text, raw)
             if text is None:
                 continue
+            if seg.speaker is not None and ctx.target_lang == "vi":
+                text = enforce(text, seg.speaker)
             done.add(seg.region_id)
-            translated_by_norm[normalize_text(seg.text)] = text
+            translated_by_norm[_same(seg)] = text
             if not cacheable:
                 continue
-            key = self._key(seg.text, ctx)
+            key = self._key(seg.text, ctx, seg.speaker)
             self._db.cache_put(key, seg.text, text, self._translator.model_id)
-            loose = self._loose_key(seg.text, ctx)
+            loose = self._loose_key(seg.text, ctx, seg.speaker)
             if loose is not None:
                 self._db.cache_put(loose, seg.text, text, self._translator.model_id)
-            tk = self._template_key(seg.text, ctx)
+            tk = self._template_key(seg.text, ctx, seg.speaker)
             template = None if tk is None else make_template(seg.text, text)
             if tk is not None and template is not None:
                 self._db.cache_put(tk, seg.text, template, self._translator.model_id)

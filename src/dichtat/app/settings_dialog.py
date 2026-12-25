@@ -280,6 +280,12 @@ class SettingsDialog(QDialog):
             "lần đầu, tốn thêm chút CPU. Không ảnh hưởng chữ nhận được."
         )
         self.voice_denoise.setChecked(s.voice_denoise)
+        self.voice_speakers = QCheckBox("Nhận ra ai đang nói để xưng hô đúng vai")
+        self.voice_speakers.setToolTip(
+            "Hai người nói chuyện: phân biệt giọng rồi giữ đúng cách xưng hô của từng người (mẹ - "
+            "con, sếp - em...). Chỉ dùng khi dịch bằng model trên máy. Tải model 28 MB lần đầu."
+        )
+        self.voice_speakers.setChecked(s.voice_speakers)
         self.voice_original = QCheckBox("Hiện cả câu gốc phía trên bản dịch")
         self.voice_original.setChecked(s.voice_show_original)
         self.voice_font = QSpinBox()
@@ -298,6 +304,7 @@ class SettingsDialog(QDialog):
         voice_form.addRow("Model nghe:", self.voice_model)
         voice_form.addRow("Ngôn ngữ nói:", self.voice_lang)
         voice_form.addRow(self.voice_denoise)
+        voice_form.addRow(self.voice_speakers)
         voice_form.addRow(self.voice_original)
         voice_form.addRow("Cỡ chữ phụ đề:", self.voice_font)
         self.sub_position = _combo(POSITION_CHOICES, s.subtitle_position)
@@ -380,6 +387,7 @@ class SettingsDialog(QDialog):
             voice_model=self.voice_model.currentData(),
             voice_lang=self.voice_lang.currentData(),
             voice_denoise=self.voice_denoise.isChecked(),
+            voice_speakers=self.voice_speakers.isChecked(),
             voice_show_original=self.voice_original.isChecked(),
             voice_font_px=self.voice_font.value(),
             overlay_font=self.font_box.currentData() or self._orig.overlay_font,
@@ -396,6 +404,7 @@ class SettingsDialog(QDialog):
         own = self.voice_source.currentData() != "livecaptions"
         self.voice_model.setEnabled(own)
         self.voice_denoise.setEnabled(own)
+        self.voice_speakers.setEnabled(own)
 
     def _update_preview(self) -> None:
         self.preview.setFont(
