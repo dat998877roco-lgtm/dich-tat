@@ -1,5 +1,6 @@
 import json
 
+from dichtat.context.names import trusted_names
 from dichtat.context.prompt import OUTPUT_SCHEMA, build_system_prompt, build_user_message
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.core.service import TranslationService
@@ -114,3 +115,78 @@ def test_names_keep_first_spelling_cap_and_clear():
     assert len(names) == 3 and "李逍遥" in names  # tên hay dùng được giữ
     svc = TranslationService(MockTranslator(), db)
     assert svc.forget_names("p") == 3 and db.names_load("p") == {}
+
+
+class ScoutTranslator(MockTranslator):
+    """Model trên máy: không tự khai tên khi dịch, chỉ trả lời khi được hỏi riêng."""
+
+    def __init__(self, table, names):
+        super().__init__()
+        self.table = table
+        self.names = names
+        self.asked = []
+        self.contexts = []
+
+    def translate(self, segments, ctx):
+        self.contexts.append(ctx)
+        return Translations({s.region_id: self.table[s.text] for s in segments})
+
+    def find_names(self, lines, lang, cancelled):
+        self.asked.append((list(lines), lang))
+        return None if cancelled() else self.names
+
+
+def _story():
+    rooms = dict(zip("赤青白黒金銀緑紫", "đỏ xanh trắng đen vàng bạc lục tím".split(), strict=True))
+    table = {
+        f"如月は{ja}い部屋を出た。": f"Đêm đó Kisaragi rời phòng {vi}." for ja, vi in rooms.items()
+    }
+    return table, [Segment(i + 1, 1, src) for i, src in enumerate(table)]
+
+
+def test_names_are_asked_when_idle_and_used_afterwards():
+    table, segs = _story()
+    tr = ScoutTranslator(table, [("如月", "Kisaragi"), ("部屋", "phòng"), ("神崎", "Kanzaki")])
+    db = Database(":memory:")
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext(source_lang="ja", profile_name="truyen", learn_names=True)
+    svc.translate(segs[:7], ctx)
+    assert not svc.scout_names(ctx, lambda: False) and tr.asked == []  # chưa đủ câu
+    svc.translate(segs[7:], ctx)
+    assert not svc.scout_names(ctx, lambda: True)  # có chữ mới: bỏ dở
+    assert db.names_load("truyen") == {}
+    assert svc.scout_names(ctx, lambda: False)  # rảnh: hỏi lại
+    assert tr.asked[-1][1] == "ja" and len(tr.asked[-1][0]) == 8
+    assert db.names_load("truyen") == {"如月": "Kisaragi"}  # từ thường, tên không có: bỏ
+    assert not svc.scout_names(ctx, lambda: False)  # không hỏi lại các câu cũ
+    tr.table["如月が来た。それだけだ。"] = "Kisaragi đã đến. Chỉ vậy thôi."
+    svc.translate([Segment(50, 1, "如月が来た。それだけだ。")], ctx)
+    assert tr.contexts[-1].known_names == ["如月 => Kisaragi"]
+
+
+def test_names_are_not_asked_when_off_or_when_the_translator_cannot():
+    table, segs = _story()
+    tr = ScoutTranslator(table, [("如月", "Kisaragi")])
+    svc = TranslationService(tr, Database(":memory:"))
+    off = TranslationContext(source_lang="ja", learn_names=False)
+    svc.translate(segs, off)
+    assert not svc.scout_names(off, lambda: False) and tr.asked == []
+    plain = NameTranslator(table, [])  # bộ dịch không có cách hỏi riêng (Gemini, Claude)
+    svc = TranslationService(plain, Database(":memory:"))
+    on = TranslationContext(source_lang="ja", learn_names=True)
+    svc.translate(segs, on)
+    assert not svc.scout_names(on, lambda: False)
+
+
+def test_trusted_names_rejects_common_words():
+    said = [
+        ("师父，弟子知错了。", "Sư phụ, đệ tử biết lỗi rồi."),
+        ("师父，您去哪儿？", "Sư phụ, ngài đi đâu vậy?"),
+        ("他们到了落霞谷。", "Bọn họ đã đến Lạc Hà Cốc."),
+        ("落霞谷下雪了。", "Lạc Hà Cốc có tuyết rồi."),
+        ("阿木走了。", "A Mộc đi rồi."),
+    ]
+    proposed = [("师父", "Sư phụ"), ("落霞谷", "Lạc Hà Cốc"), ("阿木", "A Mộc"), ("他", "Bọn họ")]
+    assert trusted_names(proposed, said) == [("落霞谷", "Lạc Hà Cốc")]  # 阿木 mới gặp một lần
+    ja = [("田中さんが来た。", "Hôm nay Tanaka đến."), ("田中さんだ。", "Là Tanaka.")]
+    assert trusted_names([("田中さん", "Tanaka"), ("田中", "Tanaka")], ja) == [("田中", "Tanaka")]

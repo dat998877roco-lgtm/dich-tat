@@ -24,8 +24,9 @@ class Translations(dict):
         self.names: list[tuple[str, str]] = list(names or [])
 
 
-def _names(data: dict) -> list[tuple[str, str]]:
-    items = data.get("names")
+def parse_names(data: object) -> list[tuple[str, str]]:
+    """Các cặp (tên gốc, cách viết) trong trường `names`, bỏ mục sai dạng."""
+    items = data.get("names") if isinstance(data, dict) else None
     if not isinstance(items, list):
         return []
     out: list[tuple[str, str]] = []
@@ -47,7 +48,7 @@ def parse_translations(raw: str, expected_ids: set[int]) -> Translations:
     items = data.get("translations") if isinstance(data, dict) else None
     if not isinstance(items, list):
         raise TranslationError("Phản hồi thiếu trường translations.")
-    out = Translations(names=_names(data))
+    out = Translations(names=parse_names(data))
     for item in items:
         if not isinstance(item, dict):
             continue

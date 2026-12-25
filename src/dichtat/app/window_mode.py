@@ -81,6 +81,10 @@ DRAFT_POLL_S = 0.15  # không có gì để dịch nháp: xem lại sau chừng 
 # 1,2 s không đủ: người đọc cuộn mỗi ~3 s thì giữa hai lần cuộn vẫn quá 1,2 s, Ollama vẫn bị gọi
 # liên tục và lượt thứ 4-10 không dùng được gì (laptop 24/12, lượt E).
 READING_IDLE_S = 2.5
+# Hỏi model trên máy về tên riêng: chỉ sau chừng này giây không có gì phải dịch, và hai lượt hỏi
+# cách nhau ít nhất NAMES_EVERY_S.
+NAMES_QUIET_S = 3.0
+NAMES_EVERY_S = 15.0
 # Đang cuộn đều tay (từ chừng này lần cuộn trong READING_BUSY_WINDOW_S giây, mỗi lần cách nhau quá
 # SCROLL_GESTURE_GAP_S mới tính là lần mới) thì đợi lâu hơn: kịch bản cuộn mỗi 3 s vẫn để Ollama
 # bị gọi 12 lượt mà không dùng được lượt nào (laptop 24/12, 7c2f631).
@@ -653,6 +657,8 @@ class WindowScanner(QObject):
         self._drafting = False  # luồng nháp đang chạy và đã dịch được (đọc trang)
         self._last_scroll_t = -math.inf  # lần cuối thấy trang cuộn (đồng hồ self._clock)
         self._scroll_starts: list[float] = []  # lúc bắt đầu các lần cuộn gần đây
+        self._busy_t = -math.inf  # lần cuối có đoạn chờ dịch (luồng dịch)
+        self._names_t = -math.inf  # lần cuối hỏi tên riêng (luồng dịch)
         self._scroll_dir = 0  # chiều chữ trôi lần cuộn cuối: -1 lên (đọc tiếp), +1 xuống
         self._frame: np.ndarray | None = None
         self._origin: Rect | None = None
@@ -1066,6 +1072,21 @@ class WindowScanner(QObject):
                 self.notice.emit(f"Lỗi dịch: {e}", False)
                 timeout = 5.0
 
+    def _scout_names(
+        self, service: TranslationService, ctx: TranslationContext, stop: threading.Event
+    ) -> None:
+        """Màn hình đã dịch xong và yên một lúc: nhờ model trên máy tìm tên riêng trong các câu vừa
+        dịch để viết thống nhất. Có đoạn mới cần dịch là ngắt ngay."""
+        now = self._clock()
+        if now - self._busy_t < NAMES_QUIET_S or now - self._names_t < NAMES_EVERY_S:
+            return
+
+        def cancelled() -> bool:
+            return stop.is_set() or bool(self._ready_segments(self._clock())[0])
+
+        self._names_t = now
+        service.scout_names(ctx, cancelled)
+
     def _saw_scroll(self, now: float, dy: int = 0) -> None:
         """Trang vừa cuộn (luồng quét). Một lần cuộn kéo dài vài lần quét chỉ tính một lần."""
         if dy:
@@ -1088,7 +1109,9 @@ class WindowScanner(QObject):
         segments, settled, next_due = self._ready_segments(self._clock())
         idle = 0.5 if next_due is None else max(0.05, min(0.5, next_due - self._clock()))
         if not segments:
+            self._scout_names(service, ctx, stop)
             return idle
+        self._busy_t = self._clock()
         if self._comic_on:  # chữ tượng thanh tiếng Nhật tra bảng (TranslationService.lookup)
             ctx = replace(ctx, comic=True)
         # Bộ nhớ dịch tra ngay, không đợi chữ đứng yên: quay lại màn hình đã gặp (đóng mở menu,

@@ -15,11 +15,13 @@ import re
 import threading
 import time
 import unicodedata
-from collections.abc import Sequence
+from collections import deque
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 from dichtat.context.cache_key import make_cache_key
 from dichtat.context.headings import heading_translation
+from dichtat.context.names import names_lang, trusted_names
 from dichtat.context.names_ja import find_ja_names
 from dichtat.context.normalize import (
     clean_display_text,
@@ -30,6 +32,7 @@ from dichtat.context.normalize import (
 )
 from dichtat.context.numbers import fill_template, make_template, template_key
 from dichtat.context.prompt import PROMPT_VERSION
+from dichtat.context.recent import is_sentence
 from dichtat.context.repetition import trim_repetition
 from dichtat.context.sound_effects import translate_sfx
 from dichtat.core.models import Segment, Translation, TranslationContext
@@ -78,6 +81,8 @@ class TranslationService:
     MAX_NAME_SRC = 40  # tên gốc dài hơn thì không nhớ (dễ là cả câu)
     MAX_NAME_VI = 60
     MAX_KNOWN_NAMES = 30  # gửi kèm tối đa chừng này tên đã nhớ mỗi lô
+    NAMES_SCOUT_BATCH = 8  # đủ chừng này câu mới thì hỏi model trên máy một lượt về tên riêng
+    NAMES_HISTORY = 40  # đếm tên trong chừng này câu gần nhất (tên phải gặp ít nhất hai lần)
     NAMES_RELOAD_S = 30.0  # đọc lại tên từ DB sau chừng này giây (chế độ khác có thể vừa nhớ thêm)
 
     def __init__(
@@ -109,6 +114,9 @@ class TranslationService:
         self._names_lock = threading.Lock()
         # Tên người Nhật đã gặp cùng họ hay kính ngữ, theo hồ sơ (context/names_ja.py).
         self._ja_names: dict[str, dict[str, str]] = {}
+        # Câu đã dịch gần đây theo hồ sơ (gốc, bản dịch), và số câu cuối chưa hỏi tên.
+        self._said: dict[str, deque[tuple[str, str]]] = {}
+        self._unscouted: dict[str, int] = {}
 
     def _key(self, text: str, ctx: TranslationContext) -> str:
         return make_cache_key(
@@ -207,6 +215,7 @@ class TranslationService:
             done = self._accept(batch, out, cacheable, ctx, translated_by_norm)
             if cacheable and ctx.learn_names:
                 self._learn_names(batch, out, ctx)
+                self._note_said(batch, translated_by_norm, ctx)
             dropped = [s for s in batch if s.region_id not in done]
             if dropped and len(batch) > 1:
                 # Model (nhất là model nhỏ trên máy) đôi khi bỏ sót một dòng trong lô: dịch lại
@@ -352,6 +361,51 @@ class TranslationService:
                     names[src] = vi
                 self.stats["names_learned"] += 1
                 log.info("Nhớ tên riêng (%s): %s => %s", ctx.profile_name, src, vi)
+
+    def _note_said(
+        self, batch: Sequence[Segment], done: dict[str, str], ctx: TranslationContext
+    ) -> None:
+        """Nhớ các câu vừa dịch để lúc rảnh hỏi tên riêng (scout_names). Chỉ bộ dịch có cách hỏi
+        riêng (model trên máy) mới cần."""
+        if not hasattr(self._translator, "find_names") or ctx.target_lang != "vi":
+            return
+        said = self._said.setdefault(ctx.profile_name, deque(maxlen=self.NAMES_HISTORY))
+        for seg in batch:
+            text = done.get(normalize_text(seg.text))
+            if text and is_sentence(seg.text) and names_lang(seg.text, ctx.source_lang):
+                pair = (normalize_text(seg.text), text)
+                if pair not in said:
+                    said.append(pair)
+                    self._unscouted[ctx.profile_name] = self._unscouted.get(ctx.profile_name, 0) + 1
+
+    def scout_names(self, ctx: TranslationContext, cancelled: Callable[[], bool]) -> bool:
+        """Gọi lúc rảnh: đủ câu mới thì hỏi model trên máy có tên riêng nào rồi nhớ tên chắc.
+        `cancelled()` thành True thì bỏ dở, lần rảnh sau hỏi lại. True nếu đã hỏi xong một lượt."""
+        profile = ctx.profile_name
+        fresh = self._unscouted.get(profile, 0)
+        if not ctx.learn_names or fresh < self.NAMES_SCOUT_BATCH:
+            return False
+        said = list(self._said[profile])
+        lines = said[-self.NAMES_SCOUT_BATCH :]
+        lang = names_lang("".join(src for src, _ in lines), ctx.source_lang)
+        if lang is None:
+            self._unscouted[profile] = 0
+            return False
+        proposed = self._translator.find_names(lines, lang, cancelled)
+        if proposed is None:
+            return False
+        self._unscouted[profile] = 0
+        names = self._profile_names(profile)
+        glossary = {_fold(k) for k in ctx.glossary}
+        for src, vi in trusted_names(proposed, said):
+            if src in names or _fold(src) in glossary or len(vi) > self.MAX_NAME_VI:
+                continue
+            if self._db.names_add(profile, src, vi):
+                with self._names_lock:
+                    names[src] = vi
+                self.stats["names_learned"] += 1
+                log.info("Nhớ tên riêng (%s): %s => %s", profile, src, vi)
+        return True
 
     def forget_names(self, profile: str | None = None) -> int:
         with self._names_lock:

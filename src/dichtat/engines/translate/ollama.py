@@ -13,6 +13,7 @@ Chỉ dùng thư viện chuẩn (urllib), không thêm phụ thuộc.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import threading
@@ -21,10 +22,16 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 
+from dichtat.context.names import (
+    NAMES_SCHEMA,
+    NameLines,
+    build_names_message,
+    build_names_prompt,
+)
 from dichtat.context.prompt import OUTPUT_SCHEMA, build_system_prompt, build_user_message
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
-from dichtat.engines.translate.parsing import parse_translations
+from dichtat.engines.translate.parsing import parse_names, parse_translations
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +44,7 @@ DEFAULT_MODEL = "gemma4:e2b"
 # (41 -> 30 token/s, đo 24/12). Đổi số này làm Ollama nạp lại model (10-20 s), nên mọi lượt gọi
 # phải dùng cùng một số. None: để Ollama tự chọn.
 DEFAULT_THREADS = 2
+NAMES_MAX_TOKENS = 400  # hỏi tên riêng: đủ cho hơn mười tên, model lặp vô hạn thì cũng dừng
 
 
 class OllamaTranslator:
@@ -131,6 +139,45 @@ class OllamaTranslator:
         if not isinstance(content, str) or not content.strip():
             raise TranslationError("Bộ dịch trên máy không trả bản dịch.")
         return parse_translations(content, {s.region_id for s in segments})
+
+    def find_names(
+        self, lines: NameLines, lang: str, cancelled: Callable[[], bool]
+    ) -> list[tuple[str, str]] | None:
+        """Hỏi riêng: các câu đã dịch này có tên riêng nào. Đọc trả lời theo dòng chảy để
+        `cancelled()` thành True (màn hình có chữ mới) là đóng kết nối, Ollama ngừng ngay và
+        nhường card đồ họa cho lượt dịch. None: bị ngắt hoặc lỗi, lần sau hỏi lại được."""
+        body = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": build_names_prompt(lang)},
+                {"role": "user", "content": build_names_message(lines)},
+            ],
+            "format": NAMES_SCHEMA,
+            "stream": True,
+            "think": False,
+            "keep_alive": self._keep_alive,
+            "options": {**self._options, "num_predict": NAMES_MAX_TOKENS},
+        }
+        req = urllib.request.Request(
+            self._url + "/api/chat",
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        parts: list[str] = []
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:  # noqa: S310
+                for raw in resp:
+                    if cancelled():
+                        return None
+                    piece = json.loads(raw.decode("utf-8"))
+                    parts.append((piece.get("message") or {}).get("content") or "")
+                    if piece.get("done"):
+                        break
+            return parse_names(json.loads("".join(parts)))
+        except (OSError, http.client.HTTPException, ValueError, AttributeError) as e:
+            log.info("Không hỏi được tên riêng từ model trên máy: %s", e)
+            return None
 
     def available_models(self) -> list[str]:
         """Tên các model đã tải về máy (GET /api/tags)."""

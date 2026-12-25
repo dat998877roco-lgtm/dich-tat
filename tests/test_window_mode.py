@@ -1273,3 +1273,41 @@ def test_japanese_comic_bubbles_use_the_box_reader_and_fall_back_to_ocr(qapp):
         assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
     finally:
         scanner.stop()
+
+
+def test_scanner_asks_for_names_only_when_the_screen_is_quiet(qapp, monkeypatch):
+    from dichtat.app import window_mode
+
+    monkeypatch.setattr(window_mode, "NAMES_QUIET_S", 0.6)
+    monkeypatch.setattr(window_mode, "NAMES_EVERY_S", 0.2)
+    monkeypatch.setattr(TranslationService, "NAMES_SCOUT_BATCH", 1)
+    other = "The gate is closed until dawn."
+    scene = Scene()
+    scene.set({DIALOG: Rect(20, 200, 420, 30)})
+    asked = []
+
+    class Local(MockTranslator):
+        def find_names(self, lines, lang, cancelled):
+            asked.append(time.perf_counter())
+            if len(asked) > 1:
+                return []
+            # Đang hỏi thì hộp thoại đổi câu: phải thấy tín hiệu ngắt.
+            scene.set({other: Rect(20, 200, 420, 30)})
+            end = time.perf_counter() + 3
+            while time.perf_counter() < end:
+                if cancelled():
+                    return None
+                time.sleep(0.01)
+            raise AssertionError("không được ngắt")
+
+    monkeypatch.setattr("dichtat.core.service.names_lang", lambda text, lang: "ja")
+    scanner, _ = make_scanner(scene, Local(), quick_ms=100)
+    t0 = time.perf_counter()
+    scanner.start(42, "en", "mock", ctx=TranslationContext(learn_names=True))
+    try:
+        assert wait(qapp, lambda: len(asked) >= 1)
+        assert asked[0] - t0 >= 0.6
+        assert wait(qapp, lambda: texts(scanner) == {f"[vi] {other}"}), texts(scanner)
+        assert wait(qapp, lambda: len(asked) >= 2)  # yên trở lại thì hỏi lại
+    finally:
+        scanner.stop()

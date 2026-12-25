@@ -355,3 +355,46 @@ def test_app_passes_thread_setting_to_ollama():
         assert (
             "num_thread" not in build_translator("ollama", Settings(ollama_threads=auto))._options
         )
+
+
+def test_find_names_streams_and_stops_when_new_text_arrives():
+    """Hỏi tên riêng đọc trả lời dần; có chữ mới thì đóng kết nối, Ollama ngừng sinh chữ."""
+    answer = json.dumps({"names": [{"src": "如月", "vi": "Kisaragi"}, {"src": "x"}]})
+    pieces = [answer[i : i + 5] for i in range(0, len(answer), 5)]
+    sent, bodies = [], []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for i, piece in enumerate(pieces):
+                    done = i == len(pieces) - 1
+                    row = {"message": {"content": piece}, "done": done}
+                    self.wfile.write(json.dumps(row).encode() + b"\n")
+                    self.wfile.flush()
+                    sent.append(piece)
+                    time.sleep(0.01)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        tr = OllamaTranslator(base_url=f"http://127.0.0.1:{server.server_port}")
+        lines = [("如月が来た。", "Kisaragi đã đến.")]
+        assert tr.find_names(lines, "ja", lambda: False) == [("如月", "Kisaragi")]
+        assert bodies[0]["stream"] is True and "Kisaragi đã đến." in str(bodies[0]["messages"])
+        assert bodies[0]["options"]["num_thread"] == 2  # khác số luồng thì Ollama nạp lại model
+        sent.clear()
+        assert tr.find_names(lines, "ja", lambda: True) is None
+        time.sleep(0.05)
+        assert len(sent) < len(pieces)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert tr.find_names(lines, "ja", lambda: False) is None  # Ollama tắt: không văng lỗi
