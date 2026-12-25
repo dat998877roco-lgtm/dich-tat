@@ -170,11 +170,17 @@ BUBBLE_LOOK = 0.15
 HOLE_MAX = 0.6
 
 
-def _bubble_paint(
+def _bubble_masks(
     frame: np.ndarray, rect: Rect, fill: tuple[int, int, int], inflate: int
-) -> tuple[Rect, np.ndarray] | None:
-    """Khung `rect` nới `inflate` px (cắt theo khung hình) và mặt nạ các điểm trong đó thuộc lòng
-    bong bóng màu `fill` (R, G, B) hoặc là nét chữ bị lòng bong bóng bao kín."""
+) -> tuple[Rect, np.ndarray, np.ndarray] | None:
+    """Khung `rect` nới `inflate` px (cắt theo khung hình), mặt nạ lòng bong bóng màu `fill`
+    (R, G, B) và mặt nạ nét chữ trong khung đó.
+
+    Nét chữ là những mảng mực (đậm hơn lòng bong bóng nền sáng, nhạt hơn lòng nền tối) không chạm
+    mép vùng nhìn; viền và tranh ngoài thì chạm mép. Chỉ xét phía mực: laptop 25/12, truyện Hàn,
+    bong bóng trong mờ nằm trên cửa sổ sáng, lòng bong bóng (202,235,186) có mảng sáng hơn
+    (233,251,211) lệch 31 > FLAT_TOL. Gom mọi điểm khác màu lòng thì nét chữ dính vào mảng sáng,
+    mảng sáng chạm mép, nên 3-17% điểm mực của lời thoại không được tô và lòi ra cạnh bản dịch."""
     h, w = frame.shape[:2]
     x0, y0 = max(0, rect.x - inflate), max(0, rect.y - inflate)
     x1, y1 = min(w, rect.right + inflate), min(h, rect.bottom + inflate)
@@ -184,37 +190,63 @@ def _bubble_paint(
     lx0, ly0 = max(0, rect.x - gx), max(0, rect.y - gy)
     lx1, ly1 = min(w, rect.right + gx), min(h, rect.bottom + gy)
     look = frame[ly0:ly1, lx0:lx1, :3].astype(np.int16)
-    fill_bgr = np.array(fill[::-1], np.int16)
-    inside = np.abs(look - fill_bgr).max(axis=2) <= FLAT_TOL
-    other = (~inside).astype(np.uint8)
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(other, connectivity=8)
+    diff = look - np.array(fill[::-1], np.int16)
+    inside = np.abs(diff).max(axis=2) <= FLAT_TOL
+    light = sum(fill) >= 3 * 128
+    ink = ((-diff if light else diff).max(axis=2) > FLAT_TOL).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     touching = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
-    lh, lw = other.shape
+    lh, lw = ink.shape
     strokes = np.zeros(count, bool)
     for label in range(1, count):
         bw, bh = stats[label, cv2.CC_STAT_WIDTH], stats[label, cv2.CC_STAT_HEIGHT]
         strokes[label] = not (bw > HOLE_MAX * lw and bh > HOLE_MAX * lh)
     strokes[touching] = False
-    paint = inside | strokes[labels]
-    return Rect(x0, y0, x1 - x0, y1 - y0), paint[y0 - ly0 : y1 - ly0, x0 - lx0 : x1 - lx0]
+    cut = (slice(y0 - ly0, y1 - ly0), slice(x0 - lx0, x1 - lx0))
+    return Rect(x0, y0, x1 - x0, y1 - y0), inside[cut], strokes[labels][cut]
+
+
+def _bubble_paint(
+    frame: np.ndarray, rect: Rect, fill: tuple[int, int, int], inflate: int
+) -> tuple[Rect, np.ndarray] | None:
+    """Khung `rect` nới `inflate` px (cắt theo khung hình) và mặt nạ các điểm trong đó thuộc lòng
+    bong bóng màu `fill` (R, G, B) hoặc là nét chữ (_bubble_masks)."""
+    found = _bubble_masks(frame, rect, fill, inflate)
+    if found is None:
+        return None
+    box, inside, strokes = found
+    return box, inside | strokes
 
 
 def bubble_patch(
     frame: np.ndarray, rect: Rect, fill: tuple[int, int, int], inflate: int = 0
 ) -> np.ndarray | None:
     """Ảnh nền RGB (h, w, 3) cho khung `rect` nới `inflate` px (cùng cỡ background_patch) trong
-    bong bóng thoại: lòng bong bóng và nét chữ gốc nằm trong lòng tô màu trơn `fill` (R, G, B);
-    viền bong bóng và tranh bên ngoài giữ nguyên ảnh gốc.
+    bong bóng thoại: lòng bong bóng tô màu trơn `fill` (R, G, B), nét chữ gốc bị xoá; viền bong
+    bóng và tranh bên ngoài giữ nguyên ảnh gốc.
 
     Tô cả khung một màu thì góc khung lòi ra ngoài bong bóng tròn, bong bóng gai thành hình chữ
-    nhật trắng (laptop 25/12, truyện Hàn). Nét chữ là những mảng khác màu lòng bong bóng bị lòng
-    bong bóng bao kín (không chạm mép vùng nhìn); viền và tranh ngoài thì chạm mép."""
-    found = _bubble_paint(frame, rect, fill, inflate)
+    nhật trắng (laptop 25/12, truyện Hàn). Nét chữ nằm gọn trong lòng bong bóng tô màu `fill`;
+    nét chạm chỗ khác màu lòng (mảng sáng của bong bóng trong mờ) thì vá từ các điểm xung quanh
+    (cv2.inpaint), không để lại bóng hình chữ màu `fill` trên mảng sáng."""
+    found = _bubble_masks(frame, rect, fill, inflate)
     if found is None:
         return None
-    box, paint = found
+    box, inside, strokes = found
     patch = frame[box.y : box.bottom, box.x : box.right, 2::-1].copy()  # BGR(A) -> RGB
-    patch[paint] = fill
+    patch[inside | strokes] = fill
+    kernel = np.ones((3, 3), np.uint8)
+    rim = cv2.dilate(strokes.astype(np.uint8), kernel).astype(bool) & ~strokes
+    if (rim & ~inside).any():
+        # Nét có điểm viền ngoài không thuộc lòng bong bóng: vá nét đó từ xung quanh. Bong bóng
+        # một màu (thường gặp) không tới đây, kết quả y như tô màu trơn.
+        count, labels = cv2.connectedComponents(strokes.astype(np.uint8), connectivity=8)
+        grown = cv2.dilate(labels.astype(np.uint16), kernel)
+        open_ = np.zeros(count, bool)
+        open_[np.unique(grown[rim & ~inside])] = True
+        open_[0] = False
+        holes = cv2.dilate(open_[labels].astype(np.uint8), kernel).astype(bool) & ~inside
+        patch = cv2.inpaint(patch, holes.astype(np.uint8), 3, cv2.INPAINT_TELEA)
     return patch
 
 

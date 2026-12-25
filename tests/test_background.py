@@ -191,6 +191,36 @@ def test_bubble_patch_fills_only_inside_round_bubble():
     assert bubble_room(frame, Rect(0, 0, 40, 30), fill) is None
 
 
+def test_bubble_patch_erases_text_crossing_a_lighter_patch_of_a_see_through_bubble():
+    """Laptop 25/12, truyện Hàn: bong bóng trong mờ nằm trên cửa sổ sáng. Lòng bong bóng
+    (202,235,186), mảng sáng trong lòng (233,251,211) lệch 31 > FLAT_TOL. Nét chữ đè lên chỗ giáp
+    hai màu dính vào mảng sáng, mảng sáng chạm mép vùng nhìn nên nét không được tô: lòi chữ gốc.
+    Nét phải bị xoá hết, phần nằm trên mảng sáng vá theo màu mảng sáng; bong bóng trắng như cũ."""
+    import cv2
+
+    from dichtat.render.style import bubble_patch, bubble_room, flat_fill
+
+    fill_bgr, bright_bgr = (186, 235, 202), (211, 251, 233)
+    frame = np.zeros((300, 400, 4), np.uint8)
+    frame[..., :3] = (40, 90, 160)
+    cv2.ellipse(frame, (200, 140), (140, 100), 0, 0, 360, (*fill_bgr, 255), -1)
+    frame[135:185, 230:400, :3] = bright_bgr  # cửa sổ sáng sau bong bóng, chạy ra ngoài
+    cv2.putText(frame, "HEY!", (130, 160), cv2.FONT_HERSHEY_SIMPLEX, 1.8, (10, 10, 10, 255), 4)
+    text = Rect(130, 115, 150, 50)
+    rect = Rect(128, 112, 160, 56)
+    pad = 3
+    fill = flat_fill(frame, rect, pad)
+    assert fill == (202, 235, 186)
+    patch = bubble_patch(frame, rect, fill, pad)
+    x0, y0 = rect.x - pad, rect.y - pad
+    area = patch[text.y - y0 : text.bottom - y0, text.x - x0 : text.right - x0].astype(int)
+    near = np.minimum(np.abs(area - fill).max(axis=2), np.abs(area - bright_bgr[::-1]).max(axis=2))
+    assert near.max() <= 40  # không còn điểm mực nào: chỉ còn màu lòng, màu mảng sáng
+    left = patch[150 - y0, 140 - x0 : 210 - x0]
+    assert (left == fill).all()  # nét nằm gọn trong lòng bong bóng: tô đúng màu lòng như cũ
+    assert bubble_room(frame, rect, fill, pad) is not None
+
+
 def test_bubble_room_off_centre_when_box_runs_past_the_bubble():
     """Laptop 25/12, '당근아!' khung 4: khung vẽ dài quá đáy bong bóng, hình đối xứng quanh tâm
     khung quá nhỏ nên chữ dịch dùng cả khung và đè lên tranh. Lấy hình lớn nhất trong lòng bong
