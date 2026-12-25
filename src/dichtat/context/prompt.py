@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
+from dichtat.context.chat_slang import explain_slang
 from dichtat.context.idioms import find_idioms
 from dichtat.context.terms import find_terms
 from dichtat.core.models import ContentKind, Segment, TranslationContext
@@ -89,10 +90,13 @@ def build_system_prompt(ctx: TranslationContext) -> str:
 
 
 def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> str:
+    texts, slang = [s.text for s in segments], []
+    if ctx.target_lang == "vi" and not ctx.comic:
+        texts, slang = explain_slang(texts, ctx.recent_lines[-10:], ctx.glossary.keys())
     items = [
-        {"id": s.region_id, "kind": s.kind.value, "text": s.text}
+        {"id": s.region_id, "kind": s.kind.value, "text": text}
         | ({"speaker": s.speaker.note()} if s.speaker else {})
-        for s in segments
+        for s, text in zip(segments, texts, strict=True)
     ]
     body: dict[str, object] = {"segments": items}
     if ctx.source_lang:
@@ -111,6 +115,8 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
     )
     if terms:
         body["terms"] = terms
+    if slang:
+        body["chat_slang"] = slang
     if ctx.known_names:
         body["known_names"] = ctx.known_names[:30]
     intro = (
@@ -132,6 +138,11 @@ def build_user_message(segments: Sequence[Segment], ctx: TranslationContext) -> 
         intro += (
             " terms là thuật ngữ kiếm hiệp, tiên hiệp có trong đoạn cần dịch, kèm cách gọi tiếng "
             "Việt quen dùng: dùng đúng cách gọi đó, không dịch nghĩa từng chữ."
+        )
+    if slang:
+        intro += (
+            " chat_slang là tiếng lóng, chữ viết tắt của người chơi có trong đoạn cần dịch, kèm "
+            "nghĩa: đoạn đó là câu chat trong game, dịch theo nghĩa này cho tự nhiên, ngắn gọn."
         )
     if ctx.known_names:
         intro += (

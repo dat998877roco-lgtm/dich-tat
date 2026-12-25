@@ -195,6 +195,7 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | Dự án | Giấy phép | Dùng vào |
 | --- | --- | --- |
 | [MORT](https://github.com/kmonkeyhead/MORT) | MIT | Ý tưởng nền "phục hồi" dưới chữ: `render/style.py` (`background_patch`) |
+| [cs2-chat-translator](https://github.com/tibrusjer/cs2-chat-translator) (tibrusjer) | MIT | Cách xử lý tiếng lóng trong chat game, vài mục tiếng Trung, `context/chat_slang.py`; mã và bảng viết riêng |
 | [LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator) | Apache-2.0 | Cách đọc cửa sổ Live Captions (tên lớp, AutomationId, ẩn cửa sổ), cách tách câu: `engines/stt/live_captions.py` |
 | [whisper_streaming](https://github.com/ufal/whisper_streaming) | MIT | Tham khảo cho hướng phụ đề hiện dần từng chữ (chưa làm) |
 | [Textractor](https://github.com/Artikash/Textractor) | GPL-3.0 | Chỉ tham khảo ý tưởng (không lấy code): tiện ích "Copy to Clipboard" để nối với app, cách gỡ ký tự/câu lặp trong `app/clipboard_mode.py` |
@@ -229,6 +230,8 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [MangaTranslator](https://github.com/meangrinch/MangaTranslator) | Apache-2.0 | Ý tưởng tự nhớ tên riêng theo từng bộ truyện: model đề nghị tên mới, app chỉ nhận tên có trong chữ gốc (`core/service.py`, bảng `learned_names`); mã viết lại |
 | OverSub | Giữ mọi quyền (chỉ học ý tưởng, không lấy mã) | Câu chỉ đổi con số dùng lại bản dịch theo mẫu (`context/numbers.py`) |
 | [TA-LiveSub](https://github.com/AnhNgo18/TA-LiveSub) | MIT | Ý tưởng chặn lặp chữ vô tận (`context/repetition.py`), bỏ ngữ cảnh giọng nói cũ quá 45 s; cách tự tìm vùng phụ đề và các ngưỡng (`core/subtitle_roi.py`, viết lại theo `talivesub/autoroi.py`) |
+| [vietgame-localizer](https://github.com/NhatJiroC/vietgame-localizer) (NhatJiroC) | MIT | Ý tưởng dò cặp xưng hô lệch trong một câu, `context/pairs.py`; mã viết riêng |
+| [Live-Trans](https://github.com/wew571/Live-Trans) (wew571) | Apache-2.0 | Ý tưởng so câu cũ mà vẫn giữ dấu kana, dấu hỏi, con số, `meaning_key` trong `context/normalize.py`; mã viết riêng |
 
 ## Cấu trúc
 
