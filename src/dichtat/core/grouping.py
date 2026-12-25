@@ -20,7 +20,7 @@ import numpy as np
 
 from dichtat.context.headings import is_chapter_heading
 from dichtat.core.chat_log import ChatLog
-from dichtat.core.columns import same_row, speech_rows
+from dichtat.core.columns import dated_rows, grid_cells, same_row, speech_rows
 from dichtat.core.item_list import split_items
 from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.page_layout import LeadingMemory, PageLayout, other_size, text_units
@@ -465,6 +465,8 @@ def group_lines(
     game = not reading and ink is not None
     # Các dòng mở đầu một ô trong nhật ký hội thoại: tên, lời.
     starts = {id(ln) for pair in speech_rows(lines) for ln in pair} if game else set()
+    if game:
+        starts |= grid_cells(lines) | dated_rows(lines)
     rows = merge_row_fragments(lines, wide=wide, starts=starts)
     sorted_lines = sorted(rows, key=lambda ln: (ln.rect.y, ln.rect.x))
     page = PageLayout(sorted_lines, _SENTENCE_END, leading) if reading else None

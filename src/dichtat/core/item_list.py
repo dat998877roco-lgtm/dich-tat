@@ -62,6 +62,15 @@ _JA_LABEL_OPEN = re.compile(r"[はがをにでともへの]$")
 _ZH_LABEL_OPEN = re.compile(r"[的了着在是和与把被给向从对为至到成降加升]$|造成|恢复|提高|减少|增加")
 _KO_LABEL_OPEN = re.compile(r"[은는이가을를에의로와과]$")
 
+# "Cost: 40 MP", "冷却时间：12秒": dấu hai chấm cho biết chắc đây là dòng chỉ số.
+# Trước dấu hai chấm là số thì đó là giờ: "at 3:00".
+_COLON_FACT = re.compile(r"[^:：]*[^\s\d:：]\s*[:：]\s*[+\-−–]?\d[\d,.]*\s?[^\s\d.,!?。！？]{0,4}")
+
+# Dấu đầu dòng của danh sách. OCR hay đọc "•" thành dấu chấm, "■" thành "☑" hay chữ số.
+_BULLET = re.compile(r"(?:[•●○◦■□▪▶►◆◇★☆※☑・·ㆍ*]\s*|[-–—－.]\s*(?=\D))(?=\S)")
+_ORDINAL = re.compile(r"\(?(\d{1,2})[.)、]\s*(?=[^\d\s])")
+_HANGING = 0.5  # dòng ngắt xuống lùi vào hơn dấu đầu dòng ít nhất chừng này lần chiều cao dòng
+
 # Mục menu hay gặp, đuôi trông như trợ từ.
 _JA_MENU = re.compile(r"(?:はじめ|始め|最初|つづき|続き|途中)から$")
 
@@ -111,6 +120,8 @@ def _is_fact(text: str) -> bool:
 def _sure_fact(text: str) -> bool:
     """Dòng chỉ số có tên và dấu cộng trừ, phần trăm hay tiến độ: một mình cũng đủ chắc. Số đứng
     trơ trọi ("20%") có thể là phần cuối của câu nên không tính."""
+    if _COLON_FACT.fullmatch(text) and text_units(text) <= _FACT_UNITS:
+        return True
     found = _FACT.fullmatch(text)
     return (
         found is not None
@@ -186,9 +197,9 @@ def _cut_between(lines: Sequence[OcrLine], i: int, room: int, flush: bool) -> bo
     if _OPEN_END.search(prev):
         return False
     ended = _END.search(prev) is not None
-    if _is_fact(cur) and (ended or _is_fact(prev) or _sure_fact(cur)):
+    if (_is_fact(cur) or _sure_fact(cur)) and (ended or _is_fact(prev) or _sure_fact(cur)):
         return ended or not _goes_on(prev, "", _script(prev))
-    if _is_fact(prev):
+    if _is_fact(prev) or _sure_fact(prev):
         # Sau dòng chỉ số: mục nhiệm vụ kế tiếp, hay lời mô tả.
         return _sure_fact(prev) and not cur[:1].islower()
     if ended or not flush or lines[i].rect.w > HEADING_SHARE * room:
@@ -213,8 +224,47 @@ def _paragraph_end(lines: Sequence[OcrLine], i: int, room: int) -> bool:
     return spare >= max(PARAGRAPH_SPARE * room, (text_units(_first_word(cur)) + 2) * size)
 
 
+def _bullet_starts(lines: Sequence[OcrLine]) -> list[int]:
+    """Các dòng mở đầu một mục có gạch, chấm hay số thứ tự ở đầu; rỗng nếu không phải danh sách."""
+    marked = [i for i, ln in enumerate(lines) if _BULLET.match(ln.text.strip())]
+    if len(marked) == 1:
+        # OCR chỉ đọc được một dấu: sau nó còn ít nhất hai mục đã hết câu ở cuối dòng.
+        more = [ln for ln in lines[marked[0] : -1] if _END.search(ln.text.strip())]
+        marked = marked if len(more) >= 2 else []
+    if not marked:
+        numbers = {
+            i: int(found[1])
+            for i, ln in enumerate(lines)
+            if (found := _ORDINAL.match(ln.text.strip()))
+        }
+        marked = list(numbers)
+        if len(marked) < 2 or any(
+            numbers[b] != numbers[a] + 1 for a, b in zip(marked, marked[1:], strict=False)
+        ):
+            return []
+    h = min(ln.rect.h for ln in lines)
+    lefts = sorted(lines[i].rect.x for i in marked)
+    edge = lefts[len(lefts) // 2]
+    if lefts[-1] - lefts[0] > ALIGN_SLACK * h:
+        return []  # chữ căn giữa: hai người nói trong một phụ đề, hay dấu gạch nối câu
+    # OCR hay bỏ sót dấu đầu dòng: dòng sau một câu đã hết, dòng sát lề khi các dòng ngắt xuống đều
+    # lùi vào, cũng mở mục mới.
+    hanging = any(ln.rect.x - edge >= _HANGING * h for ln in lines[marked[0] :])
+    out = []
+    for i, line in enumerate(lines):
+        flush = abs(line.rect.x - edge) <= ALIGN_SLACK * h
+        ended = i > marked[0] and _END.search(lines[i - 1].text.strip()) is not None
+        if i in marked or ended or (flush and hanging and i > marked[0]):
+            out.append(i)
+    return out
+
+
 def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     """Chia một khối đã gom theo hình dạng thành các mục; không phải danh sách thì trả về nguyên."""
+    if starts := _bullet_starts(lines):
+        cuts = [*starts, len(lines)]
+        head = [split_items(lines[: starts[0]])] if starts[0] else []
+        return sum(head, []) + [list(lines[a:b]) for a, b in zip(cuts, cuts[1:], strict=False)]
     items = _split_list(lines)
     if len(lines) < 2 or len(items) > 1:
         return items
