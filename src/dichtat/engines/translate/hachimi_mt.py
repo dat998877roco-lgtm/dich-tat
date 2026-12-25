@@ -31,6 +31,7 @@ from pathlib import Path
 
 from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
+from dichtat.engines.translate import keep_numbers
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.engines.translate.keep_names import terms, translate_keeping
 
@@ -214,7 +215,12 @@ class HachimiDraftTranslator:
         if not segments:
             return {}
         names = terms(ctx.glossary, ctx.known_names)
-        out = translate_keeping([s.text for s in segments], names, self.load().translate)
+        out = translate_keeping(
+            [s.text for s in segments],
+            names,
+            self.load().translate,
+            mask_numbers=keep_numbers.mask_digits,
+        )
         return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
 
 

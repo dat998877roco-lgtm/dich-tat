@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 
 from dichtat.context.address import (
     ADDRESS_SCHEMA,
@@ -30,6 +31,8 @@ from dichtat.context.address import (
 from dichtat.context.prompt import OUTPUT_SCHEMA, build_system_prompt, build_user_message
 from dichtat.core.models import Address, Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.engines.translate.keep_names import terms
+from dichtat.engines.translate.keep_numbers import convert
 from dichtat.engines.translate.parsing import parse_translations
 
 log = logging.getLogger(__name__)
@@ -131,6 +134,8 @@ class OllamaTranslator:
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
         if not segments:
             return {}
+        names = terms(ctx.glossary, ctx.known_names)
+        segments = [replace(s, text=convert(s.text, names)) for s in segments]
         system = build_system_prompt(ctx) + (
             "\n\nChỉ trả về JSON đúng schema: "
             + json.dumps(OUTPUT_SCHEMA, ensure_ascii=False, separators=(",", ":"))

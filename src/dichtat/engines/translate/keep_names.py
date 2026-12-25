@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
+from dichtat.engines.translate import keep_numbers
+
 # Tên bịa: không phải từ có nghĩa, không giống tên thật hay gặp.
 STAND_INS = ("Zorin", "Kavex", "Tarkin", "Melvor", "Bradic", "Dovane")
 # Ranh giới từ chỉ tính chữ Latin: "Elenaは" vẫn là tên Elena.
@@ -80,22 +82,33 @@ def translate_keeping(
     texts: Sequence[str],
     names: Mapping[str, str],
     translate: Callable[[Sequence[str]], Sequence[str]],
+    mask_numbers: Callable[[str], tuple[str, keep_numbers.Used]] | None = None,
 ) -> list[str]:
-    """`translate(texts)`, nhưng các tên trong `names` giữ đúng cách viết của bảng."""
-    if not names:
-        return list(translate(texts))
-    masked = [mask(t, names) for t in texts]
-    out = list(translate([m for m, _ in masked]))
-    lost = []
-    for i, (_, used) in enumerate(masked):
-        if not used:
-            continue
-        done = unmask(out[i], used)
-        if done is None:
-            lost.append(i)
-        else:
-            out[i] = done
-    if lost:  # hiếm: dịch lại như không có bảng
-        for i, text in zip(lost, translate([texts[i] for i in lost]), strict=True):
-            out[i] = text
+    """`translate(texts)`, nhưng các tên trong `names` giữ đúng cách viết của bảng, và (nếu
+    có `mask_numbers`) số viết bằng 万, 億, 만, 억 giữ đúng giá trị."""
+    out = list(texts)
+    todo = [(i, names, mask_numbers) for i in range(len(texts))]
+    while todo:
+        sent, checks = [], []
+        for i, use_names, to_mask in todo:
+            # Tên trước, số sau: "十万大山" trong bảng tên không bị coi là số.
+            text, used = mask(texts[i], use_names) if use_names else (texts[i], [])
+            text, numbers = to_mask(text) if to_mask else (text, [])
+            sent.append(text)
+            checks.append((i, used, numbers))
+        again = []
+        for (i, used, numbers), text in zip(checks, translate(sent), strict=True):
+            named = unmask(text, used)
+            done = None if named is None else keep_numbers.unmask(named, numbers)
+            if done is not None:
+                out[i] = done
+            else:  # hiếm: phần nào model làm mất thì lần sau để model tự dịch
+                again.append(
+                    (
+                        i,
+                        names if named is not None else {},
+                        mask_numbers if named is None and numbers else None,
+                    )
+                )
+        todo = again
     return out

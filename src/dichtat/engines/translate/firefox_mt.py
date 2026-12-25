@@ -36,6 +36,7 @@ import numpy as np
 
 from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
+from dichtat.engines.translate import keep_numbers
 from dichtat.engines.translate.base import TranslationError
 from dichtat.engines.translate.keep_names import terms, translate_keeping
 from dichtat.engines.translate.marian_onnx import OnnxMarian, Packed, Weight
@@ -635,7 +636,12 @@ class FirefoxDraftTranslator:
             return {}
         names = terms(ctx.glossary, ctx.known_names)
         with self._busy:
-            out = translate_keeping([s.text for s in segments], names, self._translate)
+            out = translate_keeping(
+                [s.text for s in segments],
+                names,
+                self._translate,
+                mask_numbers=None if self._source == "en" else keep_numbers.mask,
+            )
         return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
 
     def _translate(self, texts: Sequence[str]) -> list[str]:

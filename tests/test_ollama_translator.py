@@ -96,6 +96,16 @@ def test_translate_ok_and_request_shape(ollama):
     assert tr.translate([], CTX) == {}
 
 
+def test_large_numbers_are_written_out_before_asking(ollama):
+    ollama.reply = (200, chat_reply([{"id": 0, "text": "Tổng cộng 637 triệu đô la."}]), 0)
+    tr = OllamaTranslator(model="m", base_url=ollama.url)
+    segments = [Segment(0, 1, "共达6.37亿美元"), Segment(1, 1, "ただの文")]
+    tr.translate(segments, CTX)
+    asked = ollama.requests[0][1]["messages"][1]["content"]
+    assert "637 triệu美元" in asked and "ただの文" in asked
+    assert segments[0].text == "共达6.37亿美元"
+
+
 def test_model_missing_and_server_error(ollama):
     ollama.reply = (404, {"error": "model 'x' not found"}, 0)
     with pytest.raises(TranslationError, match="ollama pull x") as e:

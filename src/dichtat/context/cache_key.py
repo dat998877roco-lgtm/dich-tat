@@ -9,8 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 from dichtat.context.normalize import normalize_text
+
+# Câu có số đếm theo vạn, ức: bản dịch cũ trong cache hay sai hàng ("2億ドル" thành "2 tỷ đô la").
+# Từ khi số được đổi sẵn trước khi dịch (engines/translate/keep_numbers.py), khóa của riêng các câu
+# này đổi để chúng được dịch lại; khóa các câu khác giữ nguyên.
+_BIG_NUMBER = re.compile("[万萬億亿兆만억조]")
+NUMBERS_VERSION = 1
 
 
 def make_cache_key(
@@ -30,5 +37,7 @@ def make_cache_key(
         "g": glossary_version,
         "m": model,
     }
+    if _BIG_NUMBER.search(payload["t"]):
+        payload["n"] = NUMBERS_VERSION
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
