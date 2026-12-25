@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from dichtat.app.window_mode import MOVING_HOLD_S, MOVING_TICK_S, WindowScanner
-from dichtat.core.follow import find, find_all, take_look, to_gray
+from dichtat.core.follow import altered, find, find_all, take_look, to_gray
 from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.pipeline import ScreenPipeline
 
@@ -232,3 +232,43 @@ def test_pulsing_button_keeps_its_place(zoom):
     assert max(map(abs, steps[1])) <= 2
     other = to_gray(zoomed_screen("Ranked tradements", x, y, zoom))
     assert find_all(looks, other, [(1, box(text, x, y))]) == {}
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("Sound: On", "Sound: Off"),
+        ("Volume 50", "Volume 60"),
+        ("Wolves 3/10", "Wolves 4/10"),
+        ("Save Game", "Load Game"),
+        ("Buy card", "Buy cards"),
+    ],
+)
+def test_part_of_a_line_changed_in_place(before, after):
+    look, rect = look_for(before, 200, 200), box(before, 200, 200)
+    assert altered(look, to_gray(screen((after, 200, 200))), rect)
+    assert not altered(look, to_gray(screen((before, 200, 200))), rect)
+    dimmed = (screen((before, 200, 200)) * 0.6).astype(np.uint8)
+    assert not altered(look, to_gray(dimmed), rect)
+
+
+def test_line_changed_in_place_is_read_again():
+    now = [0.0]
+    pipe, origin = pipeline_with([("Volume 50", 60, 200)])
+    pipe.clock = lambda: now[0]
+    calls = []
+    read = pipe._ocr.recognize
+    pipe._ocr.recognize = lambda image, lang=None: calls.append(1) or read(image, lang)
+    pipe._diff_threshold = 1e9  # cả ô chỉ đổi rất ít: phép so độ sáng không thấy
+    pipe._ocr.rows = [("Volume 60", 60, 200)]
+    for _ in range(3):
+        now[0] += 0.5
+        pipe.scan(screen(("Volume 60", 60, 200)), origin)
+    assert [r.source_text for r in pipe.tracker.regions()] == ["Volume 60"]
+    # Trông khác mà đọc ra vẫn chữ cũ: không đọc đi đọc lại mỗi lần quét.
+    pipe._ocr.recognize = lambda image, lang=None: calls.append(1) or []
+    calls.clear()
+    for _ in range(20):
+        now[0] += 0.5
+        pipe.scan(screen(("Volume 80", 60, 200)), origin)
+    assert 1 <= len(calls) <= 4

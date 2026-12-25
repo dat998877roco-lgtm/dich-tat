@@ -9,7 +9,7 @@ mortrop/glossover (MIT): thử lại đoạn dời của chữ khác. Mã viết
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -29,6 +29,10 @@ GROUP_FOUND, GROUP_PART = 0.7, 0.3  # chữ khác vừa dời đúng đoạn đ�
 LEAD = 0.08  # chỗ tốt nhất phải hơn chỗ tốt thứ hai chừng này, không thì không biết là chỗ nào
 MARGIN = 12
 SOFT = 1.0  # làm mềm nét: chữ trôi lệch nửa điểm ảnh thì viền chữ vẽ ra đã khác
+CALM = 0.98  # các khúc giống nhất đạt mức này: nền và chữ đang đứng yên
+INTACT = 0.93  # lúc đứng yên, khúc nào kém mức này là đã thành chữ khác
+BROKEN = 0.4  # lúc nền động, khúc phải kém tới mức này, và kém các khúc kia chừng này
+TAIL_GROWN = 0.15  # nét mới sau chữ đậm từ chừng này lần nét chữ
 ZOOM = 0.08  # chữ phồng to, thu nhỏ tại chỗ tới mức này vẫn là chữ đó
 MAX_TRIES = 6  # tìm từng ấy vùng mà không thấy vùng nào: cả màn hình đã đổi, thôi không tìm
 
@@ -40,6 +44,7 @@ class Look:
     full: np.ndarray
     small: np.ndarray
     mask: np.ndarray  # chỗ có nét chữ: nền trôi phía sau chữ không được tính
+    tail: float | None  # độ đậm của nét ngay sau chữ, để biết chữ dài thêm
     numbered: bool = False  # chữ có con số: "Potion x3" và "Potion x5" gần như một ảnh
 
 
@@ -72,7 +77,7 @@ def take_look(gray: np.ndarray, rect: Rect, text: str = "") -> Look | None:
     strength = np.abs(detail)
     core = (strength > np.percentile(strength, 70)).astype(np.uint8)
     mask = cv2.dilate(core, np.ones((3, 3), np.uint8)).astype(np.float32)
-    return Look(detail, _shrink(detail), mask, any(c.isdigit() for c in text))
+    return Look(detail, _shrink(detail), mask, _tail(gray, rect), any(c.isdigit() for c in text))
 
 
 def _peaks(scores: np.ndarray, block: tuple[int, int]) -> list[tuple[int, int]]:
@@ -105,8 +110,8 @@ def _alike(a: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float:
     return float((am * b).sum()) / (power**0.5 + 1e-6)
 
 
-def _parts_match(look: Look, here: np.ndarray, least: float) -> bool:
-    """Khúc nào của chữ cũng giống, để không nhầm hai dòng chỉ khác một con số."""
+def _part_scores(look: Look, here: np.ndarray) -> Iterator[float]:
+    """Độ giống của từng khúc chữ, bỏ khoảng trống giữa hai chữ."""
     full, mask = look.full, look.mask
     h, w = full.shape
     size = max(10, round(0.6 * h))
@@ -114,10 +119,46 @@ def _parts_match(look: Look, here: np.ndarray, least: float) -> bool:
     for x in range(0, w - size // 2, size // 2):
         a, m = full[:, x : x + size], mask[:, x : x + size]
         if float((a * a * m).sum()) / a.shape[1] < strong:
-            continue  # khoảng trống giữa hai chữ
-        if _alike(a, here[:, x : x + size], m) < least:
-            return False
-    return True
+            continue
+        yield _alike(a, here[:, x : x + size], m)
+
+
+def _parts_match(look: Look, here: np.ndarray, least: float) -> bool:
+    """Khúc nào của chữ cũng giống, để không nhầm hai dòng chỉ khác một con số."""
+    return all(score >= least for score in _part_scores(look, here))
+
+
+def altered(look: Look, gray: np.ndarray, rect: Rect) -> bool:
+    """Chữ ở `rect` đã đổi một phần: "Sound: On" thành "Sound: Off", "3/10" thành "4/10", "Ready"
+    thành "Ready?". Nền đứng yên thì khúc không đổi giống y hệt nên lệch chút ít cũng thấy; nền đang
+    động thì chỉ tính khi một khúc khác hẳn mà các khúc kia vẫn giống."""
+    h, w = gray.shape
+    if rect.x < 0 or rect.y < 0 or rect.right > w or rect.bottom > h:
+        return False
+    here = _detail(gray, rect.x, rect.y, rect.right, rect.bottom)
+    if here.shape != look.full.shape:
+        return False
+    scores = sorted(_part_scores(look, here))
+    if not scores:
+        return False
+    if scores[-(len(scores) // 4) - 1] < CALM:
+        middle = scores[len(scores) // 2]
+        return scores[0] < BROKEN and middle - scores[0] > BROKEN
+    if scores[0] < INTACT:
+        return True
+    tail = _tail(gray, rect)
+    if tail is None or look.tail is None:
+        return False
+    return tail - look.tail > TAIL_GROWN * float((look.full * look.full).mean())
+
+
+def _tail(gray: np.ndarray, rect: Rect) -> float | None:
+    """Độ đậm của nét ngay sau chữ, rộng bằng một chữ. None nếu ra ngoài khung hình."""
+    x0, x1 = rect.right, rect.right + round(0.6 * rect.h)
+    if x1 > gray.shape[1]:
+        return None
+    strokes = _detail(gray, x0, rect.y, x1, rect.bottom)
+    return float((strokes * strokes).mean())
 
 
 def _score_at(

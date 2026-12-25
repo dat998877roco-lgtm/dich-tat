@@ -21,7 +21,7 @@ from typing import Protocol
 import numpy as np
 
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
-from dichtat.core.follow import Look, find_all, take_look, to_gray
+from dichtat.core.follow import Look, altered, find_all, take_look, to_gray
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines, line_ink
 from dichtat.core.models import (
@@ -147,6 +147,10 @@ RECENT_GONE_S = 1.0
 STILL_PX = 4
 STILL_RATIO = 0.15
 
+# Chữ trông như đổi một phần thì đọc lại; đọc ra vẫn chữ cũ thì nghỉ, mỗi lần gấp đôi.
+RECHECK_MIN_S = 1.0
+RECHECK_MAX_S = 8.0
+
 
 SCROLL_MARGIN = 40  # điểm ảnh: nới dải mới lộ ra sau khi cuộn để đọc trọn dòng vắt qua mép
 HIDDEN_EDGE = 6  # chữ cách mép phần bị che dưới mức này coi như bị che một phần (bằng phần
@@ -237,6 +241,7 @@ class ScreenPipeline:
         self._low_ncc: dict[int, int] = {}  # vùng -> số lần liền tương quan ảnh thu nhỏ thấp
         # Game: ảnh từng vùng lúc đọc, để tìm lại khi chữ dời chỗ (core/follow.py).
         self._looks: dict[int, Look] = {}
+        self._recheck: dict[int, tuple[float, float]] = {}  # id -> (lúc được đọc lại, lần nghỉ)
         self.followed: list[int] = []  # id vùng vừa dời theo chữ ở lần xem gần nhất
         # vùng -> (độ đậm nét lớn nhất từng thấy (ink rms), độ sáng nền lúc đó)
         self._peak: dict[int, tuple[float, float | None]] = {}
@@ -286,6 +291,7 @@ class ScreenPipeline:
         self._under_cover = []
         self._recent_gone = []
         self._looks.clear()
+        self._recheck.clear()
         self.followed = []
         self._doubt.clear()
         self._comic_dirty = True
@@ -542,6 +548,7 @@ class ScreenPipeline:
             self._last_ink.pop(rid, None)
             self._dim.pop(rid, None)
             self._looks.pop(rid, None)
+            self._recheck.pop(rid, None)
 
     def _follow_moved(self, frame: np.ndarray, origin: Rect, gone: Sequence[int]) -> list[int]:
         """Các vùng `gone` không còn giống ảnh cũ: chữ dời đi gần đó thì dời khung theo, giữ bản
@@ -820,13 +827,30 @@ class ScreenPipeline:
         Nét còn như cũ (kể cả màn tối đi, vệt sáng quét qua) thì không đọc lại. ~0,3 ms mỗi vùng."""
         h, w = frame.shape[:2]
         check = self._presence(frame, origin)
+        gray = to_gray(frame) if self._looks else None
+        now = self.clock()
         out = []
         for region in self.tracker.regions():
             local = region.rect.offset(-origin.x, -origin.y)
             if region.rolling or any(a.intersection(local) is not None for a in areas):
                 continue
-            if check(region) is Presence.GONE and (part := _padded(local, w, h)) is not None:
+            if (part := _padded(local, w, h)) is None:
+                continue
+            if check(region) is Presence.GONE:
                 out.append(part)
+            elif (
+                gray is not None
+                and not region.faded
+                and (look := self._looks.get(region.region_id)) is not None
+                and now >= (wait := self._recheck.get(region.region_id, (-math.inf, 0.0)))[0]
+                and altered(look, gray, local)
+            ):
+                # Đọc lại mà vẫn chữ cũ (nền động, con trỏ nhấp nháy) thì thưa dần.
+                pause = min(RECHECK_MAX_S, max(RECHECK_MIN_S, 2 * wait[1]))
+                self._recheck[region.region_id] = (now + pause, pause)
+                # Chữ có thể đã dài ra ("On" thành "Off"): đọc rộng thêm về bên phải.
+                longer = Rect(local.x, local.y, local.w + 3 * local.h, local.h)
+                out.append(_padded(longer, w, h) or part)
         return out
 
     def _drop_faded(self, lines: list[OcrLine], frame: np.ndarray, origin: Rect) -> list[OcrLine]:
@@ -885,6 +909,8 @@ class ScreenPipeline:
                 and (look := take_look(gray, local, region.source_text)) is not None
             ):
                 self._looks[rid] = look
+        for region in update.changed:
+            self._recheck.pop(region.region_id, None)
         changed = sorted(update.changed, key=self._priority)
         return [Segment(r.region_id, r.version, r.source_text, r.kind) for r in changed]
 
