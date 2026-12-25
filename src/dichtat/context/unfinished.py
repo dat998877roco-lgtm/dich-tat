@@ -37,11 +37,18 @@ _KO_OPEN = re.compile(r"(?:는데|은데|ㄴ데|인데|지만|[면며고서])$")
 # Tiếng Anh: từ không thể đứng cuối câu, từ mở đầu phần còn lại của câu trước.
 _EN_OPEN = set(
     "a an the of to and or but nor for with from into onto as than if because although though "
-    "while when where which who whose that my your his her its our their is are was were be been "
-    "being am such every some any between among per by at during until unless whether "
-    "including can could will would should must may might has had".split()
+    "while when where which who whose that my your his her its our their such every some any "
+    "between among per by at during until unless whether including".split()
 )
 _EN_GOES_ON = set("or and but which who whose that than because to of with from into by as".split())
+# Trợ động từ đứng cuối hay là câu trả lời ngắn đã trọn trong hội thoại ("Sure it was.", "Yes I
+# can."): chỉ coi là còn dở khi mẩu đã dài. Laptop 25/12, --voice-dialogue-test: "Sure it was." bị
+# nối với "See you later.", "Sure." với câu hỏi mới "Which numbers exactly?".
+_EN_AUX = set(
+    "is are was were be been being am can could will would should must may might has had".split()
+)
+_EN_AUX_MIN_WORDS = 5
+_EN_ASK = set("what which who whose where when why how".split())
 # Tiếng Trung: chữ không thể đứng cuối câu, chữ mở đầu phần còn lại của câu trước.
 _ZH_OPEN = re.compile(
     r"(?:[的和与及或把被对向从在是为给让使将但而且并跟比等]|因为|所以|如果|虽然|例如|比如|或者|或者说|"
@@ -78,7 +85,13 @@ def unfinished(text: str, after: str, language: str | None) -> bool:
     if language in ("zh", "yue"):
         return bool(_ZH_OPEN.search(said) or _ZH_GOES_ON.match(rest))
     if language == "en":
-        last = re.split(r"\s+", said.lower())[-1]
+        words = re.split(r"\s+", said.lower())
         first = re.split(r"[\s,]+", rest.lower())[0]
-        return last in _EN_OPEN or first in _EN_GOES_ON
+        if words[-1] in _EN_OPEN:
+            return True
+        if words[-1] in _EN_AUX:
+            return len(words) >= _EN_AUX_MIN_WORDS
+        if first in _EN_ASK and rest.endswith("?"):
+            return False  # câu hỏi mới: "Sure." rồi "Which numbers exactly?"
+        return first in _EN_GOES_ON
     return False

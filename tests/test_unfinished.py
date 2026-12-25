@@ -29,6 +29,13 @@ from dichtat.storage.db import Database
         ("What it consists of.", "Kundalini", "en", True),
         ("Food that came from America.", "Or from Asia.", "en", True),
         ("I said no.", "You never let me go.", "en", False),
+        # Laptop 25/12, --voice-dialogue-test: hai câu riêng bị nối nhầm
+        ("Sure.", "Which numbers exactly?", "en", False),
+        ("Sure it was.", "See you later.", "en", False),
+        ("Yes I can.", "Let's go.", "en", False),
+        ("I told her that the meeting was.", "Moved to Friday.", "en", True),
+        ("The house which.", "We bought last year.", "en", True),
+        ("I bought the one.", "Which you liked.", "en", True),
         ("Well,", "I think so.", "fr", True),  # dấu phẩy: tiếng nào cũng còn dở
         ("Je viens de.", "Paris", "fr", False),  # tiếng chưa có luật
         ("。", "はい", "ja", False),
