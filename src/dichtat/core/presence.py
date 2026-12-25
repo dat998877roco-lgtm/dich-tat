@@ -12,6 +12,7 @@ cứu, text_presence.py); ý tưởng so nét chữ từ nhmelo/danteTL (Apache-
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import cv2
@@ -119,11 +120,21 @@ def ink_verdict(sig: InkSignature | None, frame: np.ndarray, rect: Rect) -> str:
     return "gone" if score < GONE_INK and sig.clear else "changed"
 
 
+# Bộ đếm khung hình ở góc màn hình: "14.4 FPS", "136 FPS", "FPS: 60", OCR đọc lệch "FPs". Laptop
+# 25/12, Master Duel: luôn hiện, số đổi mỗi giây nên vùng chữ đổi tại chỗ và bị dịch đi dịch lại
+# (6 trong 7 lần đổi tại chỗ mới khi phát lại vết B).
+_FPS_COUNTER = re.compile(
+    r"(?:\d+(?:[.,]\d+)?\s*)?fps(?:\s*[:：]?\s*\d+(?:[.,]\d+)?)?", re.IGNORECASE
+)
+
+
 def worth_tracking(text: str, lang: str | None) -> bool:
     """Mẩu OCR có đáng theo dõi không: bỏ hạt sáng đọc thành '●', '中', 'N', số trơ trước khi đưa
     vào tracker (mỗi mẩu thành một vùng, tan sau 0,25 giây và lại kích hoạt quét đầy đủ; cảnh giả
     của thread nghiên cứu: số đoạn báo mới/đổi 2.273 -> 228). Trung, Nhật: giữ từ 1 chữ Hán/Kana;
     Hàn: giữ từ 1 âm tiết; tiếng khác cần từ 2 chữ cái."""
+    if _FPS_COUNTER.fullmatch(text.strip()):
+        return False
     cjk = sum("\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff" for ch in text)
     letters = sum(ch.isalpha() for ch in text)
     base = (lang or "").split("-")[0].lower()
