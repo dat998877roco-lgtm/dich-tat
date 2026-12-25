@@ -120,11 +120,12 @@ def ink_verdict(sig: InkSignature | None, frame: np.ndarray, rect: Rect) -> str:
     return "gone" if score < GONE_INK and sig.clear else "changed"
 
 
-# Bộ đếm khung hình ở góc màn hình: "14.4 FPS", "136 FPS", "FPS: 60", OCR đọc lệch "FPs". Laptop
-# 25/12, Master Duel: luôn hiện, số đổi mỗi giây nên vùng chữ đổi tại chỗ và bị dịch đi dịch lại
-# (6 trong 7 lần đổi tại chỗ mới khi phát lại vết B).
+# Bộ đếm khung hình ở góc màn hình: "14.4 FPS", "136 FPS", "FPS: 60", OCR đọc lệch "FPs", "u3 FPS".
+# Laptop 25/12, Master Duel: luôn hiện, số đổi mỗi giây nên vùng chữ đổi tại chỗ và bị dịch đi dịch
+# lại (6 trong 7 lần đổi tại chỗ mới khi phát lại vết B; 'u3 FPS' 68 lần sau bản đầu). Mẩu trước
+# "FPS" phải có chữ số, để nhãn cài đặt như "Max FPS" vẫn được dịch.
 _FPS_COUNTER = re.compile(
-    r"(?:\d+(?:[.,]\d+)?\s*)?fps(?:\s*[:：]?\s*\d+(?:[.,]\d+)?)?", re.IGNORECASE
+    r"(?:(?=[\w.,]*\d)[\w.,]{1,6}\s*)?fps(?:\s*[:：]?\s*\d+(?:[.,]\d+)?)?", re.IGNORECASE
 )
 
 
