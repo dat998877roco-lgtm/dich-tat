@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from dichtat.context.prompt import build_system_prompt, build_user_message
@@ -30,3 +32,18 @@ def test_user_message_contains_ids_and_recent_context():
     ctx = TranslationContext(recent_lines=[f"l{i}" for i in range(15)])
     msg = build_user_message([Segment(3, 1, "Hello")], ctx)
     assert '"id": 3' in msg and '"l14"' in msg and '"l4"' not in msg
+
+
+def test_translation_with_leaked_reply_markup_counts_as_missing():
+    """Laptop 25/12, gemma4:e2b với mẩu OCR rác: JSON vẫn đọc được nhưng chữ dịch lẫn phần vỏ câu
+    trả lời. Bỏ dòng đó (như model bỏ sót), không vẽ rác lên game."""
+    raw = json.dumps(
+        {
+            "translations": [
+                {"id": 5, "text": "_æy_2.E2_'}]}}<tool_call|>```json_output 1```"},
+                {"id": 6, "text": "Cửa hàng"},
+            ]
+        },
+        ensure_ascii=False,
+    )
+    assert dict(parse_translations(raw, {5, 6})) == {6: "Cửa hàng"}

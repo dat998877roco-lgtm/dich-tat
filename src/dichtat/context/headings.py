@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-# Từ khoá tiếng Anh -> tiếng Việt (viết thường, hàm _cased đổi theo kiểu chữ gốc).
+# Từ khoá tiếng Anh -> tiếng Việt (viết thường, hàm cased đổi theo kiểu chữ gốc).
 _EN_NUMBERED = {
     "chapter": "chương",
     "chap": "chương",
@@ -116,7 +116,7 @@ _FULLWIDTH = str.maketrans("０１２３４５６７８９", "0123456789")
 MAX_NUMBER = 9999
 
 
-def _cased(word: str, like: str) -> str:
+def cased(word: str, like: str) -> str:
     """Viết từ tiếng Việt theo kiểu chữ của từ gốc: CHAPTER -> CHƯƠNG, Chapter -> Chương."""
     letters = [ch for ch in like if ch.isalpha()]
     if letters and all(ch.isupper() for ch in letters) and len(letters) > 1:
@@ -190,7 +190,7 @@ def heading_translation(text: str, target_lang: str = "vi") -> str | None:
         return None
     alone = _EN_ALONE.get(s.rstrip(".:").lower())
     if alone is not None:
-        return _cased(alone, s) + s[len(s.rstrip(".:")) :]
+        return cased(alone, s) + s[len(s.rstrip(".:")) :]
     m = _EN.fullmatch(s)
     if m is not None:
         word = _EN_NUMBERED.get(m["kw"].lower())
@@ -198,7 +198,7 @@ def heading_translation(text: str, target_lang: str = "vi") -> str | None:
         if word is not None and (m["dot"] == "" or short):
             numeral = _english_numeral(m["num"])
             if numeral is not None:
-                return f"{_cased(word, m['kw'])} {numeral}{m['tail'].strip()}"
+                return f"{cased(word, m['kw'])} {numeral}{m['tail'].strip()}"
         return None
     m = _CJK.fullmatch(s)
     if m is not None:

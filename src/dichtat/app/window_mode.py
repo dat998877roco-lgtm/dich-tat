@@ -226,6 +226,7 @@ def is_growing(region: TextRegion) -> bool:
 
 
 JUNK_LETTERS = 4  # worth_translating: chuỗi có chừng này chữ cái trở xuống mà quá nửa là ký hiệu
+SPEECH_MARKS = frozenset(".…‥・·•!?！？。、，,~〜～ー-—\"'“”‘’「」『』()（）♪")
 
 
 def worth_translating(text: str, min_letters: int = 2) -> bool:
@@ -238,8 +239,9 @@ def worth_translating(text: str, min_letters: int = 2) -> bool:
     if letters <= 3 and digits > letters:
         return False
     # Ít chữ cái lẫn trong nhiều ký hiệu, số: mẩu OCR đọc nhầm hoa văn ("'_æy_2.E2_", Master Duel
-    # 25/12: gửi riêng làm model nhỏ trên máy lặp chữ tới hết giờ chờ).
-    shown = sum(1 for ch in text if not ch.isspace())
+    # 25/12: gửi riêng làm model nhỏ trên máy lặp chữ tới hết giờ chờ). Dấu câu của lời thoại
+    # không tính ("...No!", "……なに！？", "..근데..": laptop đo trên 5027 đoạn của mọi vết).
+    shown = sum(1 for ch in text if not ch.isspace() and ch not in SPEECH_MARKS)
     if letters <= JUNK_LETTERS and 2 * letters < shown:
         return False
     stripped = text.strip()

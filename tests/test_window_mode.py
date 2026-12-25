@@ -239,6 +239,17 @@ def test_worth_translating():
     assert not worth_translating("'_æy_2.E2_")
     for short in ("SHOP", "OK!", "Q&A", "第1話", "Lv.5", "P.S."):
         assert worth_translating(short), short
+    # Lời thoại ngắn nhiều dấu câu vẫn dịch (laptop 25/12: bản đầu của luật trên bỏ cả câu này)
+    for speech in (
+        "...근데...",
+        "……なに！？",
+        "……是吗？",
+        "...No!",
+        "Oh...!?",
+        '"...OK."',
+        "什么？！！",
+    ):
+        assert worth_translating(speech), speech
 
 
 def test_gemini_429_parsing():

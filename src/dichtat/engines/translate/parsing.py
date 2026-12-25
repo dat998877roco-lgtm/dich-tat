@@ -38,6 +38,11 @@ def _names(data: dict) -> list[tuple[str, str]]:
     return out
 
 
+# Bản dịch lẫn phần vỏ câu trả lời: model nhỏ thoát khỏi JSON rồi viết tiếp vào chữ dịch. Laptop
+# 25/12, gemma4:e2b với mẩu OCR rác: "_æy_2.E2_'}]}}<tool_call|>```json_output 1```".
+_LEAKED = ("```", "<tool_call", "<|", "|>")
+
+
 def parse_translations(raw: str, expected_ids: set[int]) -> Translations:
     """Đọc JSON trả về, bỏ id lạ và bản dịch rỗng."""
     try:
@@ -53,5 +58,7 @@ def parse_translations(raw: str, expected_ids: set[int]) -> Translations:
             continue
         rid, txt = item.get("id"), item.get("text")
         if isinstance(rid, int) and rid in expected_ids and isinstance(txt, str) and txt.strip():
+            if any(mark in txt for mark in _LEAKED):
+                continue  # coi như model bỏ sót dòng này
             out[rid] = txt
     return out

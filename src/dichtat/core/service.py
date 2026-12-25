@@ -32,6 +32,7 @@ from dichtat.context.numbers import fill_template, make_template, template_key
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.context.repetition import trim_repetition
 from dichtat.context.sound_effects import translate_sfx
+from dichtat.context.ui_words import ui_word_translation
 from dichtat.core.models import Segment, Translation, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
@@ -162,6 +163,8 @@ class TranslationService:
             rule = heading_translation(norm, ctx.target_lang)
             if rule is None and ctx.comic and _sfx_lang(ctx):
                 rule = translate_sfx(norm)  # "シーン": model nhỏ dịch thành "Cảnh"
+            if rule is None and not ctx.comic:  # nút "SHOP": model nhỏ dịch thành "TÔI MUA"
+                rule = ui_word_translation(norm, ctx.source_lang, ctx.target_lang, ctx.glossary)
             if rule is not None:
                 self.stats["rules"] += 1
                 results.append(Translation(seg.region_id, seg.version, rule, from_cache=True))

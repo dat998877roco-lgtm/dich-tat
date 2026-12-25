@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.engines.translate.mock import MockTranslator
@@ -126,6 +128,27 @@ def test_chapter_heading_by_rule_even_if_wrong_translation_was_saved(db):
     out = svc.translate([Segment(1, 1, "CHAPTER LIII."), Segment(2, 1, "第五十三章")], ctx)
     assert [t.text for t in out] == ["CHƯƠNG LIII.", "Chương 53"]
     assert tr.calls == [] and svc.stats["rules"] == 2
+
+
+def test_lone_game_button_word_by_table_not_by_model(db):
+    """Laptop 25/12, Master Duel: gemma4:e2b dịch nút "SHOP" thành "TÔI MUA". Chữ giao diện một từ
+    đứng riêng dịch bằng bảng, theo kiểu chữ gốc. Câu, lời thoại có dấu câu, truyện tranh, nguồn
+    không phải tiếng Anh, từ điển hồ sơ có từ đó: vẫn để model hoặc từ điển."""
+    tr = MockTranslator()
+    svc = TranslationService(tr, db)
+    ctx = TranslationContext(profile_name="Master Duel", source_lang="en", target_lang="vi")
+    db.cache_put(svc._key("SHOP", ctx), "SHOP", "TÔI MUA", "old")
+    out = svc.translate(
+        [Segment(1, 1, "SHOP"), Segment(2, 1, "Settings"), Segment(3, 1, "New Game")], ctx
+    )
+    assert [t.text for t in out] == ["CỬA HÀNG", "Cài đặt", "Trò chơi mới"]
+    assert tr.calls == [] and svc.stats["rules"] == 3
+    for text in ("Help!", "Go back", "Shop now?"):
+        svc.translate([Segment(9, 1, text)], ctx)
+    svc.translate([Segment(9, 1, "BACK")], replace(ctx, comic=True))
+    svc.translate([Segment(9, 1, "Start")], replace(ctx, source_lang="ja"))
+    svc.translate([Segment(9, 1, "Shop")], replace(ctx, glossary={"shop": "Tiệm"}))
+    assert len(tr.calls) == 6
 
 
 def test_user_correction_still_wins_over_heading_rule(db):

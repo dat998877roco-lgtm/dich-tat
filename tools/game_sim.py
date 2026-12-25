@@ -727,8 +727,14 @@ class GameSim:
         from replay_trace import load_frames
 
         from dichtat.app.window_mode import AdaptiveOcr, WindowScanner, worth_translating
+        from dichtat.core import service as core_service
         from dichtat.core.pipeline import ScreenPipeline
         from dichtat.storage.db import Database
+
+        # Phép đo nhận bản dịch nhờ dạng "[vi] <chữ gốc>" của FakeMain; nút "NEXT", "Confirm" dịch
+        # bằng bảng (context/ui_words.py) thì mất dạng đó và bị tính là kẹt. Cảnh giả đo việc theo
+        # dõi chữ, không đo cách dịch: tắt bảng.
+        core_service.ui_word_translation = lambda *args, **kwargs: None  # noqa: ARG005
 
         self.args = args
         self.frames = load_frames(folder)
