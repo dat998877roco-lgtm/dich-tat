@@ -176,6 +176,11 @@ def cjk_number(text: str) -> int | None:
     return total + (digit or 0)
 
 
+def is_chapter_heading(text: str) -> bool:
+    """Dòng chỉ là tiêu đề chương/phần ("CHAPTER III.", "第十二章"): luật dịch nhận ra nó."""
+    return heading_translation(text, "vi") is not None
+
+
 def heading_translation(text: str, target_lang: str = "vi") -> str | None:
     """Bản dịch tiếng Việt của một tiêu đề chương/phần chỉ gồm từ khoá và con số, hoặc None."""
     if not target_lang.lower().startswith("vi"):

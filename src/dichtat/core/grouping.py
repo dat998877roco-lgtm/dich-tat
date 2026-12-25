@@ -15,6 +15,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from dichtat.context.headings import is_chapter_heading
 from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.page_layout import LeadingMemory, PageLayout
 
@@ -127,6 +128,11 @@ def _new_paragraph(block: _OpenBlock, line: OcrLine, page: PageLayout) -> bool:
     if n >= READING_MAX_LINES:
         return True
     prev = block.last
+    if is_chapter_heading(prev.text) or is_chapter_heading(line.text):
+        # Tiêu đề chương luôn đứng riêng. Laptop 25/12, sách Gutenberg: chú thích ảnh canh giữa
+        # dính vào "CHAPTER III." canh giữa ngay dưới (28 -> 57 lần sau khi gom theo độ giãn
+        # dòng của trang), tiêu đề dính vào đoạn đầu chương.
+        return True
     ref_h = max(1, min(prev.rect.h, line.rect.h))
     centers = [ln.rect.x + ln.rect.w / 2 for ln in (*block.lines, line)]
     centred = max(centers) - min(centers) <= 0.6 * ref_h
@@ -138,7 +144,8 @@ def _new_paragraph(block: _OpenBlock, line: OcrLine, page: PageLayout) -> bool:
     if centred:
         # Chữ canh giữa (bong bóng thoại truyện tranh, tiêu đề): lề trái lệch và dòng ngắn dài
         # là do canh giữa, không phải đoạn mới (thread nghiên cứu 24/12: bong bóng bị tách vụn).
-        return False
+        # Khác cỡ chữ (chú thích ảnh với tiêu đề, dòng bản quyền) thì vẫn là hai khối.
+        return page.other_size(prev, line)
     if line.rect.x - block.rect.x >= ref_h:  # thụt đầu dòng
         return True
     right = max(block.rect.right, line.rect.right)

@@ -111,6 +111,10 @@ class PageLayout:
         # và hiếm dòng nào dài bằng `prev`, nên `prev` cũng là một mục, không phải dòng hết chỗ.
         return self._is_list_item(prev)
 
+    def other_size(self, a: OcrLine, b: OcrLine) -> bool:
+        """Hai dòng khác cỡ chữ (xem _other_size)."""
+        return self._other_size(a, b)
+
     # --- Số đo --------------------------------------------------------------------------------
 
     @staticmethod

@@ -110,3 +110,32 @@ def test_line_cut_by_the_screen_edge_does_not_join_the_paragraph_above():
     last = lines[-1]
     lines[-1] = OcrLine(last.text, Rect(last.rect.x, last.rect.y, last.rect.w, 9))
     assert len(_texts(lines)) == 2
+
+
+def test_chapter_heading_stands_alone_between_caption_and_chapter_text():
+    """Laptop 25/12, sách Gutenberg: chú thích ảnh canh giữa "He rode a black horse." dính vào
+    "CHAPTER III." canh giữa ngay dưới (bước dòng còn trong độ giãn nhớ được của trang), và tiêu đề
+    dính vào đoạn đầu chương. Tiêu đề chương luôn đứng riêng."""
+    from dichtat.core.page_layout import LeadingMemory
+
+    body = _lines(NOVEL, step=36)
+    y = body[-1].rect.y + 56
+    caption = OcrLine("He rode a black horse.", Rect(316 - 99, y, 198, H))
+    for gap, start in ((30, 102), (40, 102)):
+        heading = OcrLine("CHAPTER III.", Rect(316 - 54, y + H + gap, 108, H))
+        chapter = _lines(
+            [
+                ("It was late when the riders came over the hill", 0),
+                ("and the dogs began to bark at the gate again.", 0),
+            ],
+            step=36,
+            y=y + start,
+        )
+        memory = LeadingMemory()
+        _texts(body, leading=memory)
+        assert _texts([caption, heading, *chapter], leading=memory) == [
+            "He rode a black horse.",
+            "CHAPTER III.",
+            "It was late when the riders came over the hill and the dogs began to bark at the "
+            "gate again.",
+        ], gap
