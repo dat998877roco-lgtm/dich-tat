@@ -8,8 +8,8 @@ còn RapidOCR chỉ cần `pip install rapidocr onnxruntime`.
 - Hàn: PaddleOCR chưa có PP-OCRv6 tiếng Hàn, dùng korean-ppocrv6-small-rec (Beeam9, Apache-2.0,
   PP-OCRv6 small học thêm tiếng Hàn; dữ liệu học từ AI Hub và Wikipedia), 18 MB, app tải về lần
   đầu cần. Trong lúc tải hoặc khi tải hỏng dùng korean_PP-OCRv5_rec_mobile do RapidOCR tự tải.
-  Thread nghiên cứu đo 25/12 trên 241 dòng chữ trong ảnh game giả: đúng cả dòng 200 -> 228, đúng
-  cả dấu cách 154 -> 222, 51 -> 38 ms mỗi dòng.
+  Thread nghiên cứu đo 25/12, đọc cả khung 80 ảnh game giả, 241 dòng: đúng cả dòng 199 -> 213,
+  đúng cả dấu cách 155 -> 202, thời gian như cũ; riêng bước nhận chữ trên dòng cắt sẵn 200 -> 228.
 
 Đo trên máy ảo Linux 23/12/2026 (vài lõi CPU, không GPU), ảnh chữ mẫu 2 dòng, chữ tối
 trên nền sáng và chữ sáng trên nền tối: Nhật/Trung đọc đúng 100% từ cỡ 12 px, cỡ 10 px sai
