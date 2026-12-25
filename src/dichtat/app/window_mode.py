@@ -45,6 +45,7 @@ from dichtat.core.models import (
 )
 from dichtat.core.pipeline import ComicDetector, ScreenPipeline
 from dichtat.core.service import TranslationService
+from dichtat.core.spot_language import ScreenLanguage
 from dichtat.core.subtitle_roi import SubtitleLocator
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
@@ -635,6 +636,7 @@ class WindowScanner(QObject):
     # cửa sổ app; chỉ hiện lên game khi dừng hẳn hoặc lỗi lặp lại nhiều lần.
     notice = Signal(str, bool)
     finished = Signal(str)  # tự dừng, kèm lý do
+    language_spotted = Signal(str)  # tự nhận ra màn hình là tiếng này: bật lại với nó
 
     def __init__(
         self,
@@ -653,17 +655,21 @@ class WindowScanner(QObject):
         draft_factory: Callable[[str], Translator | None] | None = None,
         comic_provider: Callable[[], ComicDetector | None] | None = None,
         box_reader_provider: Callable[[str | None], BoxReader | None] | None = None,
+        spotter_factory: Callable[[], Callable[[np.ndarray], str | None]] | None = None,
     ) -> None:
         """draft_factory(lang): bộ dịch nhanh cho bản nháp khi đọc trang (None: không có/tắt).
         comic_provider(): bộ dò bong bóng thoại khi đọc trang (None: tắt hoặc model đang tải).
         box_reader_provider(lang): bộ đọc cả một lời thoại khi đang dò bong bóng (truyện Nhật);
-        None: đọc bằng OCR thường."""
+        None: đọc bằng OCR thường.
+        spotter_factory(): hàm nhìn khung hình cho biết chữ là tiếng gì, khi để "Tự nhận"."""
         super().__init__()
         self._ocr_factory = ocr_factory
         self._translator_factory = translator_factory
         self._draft_factory = draft_factory
         self._comic_provider = comic_provider
         self._box_reader_provider = box_reader_provider
+        self._spotter_factory = spotter_factory
+        self._spotter: Callable[[np.ndarray], str | None] | None = None
         self._db_factory = db_factory
         self._grab_factory = grab_factory
         self._api_given = window_api
@@ -741,12 +747,15 @@ class WindowScanner(QObject):
         target: WindowApi | None = None,
         follow_scroll: bool = False,
         subtitles: bool = False,
+        spot: bool = False,
     ) -> None:
         """ctx: ngữ cảnh hồ sơ game; None = hồ sơ mặc định với ngôn ngữ lang.
 
         target: quét theo đích khác cửa sổ thật (RegionTargetApi cho vùng chọn).
         follow_scroll: dời bản dịch theo chữ khi trang cuộn (đọc web).
-        subtitles: chỉ dịch phụ đề, tự tìm vùng phụ đề (không dùng cùng follow_scroll)."""
+        subtitles: chỉ dịch phụ đề, tự tìm vùng phụ đề (không dùng cùng follow_scroll).
+        spot: tự nhận tiếng, lang là tiếng đoán trước ("" khi chưa biết). Thấy tiếng khác thì phát
+        language_spotted và đợi được bật lại với tiếng đó."""
         self.stop()
         self.ctx = ctx or default_profile().context(lang)
         self.hwnd = hwnd
@@ -778,7 +787,10 @@ class WindowScanner(QObject):
         stop, wake = self._stop, self._wake
         self._threads = [
             threading.Thread(
-                target=self._scan_loop, args=(hwnd, lang, stop, wake), name="win-scan", daemon=True
+                target=self._scan_loop,
+                args=(hwnd, lang, stop, wake, spot),
+                name="win-scan",
+                daemon=True,
             ),
             threading.Thread(
                 target=self._translate_loop,
@@ -890,13 +902,22 @@ class WindowScanner(QObject):
 
     # ----- luồng quét -----
     def _scan_loop(
-        self, hwnd: int, lang: str, stop: threading.Event, wake: threading.Event
+        self,
+        hwnd: int,
+        lang: str,
+        stop: threading.Event,
+        wake: threading.Event,
+        spot: bool = False,
     ) -> None:
         ocr: AdaptiveOcr | None = None
         grabber: FrameGrabber | None = None
         try:
-            ocr = AdaptiveOcr(self._ocr_factory(lang))
             grabber = self._grab_factory()
+            language = self._screen_language(lang) if spot else None
+            if language is not None and not lang:
+                self._wait_language(language, grabber, hwnd, stop)
+                return
+            ocr = AdaptiveOcr(self._ocr_factory(lang))
             pipeline = ScreenPipeline(
                 ocr,
                 tracker=self._tracker,
@@ -936,6 +957,8 @@ class WindowScanner(QObject):
                             pipeline.box_reader = self._box_reader(lang) if self._comic_on else None
                         self._scan_once(pipeline, grabber, hwnd, rect, last_rect, wake)
                         last_full = t0
+                        if language is not None and self._look_language(language):
+                            return  # giao diện bật lại bộ quét với tiếng mới
                     last_rect = rect
                 stop.wait(max(0.02, tick - (self._clock() - t0)))
         except Exception as e:  # noqa: BLE001 - báo lên giao diện thay vì chết lặng
@@ -948,6 +971,41 @@ class WindowScanner(QObject):
                         res.close()
                     except Exception:  # noqa: BLE001
                         log.exception("Đóng tài nguyên quét lỗi")
+
+    def _screen_language(self, lang: str) -> ScreenLanguage | None:
+        if self._spotter is None and self._spotter_factory is not None:
+            self._spotter = self._spotter_factory()
+        return None if self._spotter is None else ScreenLanguage(self._spotter, lang)
+
+    def _look_language(self, language: ScreenLanguage) -> bool:
+        """Khung vừa quét đã sang tiếng khác chưa. True: đã báo cho giao diện."""
+        with self._lock:
+            frame = self._frame
+        if frame is None:
+            return False
+        texts = [r.source_text for r in self._tracker.regions()]
+        found = language.look(frame, texts, self._clock())
+        if found is None:
+            return False
+        self.language_spotted.emit(found)
+        return True
+
+    def _wait_language(
+        self, language: ScreenLanguage, grabber: FrameGrabber, hwnd: int, stop: threading.Event
+    ) -> None:
+        """Chưa biết màn hình là tiếng gì: chỉ nhìn, chưa đọc, tới khi nhận ra."""
+        api = self._scan_api or self.api
+        while not stop.is_set():
+            if not api.alive(hwnd):
+                self._finish(stop, "Cửa sổ game đã đóng, đã tắt dịch cả cửa sổ")
+                return
+            rect = api.rect(hwnd) if not self.follow_focus or api.is_foreground(hwnd) else None
+            grabbed = self._grab(grabber, hwnd, rect) if rect is not None else None
+            found = language.look(grabbed[0], (), self._clock()) if grabbed is not None else None
+            if found is not None:
+                self.language_spotted.emit(found)
+                return
+            stop.wait(self._quick_s)
 
     def _comic_detector(self) -> ComicDetector | None:
         try:

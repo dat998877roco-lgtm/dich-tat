@@ -80,8 +80,10 @@ from dichtat.context.profiles import (
     resolve_profile,
 )
 from dichtat.core.models import Rect, TranslationContext
+from dichtat.core.spot_language import AUTO
 from dichtat.engines.audio.speaker import SpeakerId
 from dichtat.engines.ocr.base import OcrEngine
+from dichtat.engines.ocr.spotter import LanguageSpotter
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey, hotkey_label
 from dichtat.render.overlay import DisplayMode, OverlayItem, OverlayWindow
@@ -104,6 +106,7 @@ log = logging.getLogger("dichtat.snip")
 
 # Tên hiển thị cho các thẻ ngôn ngữ OCR thường gặp
 LANG_NAMES = {
+    AUTO: "Tự nhận",
     "en": "Tiếng Anh",
     "ja": "Tiếng Nhật",
     "zh": "Tiếng Trung giản thể",
@@ -193,7 +196,7 @@ def available_ocr_langs() -> list[str]:
     from dichtat.engines.ocr.rapid_ocr import is_available
 
     if is_available():
-        langs += list(CJK_LANGS)
+        langs += [*CJK_LANGS, AUTO]
     return list(dict.fromkeys(langs)) or ["en"]
 
 
@@ -304,9 +307,12 @@ class SnipController(QObject):
         voice: VoiceTranslator | None = None,
         clip: VoiceTranslator | None = None,
         draft_factory: Callable[[str], Translator | None] | None = None,
+        spotter: Callable[[np.ndarray], str | None] | None = None,
     ) -> None:
         super().__init__()
         self._app = app
+        self._spotter = spotter or LanguageSpotter()
+        self._spotted = ""  # tiếng màn hình nhận ra lần gần nhất khi để "Tự nhận"
         self.settings = settings
         self.profiles = profile_store or ProfileStore(data_dir() / "profiles")
         self._source_hwnd = 0  # cửa sổ game lúc bấm phím chọn vùng (để chọn hồ sơ)
@@ -334,7 +340,7 @@ class SnipController(QObject):
         self.selector.cancelled.connect(lambda: self.status.emit("Đã huỷ chọn vùng"))
 
         tr_factory = translator_factory or (lambda name: build_translator(name, self.settings))
-        self._workers = WorkerThread(OcrWorker(ocr_factory, tr_factory, db_factory))
+        self._workers = WorkerThread(OcrWorker(ocr_factory, tr_factory, db_factory, self._spotter))
         w = self._workers.worker
         self._ocr_requested.connect(w.recognize)
         self._translations = TranslateQueue(w)
@@ -355,12 +361,14 @@ class SnipController(QObject):
             draft_factory=draft_factory or self._draft_translator,
             comic_provider=self._comic_detector,
             box_reader_provider=self._manga_reader,
+            spotter_factory=lambda: self._spotter,
         )
         ws = self.window_scanner
         ws.regions_changed.connect(self._render_window)
         ws.active_changed.connect(self._on_window_active)
         ws.notice.connect(self._on_window_notice)
         ws.finished.connect(self._on_window_finished)
+        ws.language_spotted.connect(self._on_language_spotted)
         self._window_on = False
         self._window_browser = False  # cửa sổ đang dịch là trình duyệt (đọc web: theo cuộn)
         self._window_active = False  # đích đang quét (game hoặc vùng chọn) đang hiện
@@ -539,7 +547,7 @@ class SnipController(QObject):
             self.start_region_scan(self._region)
             return
         hwnd = self.window_scanner.hwnd
-        lang = self.settings.ocr_lang
+        lang = self._scan_lang()
         ctx = self.window_context(hwnd, lang)
         self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
         subs_only = self.settings.subtitle_only
@@ -551,12 +559,33 @@ class SnipController(QObject):
             ctx,
             follow_scroll=self._window_browser and not subs_only,
             subtitles=subs_only,
+            spot=self._auto_lang,
         )
 
     def set_lang(self, lang: str) -> None:
         if lang and lang != self.settings.ocr_lang:
             self.settings.ocr_lang = lang
             self._persist()
+            if self._window_on or self._region_on:
+                self._restart_window()  # đang quét thì đọc theo tiếng mới ngay
+
+    @property
+    def _auto_lang(self) -> bool:
+        return self.settings.ocr_lang == AUTO
+
+    def _scan_lang(self) -> str:
+        """Tiếng để quét: tiếng đã chọn, hoặc tiếng vừa nhận ra khi để "Tự nhận" ("": chưa biết)."""
+        return self._spotted if self._auto_lang else self.settings.ocr_lang
+
+    def _on_language_spotted(self, lang: str) -> None:
+        if not self._auto_lang or not (self._window_on or self._region_on):
+            return
+        self._spotted = lang
+        self._clear_overlay()
+        self._restart_window()
+        self.status.emit(
+            f"Màn hình là {LANG_NAMES.get(lang, lang).lower()}, đang đọc theo tiếng này"
+        )
 
     def _apply_view(self, s: Settings) -> None:
         try:
@@ -653,7 +682,7 @@ class SnipController(QObject):
         owner = self._window_under(region)
         api = self.window_scanner.api
         target = RegionTargetApi(api, region, owner)
-        lang = self.settings.ocr_lang
+        lang = self._scan_lang()
         ctx = self.window_context(owner or self._source_hwnd, lang)
         try:
             exe = api.exe_name(owner) if owner else ""
@@ -665,7 +694,13 @@ class SnipController(QObject):
         self._window_active = False
         self.window_scanner.gate.min_interval_s = scan_min_call_s(self.settings)
         self.window_scanner.start(
-            owner, lang, self.settings.translator, ctx, target=target, follow_scroll=True
+            owner,
+            lang,
+            self.settings.translator,
+            ctx,
+            target=target,
+            follow_scroll=True,
+            spot=self._auto_lang,
         )
         log.info(
             "Bật quét vùng %dx%d tại (%d, %d) trên %s",
@@ -781,7 +816,7 @@ class SnipController(QObject):
         self._window_notice = None
         self._window_on = True
         self._window_active = False
-        lang = self.settings.ocr_lang
+        lang = self._scan_lang()
         profile = self.current_profile(hwnd)
         ctx = self.window_context(hwnd, lang)
         try:
@@ -800,6 +835,7 @@ class SnipController(QObject):
             ctx,
             follow_scroll=exe in BROWSER_EXES and not subs_only,
             subtitles=subs_only,
+            spot=self._auto_lang,
         )
         log.info("Bật dịch cả cửa sổ: %r (%s, hwnd=%s, hồ sơ %r)", title, exe, hwnd, profile.name)
         note = "" if profile.builtin else f" (hồ sơ {profile.name})"
@@ -1392,7 +1428,7 @@ class SnipController(QObject):
         self._tr_source = source
         self._tr_id += 1
         self.result.show_translating()
-        lang = self.settings.ocr_lang
+        lang = (source[0].lang if source is not None else "") or self._scan_lang()
         ctx = self.window_context(self._source_hwnd, lang)
         self._translations.submit(self._tr_id, text, lang, self.settings.translator, ctx)
 

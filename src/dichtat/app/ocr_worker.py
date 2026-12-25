@@ -25,6 +25,7 @@ from dichtat.core.alignment import column_aligns, lines_align
 from dichtat.core.grouping import group_lines
 from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
+from dichtat.core.spot_language import AUTO
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.render.style import background_patch, border_color, text_color
@@ -48,6 +49,7 @@ class OcrResult:
     block_patches: tuple[np.ndarray | None, ...] = ()
     block_aligns: tuple[str | None, ...] = ()  # căn trái, giữa, phải của từng đoạn
     upscaled: bool = False  # đã đọc lại ở ảnh phóng to 2x
+    lang: str = ""  # đọc bằng tiếng nào (khi để "Tự nhận" thì là tiếng nhận ra)
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,9 +148,12 @@ class OcrWorker(QObject):
         ocr_factory: Callable[[str], OcrEngine],
         translator_factory: Callable[[str], Translator] | None = None,
         db_factory: Callable[[], Database] | None = None,
+        spotter: Callable[[np.ndarray], str | None] | None = None,
     ) -> None:
+        """spotter: nhìn ảnh cho biết chữ là tiếng gì, khi để "Tự nhận"."""
         super().__init__()
         self._ocr_factory = ocr_factory
+        self._spotter = spotter
         self._translator_factory = translator_factory
         self._db_factory = db_factory or (lambda: Database(":memory:"))
         self._db: Database | None = None
@@ -161,6 +166,8 @@ class OcrWorker(QObject):
     @Slot(int, object, str)
     def recognize(self, req_id: int, image: np.ndarray, lang: str) -> None:
         try:
+            if lang == AUTO:
+                lang = (self._spotter(image) if self._spotter is not None else None) or "en"
             if self._engine is None or self._engine_lang != lang:
                 self._close_engine()
                 self._engine = self._ocr_factory(lang)
@@ -169,8 +176,7 @@ class OcrWorker(QObject):
             lines, upscaled = recognize_adaptive(self._engine, image, lang)
             ms = (time.perf_counter() - t0) * 1000
             result = lines_to_result(lines, lang, ms, image)
-            if upscaled:
-                result = replace(result, upscaled=True)
+            result = replace(result, upscaled=upscaled, lang=lang)
             log.info(
                 "OCR %dx%d: %d dòng, %.0f ms%s",
                 image.shape[1],

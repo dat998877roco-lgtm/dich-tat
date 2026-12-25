@@ -489,6 +489,29 @@ class RapidOcr:
                 return lines
         return self._read(image, code, code)
 
+    def line_crops(self, image: np.ndarray, limit: int) -> list[np.ndarray]:
+        """Ảnh cắt của tối đa `limit` dòng chữ to nhất trong ảnh (chữ dọc đã xoay ngang)."""
+        if image.size == 0:
+            return []
+        eng = self._engine(self._default_lang)
+        img, record = eng.preprocess_img(to_bgr(image))
+        try:
+            crops, _ = eng.detect_and_crop(img, record)
+        except Exception as e:  # noqa: BLE001 - RapidOCR báo lỗi khi ảnh không có chữ
+            log.debug("Không thấy dòng chữ nào: %s", e)
+            return []
+        return sorted(crops, key=lambda c: c.shape[0] * c.shape[1], reverse=True)[:limit]
+
+    def read_crops(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
+        """Đọc các dòng đã cắt: (chữ, độ chắc) theo đúng thứ tự, kể cả dòng đọc không chắc."""
+        if not crops:
+            return []
+        code = self._default_lang
+        if code == "ko" and self._v6.available():
+            code = "ko-v6"
+        result = self._engine(code).recognize_txt(crops)
+        return [(str(t), float(s)) for t, s in zip(result.txts, result.scores, strict=True)]
+
     def _read(self, image: np.ndarray, engine: str, code: str) -> list[OcrLine]:
         if image.size == 0:
             return []
