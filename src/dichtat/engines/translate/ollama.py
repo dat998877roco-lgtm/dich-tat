@@ -37,6 +37,22 @@ DEFAULT_MODEL = "gemma4:e2b"
 # (41 -> 30 token/s, đo 24/12). Đổi số này làm Ollama nạp lại model (10-20 s), nên mọi lượt gọi
 # phải dùng cùng một số. None: để Ollama tự chọn.
 DEFAULT_THREADS = 2
+# Trần số token model được viết mỗi lượt (options.num_predict), theo độ dài chữ gửi đi. Laptop
+# 25/12, Master Duel: mẩu OCR rác "'_æy_2.E2_" gửi riêng làm gemma4:e2b thoát khỏi JSON rồi lặp
+# mãi dấu ``` (schema `format` không chặn được): treo tới hết 60 s, cả bài thông báo không được
+# dịch. Gửi lại với trần 700 token: dừng sau 19,8 s. Bản dịch tiếng Việt dài 1-4 lần chữ gốc (chữ
+# Hán dài nhất), mỗi token chừng 3 ký tự: 4 token cho mỗi ký tự gốc là dư hơn gấp đôi, đủ chỗ cho
+# cả mục `names` khi tự nhớ tên; cộng phần vỏ JSON mỗi đoạn và cả lượt.
+PREDICT_BASE = 64
+PREDICT_PER_SEGMENT = 40
+PREDICT_PER_CHAR = 4
+
+
+def predict_cap(segments: Sequence[Segment]) -> int:
+    """Số token tối đa cho câu trả lời của một lượt dịch `segments`."""
+    return PREDICT_BASE + sum(
+        PREDICT_PER_SEGMENT + PREDICT_PER_CHAR * len(s.text) for s in segments
+    )
 
 
 class OllamaTranslator:
@@ -122,11 +138,21 @@ class OllamaTranslator:
             "stream": False,
             "think": False,  # model có chế độ suy nghĩ: tắt để dịch nhanh
             "keep_alive": self._keep_alive,
-            "options": dict(self._options),
+            # num_predict đổi theo từng lượt không làm Ollama nạp lại model (khác num_thread).
+            "options": {**self._options, "num_predict": predict_cap(segments)},
         }
         t0 = time.perf_counter()
         data = self._post("/api/chat", body)
         self.last_ms = (time.perf_counter() - t0) * 1000
+        if isinstance(data, dict) and data.get("done_reason") == "length":
+            # Chạm trần: model lặp chữ hoặc viết lan man, câu trả lời bị cắt dở. Gọi lại y như
+            # vậy cũng hỏng: báo lỗi không thử lại, vòng dịch tính đây là một lần thử của đoạn.
+            log.warning(
+                "Ollama viết quá %d token cho %d đoạn, bỏ lượt này",
+                body["options"]["num_predict"],
+                len(segments),
+            )
+            raise TranslationError("Bộ dịch trên máy trả lời dài bất thường, bỏ qua lượt này.")
         content = (data.get("message") or {}).get("content") if isinstance(data, dict) else None
         if not isinstance(content, str) or not content.strip():
             raise TranslationError("Bộ dịch trên máy không trả bản dịch.")

@@ -235,6 +235,10 @@ def test_worth_translating():
     assert not worth_translating("100/100")
     assert not worth_translating("12:45 x")
     assert not worth_translating("")
+    # Mẩu OCR rác: ít chữ cái lẫn nhiều ký hiệu (Master Duel 25/12, làm model trên máy lặp chữ)
+    assert not worth_translating("'_æy_2.E2_")
+    for short in ("SHOP", "OK!", "Q&A", "第1話", "Lv.5", "P.S."):
+        assert worth_translating(short), short
 
 
 def test_gemini_429_parsing():
@@ -376,6 +380,41 @@ def test_scanner_backs_off_on_429_without_losing_text(qapp):
         assert len(tr.calls) == 2  # lần 429 không tính là đã thử, lần sau dịch được
         # Lỗi tạm thời lần đầu: chỉ báo ở cửa sổ app, không hiện đè lên game
         assert notices and notices[0] == ("quá nhanh", False)
+    finally:
+        scanner.stop()
+
+
+LOOP = "Zq loops forever here"
+
+
+class PoisonTranslator(MockTranslator):
+    """Đoạn LOOP làm model lặp chữ tới trần token: lượt nào có nó cũng trả phản hồi hỏng."""
+
+    def translate(self, segments, ctx):
+        if any(s.text == LOOP for s in segments):
+            self.calls.append(list(segments))
+            raise TranslationError("Bộ dịch trên máy trả lời dài bất thường, bỏ qua lượt này.")
+        return super().translate(segments, ctx)
+
+
+def test_bad_reply_is_traced_to_one_segment_which_stops_being_resent(qapp):
+    """Laptop 25/12, Master Duel: một mẩu OCR rác làm Ollama lặp chữ; trước đây lỗi không tính là
+    một lần thử nên đoạn đó bị gửi lại mãi và chặn cả hàng dịch. Lô hỏng thì gửi riêng từng đoạn:
+    đoạn lành vẫn được dịch, đoạn gây lỗi thôi gửi sau max_attempts lần gửi riêng."""
+    scene = Scene()
+    scene.set({QUEST: Rect(20, 20, 220, 30), LOOP: Rect(20, 80, 220, 30)})
+    tr = PoisonTranslator()
+    scanner, _ = make_scanner(scene, tr)
+    scanner.gate = RateGate(min_interval_s=0, backoff_start_s=0.01, backoff_max_s=0.05)
+    scanner.start(42, "en", "mock")
+    try:
+        assert wait(qapp, lambda: f"[vi] {QUEST}" in texts(scanner), timeout=8.0)
+        assert wait(qapp, lambda: [len(c) for c in tr.calls].count(1) >= 2, timeout=8.0)
+        time.sleep(1.5)
+        qapp.processEvents()
+        alone = [c for c in tr.calls if [s.text for s in c] == [LOOP]]
+        assert len(alone) == 2  # max_attempts lần gửi riêng, rồi thôi
+        assert f"[vi] {LOOP}" not in texts(scanner)
     finally:
         scanner.stop()
 

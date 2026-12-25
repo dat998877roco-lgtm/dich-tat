@@ -225,6 +225,9 @@ def is_growing(region: TextRegion) -> bool:
     return len(new) > len(old) and new.startswith(old)
 
 
+JUNK_LETTERS = 4  # worth_translating: chuỗi có chừng này chữ cái trở xuống mà quá nửa là ký hiệu
+
+
 def worth_translating(text: str, min_letters: int = 2) -> bool:
     """Bỏ chữ không đáng gọi model: số máu, điểm, giờ, ký hiệu lẻ trên HUD ("LP 8000", "HP
     120/300"), tên người chơi dạng "ten@the" (Master Duel 24/12: dịch rồi vẽ lệch lên tên)."""
@@ -233,6 +236,11 @@ def worth_translating(text: str, min_letters: int = 2) -> bool:
         return False
     digits = sum(1 for ch in text if ch.isdigit())
     if letters <= 3 and digits > letters:
+        return False
+    # Ít chữ cái lẫn trong nhiều ký hiệu, số: mẩu OCR đọc nhầm hoa văn ("'_æy_2.E2_", Master Duel
+    # 25/12: gửi riêng làm model nhỏ trên máy lặp chữ tới hết giờ chờ).
+    shown = sum(1 for ch in text if not ch.isspace())
+    if letters <= JUNK_LETTERS and 2 * letters < shown:
         return False
     stripped = text.strip()
     return not ("@" in stripped and not any(ch.isspace() for ch in stripped))
@@ -662,6 +670,9 @@ class WindowScanner(QObject):
         self._comic_on = False  # đang dò bong bóng thoại (chế độ truyện tranh)
         self.subtitle_only = False  # chỉ dịch phụ đề (core/subtitle_roi.py)
         self._attempts: dict[tuple[int, int], int] = {}
+        # Đoạn nằm trong lô vừa nhận phản hồi hỏng: gửi riêng từng đoạn để tìm đúng đoạn gây lỗi,
+        # các đoạn lành trong lô không bị tính lần thử oan.
+        self._solo: set[tuple[int, int]] = set()
         # Đoạn dài đang dịch dần (đọc trang), theo region_id; luồng dịch và luồng nháp cùng dùng.
         self._chunks: dict[int, _Chunked] = {}
         self._chunk_lock = threading.Lock()
@@ -734,6 +745,7 @@ class WindowScanner(QObject):
             self._frame, self._origin = None, None
             self._settle.clear()
             self._attempts.clear()
+            self._solo.clear()
         with self._chunk_lock:
             self._chunks.clear()
         stop, wake = self._stop, self._wake
@@ -1141,6 +1153,10 @@ class WindowScanner(QObject):
                 batch = take_batch(plain, min(self._batch_max, READING_BATCH), chars)
         else:
             batch = current[: self._batch_max]
+        if chunk is None and len(batch) > 1:
+            solo = [s for s in batch if (s.region_id, s.version) in self._solo]
+            if solo:
+                batch = solo[:1]
         if not batch:
             return idle
         keys = (
@@ -1162,8 +1178,15 @@ class WindowScanner(QObject):
         try:
             results = service.translate(batch, call_ctx)
         except TranslationError as e:
-            for key in keys:  # lỗi tạm thời không tính là một lần thử của đoạn
-                self._attempts[key] = max(0, self._attempts.get(key, 1) - 1)
+            # Phản hồi hỏng (JSON hỏng, model lặp chữ tới trần token) của một đoạn gửi riêng thì
+            # tính là một lần thử: đoạn gây lỗi (mẩu OCR rác) thôi không gửi lại mãi, mỗi lần chặn
+            # cả hàng dịch vài giây. Lô nhiều đoạn hỏng thì lần sau gửi riêng từng đoạn.
+            bad = not (e.retryable or e.daily_quota or e.fatal)
+            if bad and len(keys) > 1:
+                self._solo.update(keys)
+            if not bad or len(keys) > 1:
+                for key in keys:  # lỗi tạm thời không tính là một lần thử của đoạn
+                    self._attempts[key] = max(0, self._attempts.get(key, 1) - 1)
             delay = self.gate.on_error(self._clock(), e)
             log.warning("Dịch cả cửa sổ lỗi: %s (đợi %s s)", e, delay)
             if trace is not None:
@@ -1173,6 +1196,7 @@ class WindowScanner(QObject):
                 self.notice.emit(str(e), serious)
             return 1.0
         self.gate.on_success()
+        self._solo.difference_update(keys)
         src = {s.region_id: s.text for s in batch}
         for t in results:
             if t.region_id in src:

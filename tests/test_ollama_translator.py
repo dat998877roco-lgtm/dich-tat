@@ -89,7 +89,8 @@ def test_translate_ok_and_request_shape(ollama):
     assert path == "/api/chat"
     assert body["model"] == "qwen-test" and body["stream"] is False and body["think"] is False
     assert body["format"]["required"] == ["translations"]
-    assert body["options"] == {"temperature": 0, "num_thread": 2}
+    # Trần token theo độ dài chữ gửi: 64 + 2 đoạn x 40 + 4 x 14 ký tự
+    assert body["options"] == {"temperature": 0, "num_thread": 2, "num_predict": 200}
     assert body["messages"][0]["role"] == "system" and "JSON" in body["messages"][0]["content"]
     assert "鍛冶屋" in body["messages"][1]["content"]
     assert tr.translate([], CTX) == {}
@@ -343,7 +344,28 @@ def test_thread_count_is_fixed_for_every_call_or_left_to_ollama(ollama):
     tr.translate(SEGS[:1], CTX)
     assert [b["options"]["num_thread"] for _, b in ollama.requests] == [3, 3]
     OllamaTranslator(model="m", base_url=ollama.url, num_thread=None).translate(SEGS[:1], CTX)
-    assert ollama.requests[-1][1]["options"] == {"temperature": 0}
+    assert "num_thread" not in ollama.requests[-1][1]["options"]
+
+
+def test_runaway_reply_is_capped_and_reported_as_a_bad_reply(ollama):
+    """Laptop 25/12: mẩu OCR rác gửi riêng làm gemma4:e2b thoát khỏi JSON rồi lặp mãi dấu ```
+    tới hết 60 s chờ. Có trần num_predict theo độ dài chữ, Ollama dừng sớm với done_reason
+    "length": báo lỗi phản hồi hỏng (không thử lại), không đợi tới hết giờ."""
+    from dichtat.engines.translate.ollama import predict_cap
+
+    junk = [Segment(5, 1, "'_æy_2.E2_")]
+    assert predict_cap(junk) == 64 + 40 + 4 * 10
+    long = [Segment(i, 1, "x" * 25) for i in range(16)]
+    assert predict_cap(long) > predict_cap(junk) * 10
+    reply = {"message": {"role": "assistant", "content": '{"translations":[{"id":5,"text":"```'}}
+    ollama.reply = (200, {**reply, "done": True, "done_reason": "length"}, 0)
+    tr = OllamaTranslator(model="m", base_url=ollama.url)
+    with pytest.raises(TranslationError, match="dài bất thường") as e:
+        tr.translate(junk, CTX)
+    assert not e.value.retryable and not e.value.fatal
+    assert ollama.requests[-1][1]["options"]["num_predict"] == 144
+    ollama.reply = (200, {**chat_reply([{"id": 5, "text": "x"}]), "done_reason": "stop"}, 0)
+    assert tr.translate(junk, CTX) == {5: "x"}
 
 
 def test_app_passes_thread_setting_to_ollama():
