@@ -164,3 +164,24 @@ def test_board_keeps_the_live_text_until_the_sentence_is_translated():
     assert board.lines()[-1].line_id == 3
     board.live("Hey", "Này", 5.0)
     assert board.expire(5.0 + 10.1) and board.lines() == [] and board.next_expiry() is None
+
+
+def test_live_draft_gets_the_names_the_app_learned(live, monkeypatch):
+    """Nửa câu được dịch với cùng tên đã nhớ như câu trọn (TranslationService._with_known_names)."""
+    from dataclasses import replace
+
+    from dichtat.core.service import TranslationService
+
+    voice, shown = live
+    seen = []
+    monkeypatch.setattr(
+        TranslationService,
+        "_with_known_names",
+        lambda self, batch, ctx: replace(ctx, known_names=["Kisaragi => Kisaragi"]),  # noqa: ARG005
+    )
+    real = voice._draft_factory("en")
+    keep = real.translate
+    real.translate = lambda segs, ctx: seen.append(ctx.known_names) or keep(segs, ctx)
+    engine = _Hearing(["Kisaragi told you", "Kisaragi told you never to come"])
+    assert _round(voice, 1.1, engine) and _round(voice, 2.2, engine)
+    assert shown and seen == [["Kisaragi => Kisaragi"]]

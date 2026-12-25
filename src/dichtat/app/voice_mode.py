@@ -786,10 +786,13 @@ class VoiceTranslator(QObject):
         number, text, said = job
         lang = said or self.language or self.ctx.source_lang
         try:
-            if self._draft_service(services, lang) is None:
+            service = self._draft_service(services, lang)
+            if service is None:
                 return
             part = Segment(0, 1, text, ContentKind.DIALOGUE)
-            found = self._drafters[lang].translate([part], self.ctx).get(0, "")
+            # Tên app đã nhớ đi kèm như ở câu trọn, để nửa câu và cả câu viết tên giống nhau.
+            ctx = service._with_known_names([part], self.ctx)
+            found = self._drafters[lang].translate([part], ctx).get(0, "")
         except Exception as e:  # noqa: BLE001 - như draft_step
             log.warning("%s: bộ dịch nháp lỗi, tắt bản nháp tiếng %s: %s", self.label, lang, e)
             services[lang] = None
