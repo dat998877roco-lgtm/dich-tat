@@ -41,10 +41,12 @@ def test_service_uses_the_table_only_when_reading_comics(db):
     auto = TranslationContext(profile_name="web", comic=True)
     assert svc.translate([Segment(2, 1, "ガチャ")], auto)[0].text == "Cạch"
     for text, ctx in (
-        ("ガチャ", TranslationContext(profile_name="web", source_lang="ja")),  # game: là gacha
+        ("ドキドキ", TranslationContext(profile_name="web", source_lang="ja")),
         ("シーン", TranslationContext(profile_name="web", source_lang="zh", comic=True)),
         ("ドキドキ", TranslationContext(source_lang="ja", target_lang="en", comic=True)),
     ):
         before = len(tr.calls)
         svc.translate([Segment(3, 1, text)], ctx)
         assert len(tr.calls) > before  # gửi model, không tra bảng
+    game = TranslationContext(profile_name="web", source_lang="ja")
+    assert svc.translate([Segment(4, 1, "ガチャ")], game)[0].text == "Quay gacha"

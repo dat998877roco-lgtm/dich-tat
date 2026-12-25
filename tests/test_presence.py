@@ -275,7 +275,7 @@ def test_whole_screen_dim_keeps_label_whose_brightest_moment_was_a_highlight(db)
             frame[rect.y : rect.bottom, rect.x : rect.right, :3][mask] = ink
         return frame
 
-    names = ["Related Cards", "Generate", "Main Deck", "Extra Deck"]
+    names = ["Related Cards", "Generate", "Fire Deck", "Water Deck"]  # không có trong bảng nút
     highlighted = screen([250, 200, 200, 200])
     normal = screen([120, 200, 200, 200])  # nút hết sáng: nét còn ~0,28 lần lúc rõ nhất
     ocr = FakeOcr(list(zip(names, rows, strict=True)))

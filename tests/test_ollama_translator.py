@@ -225,14 +225,15 @@ def test_service_does_not_cache_fallback_translations(db):
     primary = Failing(TranslationError("bận", retryable=True))
     tr = FallbackTranslator(primary, MockTranslator(prefix="[local] "))
     service = TranslationService(tr, db)
-    assert service.translate(SEGS[:1], CTX)[0].text == "[local] 鍛冶屋"
-    hits, misses = service.lookup(SEGS[:1], CTX)
+    segs = [Segment(1, 1, "鍛冶屋の娘")]  # "鍛冶屋" đứng một mình thì tra bảng nút
+    assert service.translate(segs, CTX)[0].text == "[local] 鍛冶屋の娘"
+    hits, misses = service.lookup(segs, CTX)
     assert hits == [] and len(misses) == 1  # không ghi bộ nhớ
     primary.error = None
     tr._skip_until = 0.0
-    assert service.translate(SEGS[:1], CTX)[0].text == "[gemini] 鍛冶屋"
-    hits, _ = service.lookup(SEGS[:1], CTX)
-    assert hits and hits[0].text == "[gemini] 鍛冶屋"
+    assert service.translate(segs, CTX)[0].text == "[gemini] 鍛冶屋の娘"
+    hits, _ = service.lookup(segs, CTX)
+    assert hits and hits[0].text == "[gemini] 鍛冶屋の娘"
 
 
 def test_build_translator_choices(monkeypatch):
