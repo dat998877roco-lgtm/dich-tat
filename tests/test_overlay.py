@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from dichtat.core.models import Rect
@@ -345,3 +346,83 @@ def test_translation_follows_source_alignment(qapp, align):
         assert short[1] > 340
     else:  # chưa biết: nhãn một dòng vẫn nằm giữa khung như trước
         assert abs((short[0] + short[1]) / 2 - 200) <= 3
+
+
+def test_menu_labels_with_same_source_size_ignore_uneven_ocr_boxes(qapp):
+    """Bốn mục menu cùng cỡ chữ gốc mà khung OCR cao 26-40 px: chữ dịch vẫn cùng một cỡ, không to
+    hơn chữ gốc. Tiêu đề to hơn ở cùng cột giữ cỡ của nó."""
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, layout_replace_all
+
+    base = QFont("DejaVu Sans")
+    rows = [("Mời", 26), ("Rất dễ", 40), ("Hết hàng", 32), ("Chơi", 36)]
+
+    def menu(src_px):
+        return [
+            OverlayItem(100, 100 + 60 * i, 260, h, t, src_px=src_px and src_px + i % 2)
+            for i, (t, h) in enumerate(rows)
+        ]
+
+    loose = [lay.font.pixelSize() for lay in layout_replace_all(menu(None), base, 48)]
+    assert max(loose) > 1.3 * min(loose)
+    title = OverlayItem(100, 20, 400, 60, "Cửa hàng", src_px=44)
+    lays = layout_replace_all([title, *menu(20)], base, 48)
+    sizes = [lay.font.pixelSize() for lay in lays]
+    assert max(sizes[1:]) - min(sizes[1:]) <= 1 and max(sizes[1:]) <= 21
+    assert sizes[0] > 1.5 * sizes[1]
+
+
+def test_source_ink_reads_font_size_from_ink(qapp):
+    """Cùng cỡ chữ thì ra cùng số, dù chữ có đuôi, chữ thường hay khung OCR rộng hẹp khác nhau."""
+    from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
+
+    from dichtat.core.models import Rect
+    from dichtat.render.style import source_ink
+
+    font = QFont("DejaVu Sans")
+    font.setPixelSize(40)
+    found = []
+    for i, text in enumerate(["Guild", "Multiplayer", "menu", "PLAY", "easy"]):
+        image = QImage(500, 120, QImage.Format.Format_RGB32)
+        image.fill(QColor(30, 34, 48))
+        painter = QPainter(image)
+        painter.setFont(font)
+        painter.setPen(QColor(240, 240, 240))
+        painter.drawText(40, 70, text)
+        painter.end()
+        frame = np.frombuffer(image.constBits(), np.uint8).reshape(120, 500, 4).copy()
+        ink = QFontMetricsF(font).tightBoundingRect(text)
+        slack = 2 + 2 * (i % 3)
+        rect = Rect(
+            int(40 + ink.x()) - 2,
+            int(70 + ink.y()) - slack,
+            int(ink.width()) + 6,
+            int(ink.height()) + 2 * slack,
+        )
+        source = source_ink(frame, rect, text)
+        assert 1 <= source.left <= 4 and 3 <= source.right <= 6
+        found.append(source.px)
+    assert all(34 <= size <= 46 for size in found)
+    assert max(found) <= 1.12 * min(found)
+    assert source_ink(frame, rect, "...") is None
+    assert source_ink(np.zeros_like(frame), rect, "easy") is None
+    assert source_ink(frame, Rect(600, 0, 40, 20), "easy") is None
+
+
+def test_left_labels_start_where_the_source_text_starts(qapp):
+    """Khung OCR của các mục rộng hẹp khác nhau: chữ dịch vẫn thẳng mép trái với chữ gốc."""
+    from PySide6.QtGui import QFont
+
+    from dichtat.render.overlay import OverlayItem, layout_ink, layout_replace
+
+    base = QFont("DejaVu Sans")
+    for box_x, inset in ((90, 10), (96, 4), (80, 20)):
+        item = OverlayItem(
+            box_x, 50, 200, 40, "Đấu lại", src_px=20, insets=(inset, 9), align="left"
+        )
+        assert layout_ink(layout_replace(item, item.text, base, 20)).x() == pytest.approx(
+            100, abs=1
+        )
+    tight = OverlayItem(90, 50, 60, 40, "Đấu lại", src_px=20, insets=(10, 9), align="left")
+    assert _inside(tight, layout_replace(tight, tight.text, base, 20))

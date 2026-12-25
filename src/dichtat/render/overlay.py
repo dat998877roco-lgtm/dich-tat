@@ -53,6 +53,8 @@ class OverlayItem:
     bg_image: np.ndarray | None = field(default=None, compare=False, repr=False)
     # (x, y, w, h) chỗ đặt chữ khi che chữ gốc nếu hẹp hơn khung (lòng bong bóng tròn); None: khung
     text_box: tuple[float, float, float, float] | None = None
+    src_px: float | None = None  # cỡ chữ gốc của nhãn một dòng (render/style.py); None: chưa đo
+    insets: tuple[float, float] | None = None  # nét chữ gốc cách mép trái, mép phải khung
     align: str | None = None  # căn như chữ gốc: "left", "center", "right"; None: chưa biết
 
 
@@ -220,11 +222,14 @@ def fit_single_line(
     return best
 
 
-def _edge_indent(inner: QRectF, text_w: float) -> float:
+def _edge_indent(inner: QRectF, text_w: float, inset: float | None = None) -> float:
     """Lùi chữ vào từ mép khung cho trùng mép chữ gốc, nếu còn chỗ.
 
-    Khung che đã nới 3-6 pixel ra quanh chữ gốc (cover_pad trong app/window_mode.py)."""
-    return max(0.0, min(inner.width() - text_w - 1, max(2.0, 0.1 * inner.height()), 6.0))
+    `inset`: khoảng cách đã đo. Không có thì ước theo phần khung che nới ra quanh chữ gốc, 3-6 pixel
+    (cover_pad trong app/window_mode.py)."""
+    if inset is None:
+        inset = min(max(2.0, 0.1 * inner.height()), 6.0)
+    return max(0.0, min(inner.width() - text_w - 1, inset))
 
 
 def _wrap_rect(font: QFont, text: str, inner: QRectF, align: str | None) -> QRectF:
@@ -237,7 +242,7 @@ def _wrap_rect(font: QFont, text: str, inner: QRectF, align: str | None) -> QRec
     return inner.adjusted(indent if align == LEFT else 0, 0, -indent if align == RIGHT else 0, 0)
 
 
-def _single_rect(font: QFont, ink: QRectF, inner: QRectF, align: str | None) -> QRectF:
+def _single_rect(font: QFont, ink: QRectF, inner: QRectF, item: OverlayItem) -> QRectF:
     """Vùng vẽ một dòng sao cho nét chữ nằm giữa khung theo chiều dọc, còn chiều ngang thì sát
     mép mà chữ gốc thẳng theo (chưa biết thì nằm giữa).
 
@@ -246,11 +251,11 @@ def _single_rect(font: QFont, ink: QRectF, inner: QRectF, align: str | None) -> 
     """
     fm = QFontMetricsF(font)
     baseline = inner.center().y() - (ink.top() + ink.bottom()) / 2
-    indent = _edge_indent(inner, ink.width())
-    if align == LEFT:
-        x0 = inner.left() + indent - ink.left()
-    elif align == RIGHT:
-        x0 = inner.right() - indent - ink.right()
+    left, right = item.insets or (None, None)
+    if item.align == LEFT:
+        x0 = inner.left() + _edge_indent(inner, ink.width(), left) - ink.left()
+    elif item.align == RIGHT:
+        x0 = inner.right() - _edge_indent(inner, ink.width(), right) - ink.right()
     else:
         x0 = inner.center().x() - (ink.left() + ink.right()) / 2
     width = max(fm.horizontalAdvance(" ") + ink.right(), inner.right() - x0)
@@ -289,6 +294,16 @@ def layout_ink(lay: ReplaceLayout) -> QRectF:
     return fm.boundingRect(lay.text_rect, lay.flags, lay.text)
 
 
+SAME_SIZE = 0.15  # hai nhãn chênh cỡ chữ gốc không quá mức này là cùng cỡ
+
+
+def _size_cap(item: OverlayItem, max_px: float) -> float:
+    """Chữ dịch không to hơn chữ gốc: khung OCR rộng rãi thì chữ ngắn hay phình to."""
+    if not item.src_px:
+        return max_px
+    return max(float(REPLACE_MIN_PX), min(max_px, round(item.src_px)))
+
+
 def layout_replace_all(
     items: list[OverlayItem], base: QFont, max_px: float
 ) -> list[ReplaceLayout | None]:
@@ -301,13 +316,17 @@ def layout_replace_all(
     """
     items = [text_item(it) for it in items]  # bố cục theo chỗ đặt chữ (lòng bong bóng)
     lays: list[ReplaceLayout | None] = [
-        layout_replace(it, it.text, base, max_px) if it.text else None for it in items
+        layout_replace(it, it.text, base, _size_cap(it, max_px)) if it.text else None
+        for it in items
     ]
     singles = [i for i, lay in enumerate(lays) if lay is not None and lay.single]
 
     def same_column(a: OverlayItem, b: OverlayItem) -> bool:
         """Cùng cột (mục menu dọc) hoặc cùng hàng (các tab nằm ngang) và cao gần bằng nhau."""
-        if abs(a.h - b.h) > 2:
+        if a.src_px and b.src_px:
+            if abs(a.src_px - b.src_px) > SAME_SIZE * min(a.src_px, b.src_px):
+                return False
+        elif abs(a.h - b.h) > 2:
             return False
         if abs((a.y + a.h / 2) - (b.y + b.h / 2)) <= 3:
             return True
@@ -392,7 +411,7 @@ def _layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) ->
     wrap_ok = needed <= item.h + 2 * PADDING + 0.5
     if single is not None and (not wrap_ok or single[0].pixelSize() >= wrap_font.pixelSize()):
         font, ink = single
-        where = _single_rect(font, ink, inner, item.align)
+        where = _single_rect(font, ink, inner, item)
         return ReplaceLayout(font, text, box, where, _SINGLE_FLAGS, True)
     flags = wrap_flags(item.align)
     if wrap_ok:
@@ -404,7 +423,7 @@ def _layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) ->
     if inner.height() < 2 * fm.height():
         short = fm.elidedText(text, Qt.TextElideMode.ElideRight, inner.width())
         ink = fm.tightBoundingRect(short or "…")
-        where = _single_rect(font, ink, inner, item.align)
+        where = _single_rect(font, ink, inner, item)
         return ReplaceLayout(font, short, box, where, _SINGLE_FLAGS, True)
     short = _elide_wrapped(font, text, inner.width(), inner.height())
     where = _wrap_rect(font, short, inner, item.align)

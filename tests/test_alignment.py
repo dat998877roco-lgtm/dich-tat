@@ -2,7 +2,7 @@
 
 import pytest
 
-from dichtat.core.alignment import CENTER, LEFT, RIGHT, column_aligns, lines_align
+from dichtat.core.alignment import CENTER, LEFT, RIGHT, column_aligns, lines_align, row_count
 from dichtat.core.models import OcrLine, Rect
 
 
@@ -59,11 +59,19 @@ def test_menu_column():
     assert column_aligns(right, [None] * 3) == [RIGHT] * 3
 
 
+def test_label_as_wide_as_its_neighbour_follows_the_column():
+    rects = column((100, 180), (101, 206), (100, 202), (102, 300))
+    assert column_aligns(rects[1:3], [None] * 2) == [None, None]
+    assert column_aligns(rects, [None] * 4) == [LEFT] * 4
+
+
 def test_no_evidence_stays_unknown():
     assert column_aligns(column((100, 200), (101, 201)), [None] * 2) == [None, None]
     assert column_aligns([Rect(100, 100, 80, 20)], [None]) == [None]
     tabs = [Rect(100, 100, 80, 20), Rect(300, 100, 120, 20)]  # cùng hàng
     assert column_aligns(tabs, [None] * 2) == [None, None]
+    pair = column((220, 300), (140, 301))  # chỉ hai nhãn thẳng mép phải
+    assert column_aligns(pair, [None] * 2) == [None, None]
     far = [Rect(100, 100, 80, 20), Rect(100, 600, 200, 20)]
     assert column_aligns(far, [None] * 2) == [None, None]
 
@@ -71,3 +79,10 @@ def test_no_evidence_stays_unknown():
 def test_known_align_is_kept_and_not_used_as_evidence():
     rects = column((100, 180), (100, 260))
     assert column_aligns(rects, [CENTER, None]) == [CENTER, None]
+
+
+def test_row_count():
+    assert row_count(lines((100, 500), (200, 401))) == 2
+    assert row_count(lines((100, 500))) == 1
+    assert row_count([]) == 0
+    assert row_count([OcrLine("縦書き", Rect(200, 50, 20, 200))]) == 0

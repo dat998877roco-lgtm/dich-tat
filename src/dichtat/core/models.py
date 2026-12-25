@@ -149,6 +149,8 @@ class TextRegion:
     shown_version: int = 0
     # Chữ gốc căn trái, giữa hay phải (core/alignment.py); None: một dòng, chữ dọc, chưa biết.
     align: str | None = None
+    # Số hàng chữ gốc (0: chưa biết hoặc chữ dọc). Nhãn một hàng thì đo được cỡ chữ gốc.
+    rows: int = 0
 
     @property
     def needs_translation(self) -> bool:

@@ -34,6 +34,12 @@ def _rows(lines: Sequence[OcrLine]) -> list[Rect]:
     return rows
 
 
+def row_count(lines: Sequence[OcrLine]) -> int:
+    """Số hàng chữ của khối; 0 khi không có dòng nào hoặc là chữ dọc."""
+    rows = _rows(lines)
+    return 0 if any(r.h > 1.5 * r.w for r in rows) else len(rows)
+
+
 def lines_align(lines: Sequence[OcrLine]) -> str | None:
     """Kiểu căn của một khối nhiều dòng. None: không đủ để biết (một dòng, chữ dọc,
     hai dòng dài bằng nhau)."""
@@ -65,6 +71,15 @@ def lines_align(lines: Sequence[OcrLine]) -> str | None:
     return RIGHT if right <= EDGE_TOL else None
 
 
+def _offsets(a: Rect, b: Rect) -> dict[str, float]:
+    """Hai nhãn lệch nhau bao nhiêu điểm ảnh ở mép trái, ở tâm, ở mép phải."""
+    return {
+        LEFT: abs(a.x - b.x),
+        CENTER: abs((a.x + a.right) - (b.x + b.right)) / 2,
+        RIGHT: abs(a.right - b.right),
+    }
+
+
 def column_aligns(rects: Sequence[Rect], known: Sequence[str | None]) -> list[str | None]:
     """Điền kiểu căn cho các nhãn một dòng (known là None) theo những nhãn thẳng cột với nó.
 
@@ -73,6 +88,7 @@ def column_aligns(rects: Sequence[Rect], known: Sequence[str | None]) -> list[st
     """
     out = list(known)
     loose = [i for i, align in enumerate(known) if align is None and rects[i].h > 0]
+    near: dict[int, list[tuple[int, float, dict[str, float]]]] = {i: [] for i in loose}
     for i in loose:
         a = rects[i]
         votes = Counter[str]()
@@ -80,21 +96,30 @@ def column_aligns(rects: Sequence[Rect], known: Sequence[str | None]) -> list[st
             b = rects[j]
             h = min(a.h, b.h)
             apart = max(a.y, b.y) - min(a.bottom, b.bottom)
-            if i == j or not 0 <= apart <= COLUMN_GAP * h or abs(a.h - b.h) > 0.25 * h:
+            if i == j or not 0 <= apart <= COLUMN_GAP * h or abs(a.h - b.h) > 0.6 * h:
                 continue
-            offsets = {
-                LEFT: abs(a.x - b.x),
-                CENTER: abs((a.x + a.right) - (b.x + b.right)) / 2,
-                RIGHT: abs(a.right - b.right),
-            }
+            offsets, straight = _offsets(a, b), 0.15 * h + 1
+            near[i].append((j, straight, offsets))
             best = min(offsets, key=lambda k: offsets[k])
             # Một mép thẳng, hai mép kia lệch rõ thì mới là bằng chứng.
-            if offsets[best] <= 0.15 * h + 1 and min(
-                d for k, d in offsets.items() if k != best
-            ) >= (0.3 * h + 1):
+            others = min(d for k, d in offsets.items() if k != best)
+            if offsets[best] <= straight and others >= 0.3 * h + 1:
                 votes[best] += 1
         if votes:
             align, count = votes.most_common(1)[0]
-            if count >= 2 * (votes.total() - count):
+            # Menu căn phải hiếm: hai nhãn tình cờ thẳng mép phải chưa đủ tin.
+            sure = count > 1 or align != RIGHT
+            if sure and count >= 2 * (votes.total() - count):
                 out[i] = align
+    # Nhãn dài gần bằng nhãn bên cạnh nên tự nó không rõ: theo các nhãn đã rõ mà nó thẳng cột.
+    found = list(out)
+    for i in loose:
+        if found[i] is None:
+            joined = {
+                found[j]
+                for j, straight, offsets in near[i]
+                if found[j] is not None and offsets[found[j]] <= straight
+            }
+            if len(joined) == 1:
+                out[i] = joined.pop()
     return out

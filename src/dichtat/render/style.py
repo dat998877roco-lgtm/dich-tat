@@ -9,6 +9,9 @@
 
 from __future__ import annotations
 
+import unicodedata
+from typing import NamedTuple
+
 import cv2
 import numpy as np
 
@@ -133,6 +136,63 @@ def background_patch(
         - ((1 - u) * (1 - v) * tl + u * (1 - v) * tr + (1 - u) * v * bl + u * v * br)
     )
     return np.clip(patch, 0, 255).astype(np.uint8)
+
+
+# Nét chữ so với cỡ chữ (em), giá trị chung của các phông không chân, có chân thường gặp.
+_CAP, _X_HEIGHT, _DESCENT = 0.72, 0.53, 0.21
+_CJK_INK = 0.88
+_ASCENDERS = frozenset("bdfhklt")
+_DESCENDERS = frozenset("gjpqy")
+
+
+def _ink_share(text: str) -> float:
+    """Nét chữ của `text` cao bằng mấy phần cỡ chữ: "menu" thấp hơn "Play" dù cùng cỡ."""
+    top = bottom = 0.0
+    for ch in unicodedata.normalize("NFD", text):
+        if ord(ch) >= 0x2E80 and ch.isalnum() or 0x1100 <= ord(ch) <= 0x11FF:
+            return _CJK_INK
+        if not ch.isalnum():
+            continue
+        top = max(top, _CAP if ch.isupper() or ch.isdigit() or ch in _ASCENDERS else _X_HEIGHT)
+        bottom = max(bottom, _DESCENT if ch in _DESCENDERS else 0.0)
+    return top + bottom
+
+
+class SourceInk(NamedTuple):
+    """Chữ gốc của nhãn một dòng, đo trên khung hình (pixel vật lý)."""
+
+    px: float  # cỡ chữ (em)
+    left: int  # mép trái khung OCR cách nét chữ đầu tiên
+    right: int  # nét chữ cuối cùng cách mép phải khung OCR
+
+
+def source_ink(frame: np.ndarray, rect: Rect, text: str) -> SourceInk | None:
+    """Cỡ chữ gốc và chỗ nét chữ bắt đầu, kết thúc của nhãn một dòng.
+
+    Khung OCR rộng hẹp tùy bộ đọc và tùy nét chữ ('Guild' với 'Multiplayer'), nên lấy chiều cao nét
+    chữ thật rồi chia cho phần nét chữ chiếm. None khi chữ chìm vào nền hay không đo được.
+    """
+    share = _ink_share(text)
+    h, w = frame.shape[:2]
+    patch = frame[max(0, rect.y) : min(h, rect.bottom), max(0, rect.x) : min(w, rect.right), :3]
+    if share <= 0 or patch.shape[0] < 6 or patch.shape[1] < 6:
+        return None
+    patch = patch.astype(np.int16)
+    back = np.median(np.concatenate([patch[0], patch[-1]]), axis=0)
+    far = np.abs(patch - back).sum(axis=2)
+    peak = float(np.percentile(far, 98))
+    if peak < 120:
+        return None
+    rows = np.flatnonzero((far >= 0.45 * peak).sum(axis=1) >= 2)
+    if not len(rows):
+        return None
+    height = int(rows[-1] - rows[0]) + 1
+    if height < 0.35 * patch.shape[0]:
+        return None  # nét chỉ chiếm một dải mỏng (vệt sáng, gạch chân): đo nhầm
+    cols = np.flatnonzero((far >= 0.45 * peak).sum(axis=0) >= 2)
+    if not len(cols):
+        return None
+    return SourceInk(height / share, int(cols[0]), patch.shape[1] - 1 - int(cols[-1]))
 
 
 # Nền trơn của bong bóng thoại: màu trung vị trong khung, nếu ít nhất chừng này phần điểm ảnh gần

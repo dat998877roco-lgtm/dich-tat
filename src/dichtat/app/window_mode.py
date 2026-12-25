@@ -50,11 +50,13 @@ from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.render.style import (
+    SourceInk,
     background_patch,
     border_color,
     bubble_patch,
     bubble_room,
     flat_fill,
+    source_ink,
     text_color,
 )
 from dichtat.storage.db import Database
@@ -582,6 +584,7 @@ class RegionView:
     # chỗ đặt chữ nếu hẹp hơn khung che (lòng bong bóng tròn, pixel vật lý trên màn hình)
     text_rect: Rect | None = None
     align: str | None = None  # căn chữ như chữ gốc (core/alignment.py)
+    ink: SourceInk | None = None  # cỡ chữ và mép chữ gốc của nhãn một dòng; None: không đo
 
 
 def cover_pad(h: int) -> int:
@@ -858,7 +861,7 @@ class WindowScanner(QObject):
             key = (r.version, rect, origin)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
-                bg, fg, patch, room, kept = cached[1]
+                bg, fg, patch, room, ink, kept = cached[1]
             else:
                 local = rect.offset(-origin.x, -origin.y)
                 fill = flat_fill(frame, local, pad) if self._comic_on else None
@@ -873,12 +876,15 @@ class WindowScanner(QObject):
                     bg = border_color(frame, local)
                     patch = background_patch(frame, local, inflate=pad)
                 fg = text_color(frame, local, bg)
+                # Trong bong bóng thoại chữ dịch được to hết chỗ; nhãn game thì theo cỡ chữ gốc.
+                single = r.rows == 1 and not self._comic_on
+                ink = source_ink(frame, local, r.source_text) if single else None
                 kept = None
             # Truyện tranh: lời thoại căn giữa bong bóng, trừ khi thấy rõ chữ gốc căn kiểu khác.
             # Nhãn thẳng cột với nó vừa biến mất thì giữ kiểu căn đã biết, chữ không dời ngang.
             align = aligns[r.region_id] or kept or (CENTER if self._comic_on else None)
-            keep[r.region_id] = (key, (bg, fg, patch, room, align))
-            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align))
+            keep[r.region_id] = (key, (bg, fg, patch, room, ink, align))
+            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink))
         self._looks = keep
         return drop_overlapping(out)
 

@@ -735,6 +735,36 @@ def test_views_carry_source_alignment():
     assert [v.align for v in scanner.snapshot()] == ["center", "left"]
 
 
+def test_views_carry_source_size_for_one_line_labels_only():
+    from dichtat.core.models import TextBlock, Translation
+
+    scanner, _ = make_scanner(Scene(), MockTranslator())
+    frame = np.zeros((400, 600, 4), np.uint8)
+    for x in range(24, 130, 8):  # nét chữ cao 18 px trong khung cao 30 px
+        frame[106:124, x : x + 3, :3] = 230
+        frame[206:224, x : x + 3, :3] = 230
+    scanner._frame, scanner._origin = frame, Rect(0, 0, 600, 400)
+    one = (OcrLine("START THE GAME", Rect(20, 100, 120, 30)),)
+    two = (
+        OcrLine("I waited here", Rect(20, 200, 120, 30)),
+        OcrLine("for you.", Rect(20, 235, 80, 30)),
+    )
+    blocks = [
+        TextBlock(one, one[0].rect, "START THE GAME"),
+        TextBlock(two, Rect(20, 200, 120, 65), "I waited here for you."),
+    ]
+    for region in scanner._tracker.update(blocks).changed:
+        assert scanner._tracker.accept(
+            Translation(region.region_id, region.version, f"[vi] {region.source_text}")
+        )
+    label, para = scanner.snapshot()
+    assert label.ink.px == pytest.approx(18 / 0.72) and para.ink is None
+    assert (label.ink.left, label.ink.right) == (4, 9)
+    scanner._comic_on = True  # bong bóng thoại: chữ dịch được to hết chỗ
+    scanner._looks.clear()
+    assert [v.ink for v in scanner.snapshot()] == [None, None]
+
+
 def test_text_still_appearing_letter_by_letter_waits_for_model():
     """Hội thoại chạy từng chữ: lần đọc sau dài hơn đang chờ xác nhận thì chưa gọi model (kết
     quả cho câu dở dang sẽ bị bỏ, còn phí một lượt). Đọc lệch vài ký tự thì vẫn gọi như thường."""

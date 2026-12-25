@@ -78,3 +78,20 @@ def test_signature_and_watcher():
     w.mark_read(sb)
     w.reset()
     assert w.should_read(sb) is False
+
+
+def test_source_size_is_scaled_to_the_screen():
+    """Cỡ chữ gốc đo bằng pixel vật lý, vẽ ở màn hình 125% thì đổi sang đơn vị logic."""
+    from dichtat.app.overlay_items import items_for_regions
+    from dichtat.app.window_mode import RegionView
+    from dichtat.render.style import SourceInk
+
+    look = ((0, 0, 0), (255, 255, 255), None)
+    label = RegionView(
+        1, Rect(-1420, 200, 100, 50), "Mời", *look, pad=5, ink=SourceInk(40.0, 5, 10)
+    )
+    plain = RegionView(2, Rect(-1420, 400, 100, 50), "Chơi", *look)
+    items = items_for_regions([label, plain], SCREEN)
+    assert items[0].src_px == pytest.approx(32.0, abs=0.6)
+    assert items[0].insets == pytest.approx((8.0, 12.0), abs=0.6)
+    assert items[1].src_px is None and items[1].insets is None
