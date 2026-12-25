@@ -295,7 +295,14 @@ class MarianModel:
 
     # ----- các lớp -----
     def _linear(self, x: np.ndarray, w: str, b: str) -> np.ndarray:
-        return x @ self._w[w] + self._w[b]
+        weight = self._w[w]
+        if x.ndim == 3 and x.shape[0] * x.shape[1] > 8:
+            # Nhiều hàng (bộ mã hoá: cả câu một lúc): nhân hai chiều một lần nhanh gấp đôi phép
+            # nhân theo lô của numpy. Container 25/12: 48 câu, 4 câu mỗi lượt, nhanh hơn 5-7%,
+            # bản dịch y hệt. Bước giải mã chỉ 1 hàng mỗi câu: giữ như cũ.
+            flat = x.reshape(-1, x.shape[-1]) @ weight + self._w[b]
+            return flat.reshape(*x.shape[:-1], weight.shape[1])
+        return x @ weight + self._w[b]
 
     def _norm(self, x: np.ndarray, name: str) -> np.ndarray:
         x = x - x.mean(axis=-1, keepdims=True)
