@@ -23,9 +23,10 @@ from dichtat.context.profiles import DEFAULT_GLOSSARY, DEFAULT_GLOSSARY_VERSION
 from dichtat.context.recent import RecentPairs
 from dichtat.core.alignment import column_aligns, lines_align
 from dichtat.core.grouping import group_lines
-from dichtat.core.models import OcrLine, Rect, Segment, TranslationContext
+from dichtat.core.models import OcrLine, Rect, Segment, Tilt, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.core.spot_language import AUTO
+from dichtat.core.tilt import scale_tilt, straight_rect, straighten
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.render.style import background_patch, border_color, text_color
@@ -50,6 +51,7 @@ class OcrResult:
     block_aligns: tuple[str | None, ...] = ()  # căn trái, giữa, phải của từng đoạn
     upscaled: bool = False  # đã đọc lại ở ảnh phóng to 2x
     lang: str = ""  # đọc bằng tiếng nào (khi để "Tự nhận" thì là tiếng nhận ra)
+    block_tilts: tuple[Tilt | None, ...] = ()  # độ nghiêng từng đoạn (nền đã xoay cho thẳng)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,9 +77,13 @@ def lines_to_result(
     patches: list[np.ndarray | None] = []
     if image is not None:
         for b in groups:
-            bg = border_color(image, b.rect)
-            colors.append((bg, text_color(image, b.rect, bg)))
-            patches.append(background_patch(image, b.rect))
+            look, rect = image, b.rect
+            turned = straighten(image, rect, b.tilt, LOOK_MARGIN) if b.tilt else None
+            if turned is not None:
+                look, rect = turned
+            bg = border_color(look, rect)
+            colors.append((bg, text_color(look, rect, bg)))
+            patches.append(background_patch(look, rect))
     return OcrResult(
         "\n\n".join(blocks),
         blocks,
@@ -85,16 +91,21 @@ def lines_to_result(
         ms,
         block_rects=tuple(b.rect for b in groups),
         block_aligns=tuple(
-            column_aligns([b.rect for b in groups], [lines_align(b.lines) for b in groups])
+            column_aligns(
+                [straight_rect(b.rect, b.tilt) for b in groups],
+                [lines_align(b.lines) for b in groups],
+            )
         ),
         block_colors=tuple(colors),
         block_patches=tuple(patches),
+        block_tilts=tuple(b.tilt for b in groups),
     )
 
 
 # Từ điển mặc định cho thuật ngữ game model hay dịch sai (tìm được khi thử thật).
 # Đổi nội dung thì tăng version để không dùng lại bản dịch cũ trong bộ nhớ.
 
+LOOK_MARGIN = 6  # ảnh xoay thẳng quanh chữ nghiêng chừa thêm bấy nhiêu điểm để lấy màu nền
 SMALL_LINE_PX = 18  # dòng thấp hơn mức này: đọc lại ở ảnh phóng to 2 lần
 
 
@@ -129,7 +140,7 @@ def recognize_adaptive(
     for ln in big_lines:
         r = ln.rect
         rect = Rect(r.x // 2, r.y // 2, max(1, r.w // 2), max(1, r.h // 2))
-        out.append(OcrLine(ln.text, rect, ln.confidence, ln.lang))
+        out.append(replace(ln, rect=rect, tilt=scale_tilt(ln.tilt, 0.5)))
     return out, True
 
 

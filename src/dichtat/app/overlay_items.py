@@ -8,6 +8,7 @@ import numpy as np
 
 from dichtat.app.ocr_worker import OcrResult
 from dichtat.core.models import Rect
+from dichtat.core.tilt import straight_rect
 from dichtat.render.overlay import OverlayItem
 from dichtat.render.screens import ScreenMap
 
@@ -32,6 +33,9 @@ def build_overlay_items(
     aligns = list(ocr.block_aligns)
     if len(aligns) != len(rects):
         aligns = [None] * len(rects)
+    tilts = list(ocr.block_tilts)
+    if len(tilts) != len(rects):
+        tilts = [None] * len(rects)
     if len(parts) != len(rects):
         union = rects[0]
         for r in rects[1:]:
@@ -40,10 +44,14 @@ def build_overlay_items(
         colors = colors[:1]
         patches = [None]  # khung gộp: dùng nền màu trơn
         aligns = [None]
+        tilts = [None]
     items = []
-    for r, text, (bg, fg), patch, align in zip(rects, parts, colors, patches, aligns, strict=False):
+    for r, text, (bg, fg), patch, align, tilt in zip(
+        rects, parts, colors, patches, aligns, tilts, strict=False
+    ):
         if not text.strip():
             continue
+        r = straight_rect(r, tilt)
         x0, y0 = screen.to_logical(region.x + r.x, region.y + r.y)
         x1, y1 = screen.to_logical(region.x + r.right, region.y + r.bottom)
         items.append(
@@ -57,6 +65,7 @@ def build_overlay_items(
                 fg=fg,
                 bg_image=patch,
                 align=align,
+                angle=tilt.angle if tilt else 0.0,
             )
         )
     return items
@@ -71,8 +80,10 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
         # Vùng có `pad` (chế độ cả cửa sổ): nới theo cỡ chữ, khớp ảnh nền đã lấy; không thì PAD.
         grow = int(getattr(r, "pad", 0) or 0)
         extra = 0 if grow else PAD
-        x0, y0 = screen.to_logical(r.rect.x - grow, r.rect.y - grow)
-        x1, y1 = screen.to_logical(r.rect.right + grow, r.rect.bottom + grow)
+        tilt = getattr(r, "tilt", None)
+        rect = straight_rect(r.rect, tilt)  # chữ nghiêng: khung ngang cùng tâm, lớp vẽ xoay nó
+        x0, y0 = screen.to_logical(rect.x - grow, rect.y - grow)
+        x1, y1 = screen.to_logical(rect.right + grow, rect.bottom + grow)
         room = getattr(r, "text_rect", None)  # chỗ đặt chữ trong lòng bong bóng (vật lý)
         text_box = None
         if room is not None:
@@ -80,7 +91,7 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
             tx1, ty1 = screen.to_logical(room.right, room.bottom)
             text_box = (tx0 - screen.logical.x, ty0 - screen.logical.y, tx1 - tx0, ty1 - ty0)
         ink = getattr(r, "ink", None)  # chữ gốc đo bằng pixel vật lý, đổi sang đơn vị logic
-        scale = (y1 - y0) / max(1, r.rect.h + 2 * grow)
+        scale = (y1 - y0) / max(1, rect.h + 2 * grow)
         items.append(
             OverlayItem(
                 x=x0 - screen.logical.x - extra,
@@ -93,6 +104,7 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
                 bg_image=getattr(r, "bg_patch", None),
                 text_box=text_box,
                 align=getattr(r, "align", None),
+                angle=tilt.angle if tilt else 0.0,
                 src_px=ink.px * scale if ink else None,
                 insets=(
                     ((ink.left + grow) * scale + extra, (ink.right + grow) * scale + extra)

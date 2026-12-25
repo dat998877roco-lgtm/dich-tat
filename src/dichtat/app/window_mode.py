@@ -27,7 +27,7 @@ from typing import Protocol
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from dichtat.app.ocr_worker import recognize_adaptive
+from dichtat.app.ocr_worker import LOOK_MARGIN, recognize_adaptive
 from dichtat.app.trace import WindowTrace
 from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
@@ -40,6 +40,7 @@ from dichtat.core.models import (
     Rect,
     Segment,
     TextRegion,
+    Tilt,
     Translation,
     TranslationContext,
 )
@@ -47,6 +48,7 @@ from dichtat.core.pipeline import ComicDetector, ScreenPipeline
 from dichtat.core.service import TranslationService
 from dichtat.core.spot_language import ScreenLanguage
 from dichtat.core.subtitle_roi import SubtitleLocator
+from dichtat.core.tilt import shared, straight_rect, straighten
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
@@ -299,10 +301,16 @@ def reread_low_confidence(
             out.append(ln)
             continue
         done += 1
-        pad = max(4, r.h // 3)
-        x0, y0 = max(0, r.x - pad), max(0, r.y - pad)
-        x1, y1 = min(w, r.right + pad), min(h, r.bottom + pad)
-        crop = image[y0:y1, x0:x1]
+        flat = straighten(image, r, ln.tilt, max(4, round(ln.tilt.h / 3))) if ln.tilt else None
+        if flat is not None:  # chữ nghiêng: đọc lại trên ảnh đã xoay thẳng
+            crop, box = flat
+            middle, line_h = box.center_y, box.h
+        else:
+            pad = max(4, r.h // 3)
+            x0, y0 = max(0, r.x - pad), max(0, r.y - pad)
+            x1, y1 = min(w, r.right + pad), min(h, r.bottom + pad)
+            crop = image[y0:y1, x0:x1]
+            middle, line_h = r.center_y - y0, r.h
         if crop.size == 0:
             out.append(ln)
             continue
@@ -314,7 +322,7 @@ def reread_low_confidence(
             out.append(ln)
             continue
         # Chỉ lấy mẩu nằm trên đúng dòng đó (ảnh cắt có thể dính mép dòng trên, dưới).
-        band = [a for a in again if abs((a.rect.center_y / 2 + y0) - r.center_y) <= 0.5 * r.h]
+        band = [a for a in again if abs(a.rect.center_y / 2 - middle) <= 0.5 * line_h]
         if not band:
             out.append(ln)
             continue
@@ -322,7 +330,7 @@ def reread_low_confidence(
         text = sep.join(a.text.strip() for a in band if a.text.strip())
         score = min(a.confidence for a in band)
         if score * len(text) > ln.confidence * len(ln.text.strip()):
-            out.append(OcrLine(text, r, score, ln.lang))
+            out.append(replace(ln, text=text, confidence=score))
         else:
             out.append(ln)
     return out
@@ -586,6 +594,7 @@ class RegionView:
     text_rect: Rect | None = None
     align: str | None = None  # căn chữ như chữ gốc (core/alignment.py)
     ink: SourceInk | None = None  # cỡ chữ và mép chữ gốc của nhãn một dòng; None: không đo
+    tilt: Tilt | None = None  # chữ nghiêng: bg_patch là ảnh nền đã xoay cho chữ nằm ngang
 
 
 def cover_pad(h: int) -> int:
@@ -618,12 +627,18 @@ def separate_stacked(rects: list[Rect], max_ratio: float = 0.5) -> list[Rect]:
     return out
 
 
+def _covered(big: RegionView, small: RegionView) -> bool:
+    if big.tilt or small.tilt:  # khung ôm của chữ nghiêng đè nhau dù chữ thật không chạm nhau
+        return shared(big.rect, big.tilt, small.rect, small.tilt) >= 0.5
+    return overlap(big.rect, small.rect) >= 0.5
+
+
 def drop_overlapping(views: list[RegionView]) -> list[RegionView]:
     """Không vẽ hai bản dịch chồng lên nhau: khung nằm phần lớn (từ một nửa) trong một khung
     lớn hơn đã vẽ thì bỏ. Lưới an toàn khi OCR lúc gộp lúc tách dòng để lại hai vùng chồng nhau."""
     kept: list[RegionView] = []
     for v in sorted(views, key=lambda v: -v.rect.area):
-        if any(overlap(k.rect, v.rect) >= 0.5 for k in kept):
+        if any(_covered(k, v) for k in kept):
             continue
         kept.append(v)
     return sorted(kept, key=lambda v: (v.rect.y, v.rect.x))
@@ -854,7 +869,9 @@ class WindowScanner(QObject):
         aligns = dict(
             zip(
                 (r.region_id for r in regions),
-                column_aligns([r.rect for r in regions], [r.align for r in regions]),
+                column_aligns(
+                    [straight_rect(r.rect, r.tilt) for r in regions], [r.align for r in regions]
+                ),
                 strict=True,
             )
         )
@@ -867,16 +884,21 @@ class WindowScanner(QObject):
                 # 'IDI-JEL' cho logo DUEL): để nguyên chữ gốc, vẽ đè chỉ làm xấu đi.
                 continue
             shown.append((r, text))
-        rects = separate_stacked([r.rect for r, _ in shown])
-        for (r, text), rect in zip(shown, rects, strict=True):
-            pad = cover_pad(rect.h)
-            key = (r.version, rect, origin)
+        flat_rects = iter(separate_stacked([r.rect for r, _ in shown if r.tilt is None]))
+        for r, text in shown:
+            tilt = r.tilt
+            rect = next(flat_rects) if tilt is None else r.rect
+            pad = cover_pad(rect.h if tilt is None else round(tilt.h))
+            key = (r.version, rect, origin, tilt)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
                 bg, fg, patch, room, ink, kept = cached[1]
             else:
-                local = rect.offset(-origin.x, -origin.y)
-                fill = flat_fill(frame, local, pad) if self._comic_on else None
+                local, look = rect.offset(-origin.x, -origin.y), frame
+                turned = straighten(frame, local, tilt, pad + LOOK_MARGIN) if tilt else None
+                if turned is not None:  # lấy nền, màu chữ, cỡ chữ trên ảnh đã xoay thẳng
+                    look, local = turned
+                fill = flat_fill(frame, local, pad) if self._comic_on and tilt is None else None
                 room = None
                 if fill is not None:  # lòng bong bóng thoại: nền trơn, không dựng từ viền
                     # Chỉ tô trong lòng bong bóng; viền và tranh ở góc khung giữ nguyên. Chữ đặt
@@ -885,18 +907,20 @@ class WindowScanner(QObject):
                     inner = bubble_room(frame, local, fill, pad)
                     room = None if inner is None else inner.offset(origin.x, origin.y)
                 else:
-                    bg = border_color(frame, local)
-                    patch = background_patch(frame, local, inflate=pad)
-                fg = text_color(frame, local, bg)
+                    bg = border_color(look, local)
+                    patch = background_patch(look, local, inflate=pad)
+                fg = text_color(look, local, bg)
                 # Trong bong bóng thoại chữ dịch được to hết chỗ; nhãn game thì theo cỡ chữ gốc.
                 single = r.rows == 1 and not self._comic_on
-                ink = source_ink(frame, local, r.source_text) if single else None
+                ink = source_ink(look, local, r.source_text) if single else None
                 kept = None
             # Truyện tranh: lời thoại căn giữa bong bóng, trừ khi thấy rõ chữ gốc căn kiểu khác.
             # Nhãn thẳng cột với nó vừa biến mất thì giữ kiểu căn đã biết, chữ không dời ngang.
             align = aligns[r.region_id] or kept or (CENTER if self._comic_on else None)
             keep[r.region_id] = (key, (bg, fg, patch, room, ink, align))
-            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink))
+            out.append(
+                RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink, tilt)
+            )
         self._looks = keep
         return drop_overlapping(out)
 

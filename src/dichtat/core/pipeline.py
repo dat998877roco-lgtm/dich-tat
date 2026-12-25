@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 import numpy as np
@@ -645,7 +645,7 @@ class ScreenPipeline:
             for line in self._ocr.recognize(crop, self._ocr_lang):
                 # Toạ độ OCR tính theo ảnh cắt -> đổi sang toạ độ màn hình.
                 screen_rect = line.rect.offset(origin.x + area.x, origin.y + area.y)
-                lines.append(OcrLine(line.text, screen_rect, line.confidence, line.lang))
+                lines.append(replace(line, rect=screen_rect))
         t2 = time.perf_counter()
 
         screen = [a.offset(origin.x, origin.y) for a in areas]

@@ -12,6 +12,7 @@ Chưa xác minh: click xuyên qua bằng tay, toạ độ trên 2 màn hình kh�
 
 from __future__ import annotations
 
+import math
 import sys
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -56,6 +57,26 @@ class OverlayItem:
     src_px: float | None = None  # cỡ chữ gốc của nhãn một dòng (render/style.py); None: chưa đo
     insets: tuple[float, float] | None = None  # nét chữ gốc cách mép trái, mép phải khung
     align: str | None = None  # căn như chữ gốc: "left", "center", "right"; None: chưa biết
+    # Chữ gốc nghiêng: khung (x, y, w, h) và nền là của chữ đã xoay cho nằm ngang, vẽ thì xoay
+    # quanh tâm khung bấy nhiêu độ (dương: theo chiều kim đồng hồ).
+    angle: float = 0.0
+
+
+def upright(item: OverlayItem) -> OverlayItem:
+    """Khung ngang ôm trọn khung nghiêng (chế độ song ngữ vẫn đặt bản dịch nằm ngang bên dưới)."""
+    if not item.angle:
+        return item
+    c, s = abs(math.cos(math.radians(item.angle))), abs(math.sin(math.radians(item.angle)))
+    w, h = item.w * c + item.h * s, item.w * s + item.h * c
+    x, y = item.x + (item.w - w) / 2, item.y + (item.h - h) / 2
+    return replace(item, x=x, y=y, w=w, h=h, angle=0.0)
+
+
+def _flat_center(item: OverlayItem, angle: float) -> tuple[float, float]:
+    """Tâm khung khi xoay cả màn hình cho chữ nghiêng `angle` độ nằm ngang."""
+    x, y = item.x + item.w / 2, item.y + item.h / 2
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    return x * c + y * s, y * c - x * s
 
 
 def text_item(item: OverlayItem) -> OverlayItem:
@@ -328,6 +349,12 @@ def layout_replace_all(
                 return False
         elif abs(a.h - b.h) > 2:
             return False
+        if a.angle or b.angle:
+            if abs(a.angle - b.angle) > 3:
+                return False
+            (ax, ay), (bx, by) = _flat_center(a, a.angle), _flat_center(b, a.angle)
+            left = abs((ax - a.w / 2) - (bx - b.w / 2))
+            return abs(ay - by) <= 3 or left <= 8 or abs(ax - bx) <= 8
         if abs((a.y + a.h / 2) - (b.y + b.h / 2)) <= 3:
             return True
         return abs(a.x - b.x) <= 4 or abs((a.x + a.w / 2) - (b.x + b.w / 2)) <= 4
@@ -347,6 +374,8 @@ def layout_replace_all(
     wraps = [i for i, lay in enumerate(lays) if lay is not None and not lay.single]
 
     def same_page_column(a: OverlayItem, b: OverlayItem) -> bool:
+        if a.angle or b.angle:
+            return False
         return abs(a.x - b.x) <= 8 and abs(a.w - b.w) <= 0.15 * max(a.w, b.w)
 
     wanted: dict[int, int] = {}
@@ -521,12 +550,12 @@ class OverlayWindow(QWidget):
                 font, needed = fit_font(
                     self.base_font,
                     text,
-                    item.w,
-                    max(item.h, 16.0),
+                    upright(item).w,
+                    max(upright(item).h, 16.0),
                     self.max_font_px,
                     self.min_font_px,
                 )
-                box = place_box(item, needed, self.mode, float(self.height()))
+                box = place_box(upright(item), needed, self.mode, float(self.height()))
                 text_rect = box.adjusted(PADDING, PADDING, -PADDING, -PADDING)
             painter.setFont(font)
             inner = text_rect
@@ -536,6 +565,14 @@ class OverlayWindow(QWidget):
                 px = max(1.0, font.pixelSize() / 14)
                 draw_text(painter, inner, item_flags, text, fg, outline_color_for(fg), px)
                 continue
+            painter.save()
+            if item.angle and self.mode is DisplayMode.REPLACE:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                center = QRectF(item.x, item.y, item.w, item.h).center()
+                painter.translate(center)
+                painter.rotate(item.angle)
+                painter.translate(-center)
             bg = QColor(*item.bg)
             # Che chữ gốc: nền che kín. Nền hơi trong (độ đậm 92% trước đây) để lộ bóng chữ gốc
             # sau chữ dịch, chữ chồng lên nhau nhìn như lệch (soi ảnh ghép 24/12).
@@ -545,8 +582,8 @@ class OverlayWindow(QWidget):
             if self.mode is DisplayMode.REPLACE and self.bg_mode == BG_BLEND and image is not None:
                 # Nền dựng lại từ ảnh gốc: khớp màu chuyển của khung thoại, trông như chữ in sẵn.
                 painter.drawImage(QRectF(item.x, item.y, item.w, item.h), image)
-                draw_text(painter, inner, item_flags, text, QColor(*item.fg))
-                continue
-            painter.fillRect(box, bg)
+            else:
+                painter.fillRect(box, bg)
             draw_text(painter, inner, item_flags, text, QColor(*item.fg))
+            painter.restore()
         painter.end()

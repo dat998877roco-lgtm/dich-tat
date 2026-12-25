@@ -80,6 +80,16 @@ class ContentKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Tilt:
+    """Chữ nghiêng: góc (độ, dương là cuối dòng thấp hơn đầu dòng) và cỡ thật của khung chữ. Tâm
+    khung là tâm của `rect` đi kèm (core/tilt.py)."""
+
+    angle: float
+    w: float
+    h: float
+
+
+@dataclass(frozen=True, slots=True)
 class OcrLine:
     """Một dòng chữ do OCR engine trả về."""
 
@@ -87,6 +97,7 @@ class OcrLine:
     rect: Rect
     confidence: float = 1.0
     lang: str | None = None
+    tilt: Tilt | None = None  # None: chữ nằm ngang, hoặc bộ đọc không cho biết
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +108,7 @@ class TextBlock:
     rect: Rect
     text: str
     lang: str | None = None
+    tilt: Tilt | None = None
 
 
 @dataclass(slots=True)
@@ -151,6 +163,8 @@ class TextRegion:
     align: str | None = None
     # Số hàng chữ gốc (0: chưa biết hoặc chữ dọc). Nhãn một hàng thì đo được cỡ chữ gốc.
     rows: int = 0
+    # Chữ nghiêng: vẽ bản dịch nghiêng theo. `rect` vẫn là khung ngang ôm trọn khung nghiêng.
+    tilt: Tilt | None = None
 
     @property
     def needs_translation(self) -> bool:

@@ -328,7 +328,7 @@ class RegionTracker:
                 # nút đã ghép với khung của nó, không bị dời nhầm.
                 region = self._moved_text(block, candidates, matched, removed_now)
                 if region is not None:
-                    region.rect = block.rect
+                    region.rect, region.tilt = block.rect, block.tilt
                     region.pending_text, region.pending_count = None, 0
                     region.fresh = region.sliding = True  # có thể còn trượt: đọc lại chỗ dừng
                 else:
@@ -416,6 +416,7 @@ class RegionTracker:
             lang=block.lang,
             align=lines_align(block.lines),
             rows=row_count(block.lines),
+            tilt=block.tilt,
         )
         self._next_id += 1
         self._regions[region.region_id] = region
@@ -590,7 +591,7 @@ class RegionTracker:
             region.pending_text, region.pending_count = None, 0
             region.align = region.align or lines_align(block.lines)
             if rect_moved(region.rect, block.rect, tight=tight):
-                region.rect = block.rect
+                region.rect, region.tilt = block.rect, block.tilt
             return False
         if (
             icon_affix(block.text, region.source_text)
@@ -620,7 +621,7 @@ class RegionTracker:
         region.lang = block.lang
         region.align = lines_align(block.lines)
         region.rows = row_count(block.lines)
-        region.rect = block.rect
+        region.rect, region.tilt = block.rect, block.tilt
         region.version += 1
         region.translated_text = None
         region.draft = False
