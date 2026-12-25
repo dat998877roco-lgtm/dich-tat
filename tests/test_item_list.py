@@ -99,3 +99,107 @@ def test_centred_menu_is_still_a_list():
         ("Quit", 495, 408, 50, 24),
     ]
     assert _at(*menu) == [t for t, *_ in menu]
+
+
+def _tooltip(texts, lang="en", x=60, step=30, size=20):
+    """Ô mô tả món đồ: các dòng thẳng lề, cùng cỡ, cùng màu."""
+    lines = []
+    for i, text in enumerate(texts):
+        w = round(text_units(text) * size)
+        lines.append(OcrLine(text, Rect(x, 100 + i * step, w, 22), 0.99, lang))
+    return [b.text for b in group_lines(lines, lang=lang, ink=lambda ln: (240, 240, 240))]
+
+
+def test_tooltip_name_description_and_stats_are_apart():
+    assert _tooltip(
+        [
+            "Moonlit Dagger",
+            "Rare",
+            "A thin blade forged under a",
+            "full moon. Strikes from behind",
+            "deal double damage.",
+            "Attack +24",
+            "Critical rate +8%",
+            "Requires level 20",
+        ]
+    ) == [
+        "Moonlit Dagger",
+        "Rare",
+        "A thin blade forged under a full moon. Strikes from behind deal double damage.",
+        "Attack +24",
+        "Critical rate +8%",
+        "Requires level 20",
+    ]
+    assert _tooltip(
+        [
+            "月光匕首",
+            "稀有",
+            "在满月之下锻造的薄刃，从背后攻击",
+            "时造成双倍伤害。",
+            "攻击力 +24",
+            "暴击率 +8%",
+        ],
+        "zh",
+    ) == [
+        "月光匕首",
+        "稀有",
+        "在满月之下锻造的薄刃，从背后攻击时造成双倍伤害。",
+        "攻击力 +24",
+        "暴击率 +8%",
+    ]
+
+
+def test_quest_steps_with_progress():
+    texts = ["Find the broken wagon 0/1", "Collect scattered goods 3/8", "Return to the merchant"]
+    assert _tooltip(texts) == texts
+    assert _tooltip(["与磨坊主交谈", "击败老鼠 5/12"], "zh") == ["与磨坊主交谈", "击败老鼠 5/12"]
+
+
+def test_column_of_values_is_not_a_sentence():
+    texts = ["128", "64", "12%", "+5", "2,400"]
+    assert _tooltip(texts) == texts
+
+
+def test_settings_with_the_value_on():
+    texts = ["Resolution 1920 x 1080", "Subtitles On", "Difficulty Hard"]
+    assert _tooltip(texts) == texts
+
+
+@pytest.mark.parametrize(
+    ("lang", "texts"),
+    [
+        (
+            "en",
+            ["Fire spells cast with this staff", "cost less mana and deal more", "damage by 20%"],
+        ),
+        ("en", ["Raises your attack power by", "+24 for a short time after a kill."]),
+        ("en", ["I was there in the winter of", "1984 when it happened"]),
+        ("ja", ["背後から攻撃すると敵の防御力を", "20%", "下げる短剣。"]),
+        ("zh", ["使用后立即恢复生命值，并且使攻击力提高", "20%"]),
+        ("ko", ["뒤에서 공격하면 적의 방어력을", "20% 낮추는 단검이다."]),
+    ],
+)
+def test_numbers_inside_a_sentence_do_not_cut_it(lang, texts):
+    assert len(_tooltip(texts, lang)) == 1
+
+
+def test_first_line_cut_early_by_a_long_word():
+    texts = ["You met", "Bartholomew-Featherstonehaugh", "at the harbor last night."]
+    assert len(_tooltip(texts)) == 1
+
+
+def test_settings_rows_with_a_choice_at_the_end():
+    texts = ["글자 속도 빠름", "자동 저장 사용", "조준 보정 끄기", "창 모드 전체 화면"]
+    assert _tooltip(texts, "ko") == texts
+
+
+def test_rows_with_a_wide_gap_between_name_and_value():
+    rows = [("Window", "Borderless view"), ("Language", "English only"), ("Voice", "Japanese dub")]
+    lines = []
+    for i, (name, value) in enumerate(rows):
+        y, w = 100 + i * 30, round(text_units(name) * 20)
+        lines.append(OcrLine(name, Rect(60, y, w, 22), 0.99, "en"))
+        x = 60 + w + 24
+        lines.append(OcrLine(value, Rect(x, y, round(text_units(value) * 20), 22), 0.99, "en"))
+    blocks = group_lines(lines, lang="en", ink=lambda ln: (240, 240, 240))
+    assert [b.text for b in blocks] == [f"{a} {b}" for a, b in rows]

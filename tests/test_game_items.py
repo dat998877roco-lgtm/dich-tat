@@ -25,7 +25,8 @@ def test_speaker_name_in_another_colour_is_its_own_block():
         _line("很久。", 152, 60),
     ]
     assert _texts(lines, {"老商人": GOLD}) == ["老商人", "你终于来了，我等了很久。"]
-    assert len(_texts(lines, {"老商人": None})) == 1  # không đo được màu: như cũ
+    # Không đo được màu: dòng đầu còn trống hơn nửa mà câu đã xuống dòng, nên nó là một cái tên.
+    assert _texts(lines, {"老商人": None}) == ["老商人", "你终于来了，我等了很久。"]
 
 
 def test_labels_and_plain_latin_names():

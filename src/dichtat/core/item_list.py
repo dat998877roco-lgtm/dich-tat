@@ -25,6 +25,11 @@ _KANA = re.compile(r"[\u3040-\u30ff]")
 _HAN = re.compile(r"[\u3400-\u9fff]")
 _HANGUL = re.compile(r"[\uac00-\ud7a3]")
 _NUMBER_END = re.compile(r"[\d%％]$")
+# Giá trị hay gặp ở cuối dòng của bảng cài đặt.
+_CHOICE_END = re.compile(
+    r"(?:\b(?:On|Off|Enabled|Disabled|High|Medium|Low|Fast|Slow|Normal)|オン|オフ|有効|無効"
+    r"|켜기|끄기|켜짐|꺼짐|사용|사용 안 함|높음|보통|낮음|빠름|느림|开启|关闭|開啟|關閉)$"
+)
 
 # Trợ từ, đuôi nối cuối dòng: câu chưa xong. Danh từ, động từ đứng cuối món đồ thì không có.
 _JA_OPEN = re.compile(r"(?:[はがをにでともへの]|から|まで|より|ので|けど|って|という|[てい]た)$")
@@ -35,6 +40,8 @@ _ZH_OPEN = re.compile(
 _KO_OPEN = re.compile(
     r"(?:[은는이가을를에의로와과도고서며면지게던한된할]|에서|에게|부터|까지|처럼|다는|라는|다고|라고|지만|는데)$"
 )
+# Danh từ hay gặp trong menu có đuôi trông như trợ từ "도".
+_KO_NOUN = re.compile(r"(?:속도|지도|난이도|강도|온도|정도|밀도|태도|인도|각도)$")
 _LATIN_OPEN = re.compile(
     r"\b(?:a|an|the|of|to|in|on|at|by|for|from|with|and|or|but|as|is|are|was|were|be|been|has|have|"
     r"had|will|would|can|could|should|may|must|do|does|did|not|that|which|who|when|if|than|then|"
@@ -43,6 +50,18 @@ _LATIN_OPEN = re.compile(
     re.IGNORECASE,
 )
 
+# Dòng chỉ số: "Attack +24", "暴击率 +8%", "Find the wagon 0/1", "2,400", có thể mở đầu bằng gạch.
+_FACT = re.compile(
+    r"(?:[-–—•·*・]\s*)?(?P<label>.*?)\s*[:：]?\s*"
+    r"(?P<value>[+\-−–±×x]?\d[\d,.]*(?:\s?/\s?\d[\d,.]*)?\s?(?:[%％]|[x×]\s?\d[\d,.]*|[A-Za-z]{1,3}\b)?)"
+)
+_FACT_MARK = re.compile(r"^[+\-−±]|/|[%％]$")  # dấu cộng trừ, phần trăm, tiến độ "3/8"
+_FACT_UNITS = 14.0  # tên chỉ số, mục nhiệm vụ dài nhất
+# Tên chỉ số không kết thúc bằng trợ từ hay giới từ: "敵の防御力を 20%", "damage by 20%" là câu văn.
+_JA_LABEL_OPEN = re.compile(r"[はがをにでともへの]$")
+_ZH_LABEL_OPEN = re.compile(r"[的了着在是和与把被给向从对为至到成降加升]$|造成|恢复|提高|减少|增加")
+_KO_LABEL_OPEN = re.compile(r"[은는이가을를에의로와과]$")
+
 # Mục menu hay gặp, đuôi trông như trợ từ.
 _JA_MENU = re.compile(r"(?:はじめ|始め|最初|つづき|続き|途中)から$")
 
@@ -50,8 +69,12 @@ NARROW_UNITS = 6.0  # hộp thoại không hẹp đến mức mỗi dòng chưa 
 # Chỗ trống phải dư thêm chừng này chữ mới nói được "từ sau còn vừa dòng trước": hai dòng thì
 # chắc hơn, ba dòng trở lên đã có thêm bằng chứng.
 SPARE_UNITS = (2.0, 1.0)
+SHORT_UNITS = 8.0  # cột từ bốn tên món đồ trở lên, không tên nào dài hơn
 # Khoảng cách hai dòng, tính theo bề ngang một chữ: câu thoại ít khi giãn tới mức này. Chữ Hàn hẹp
 # hơn chữ Hán cùng cỡ chừng một phần mười.
+# Dòng mở đầu ngắn hơn chừng này lần dòng rộng nhất là tên, độ hiếm của món đồ, không phải dòng đầu
+# của câu: câu thì chỉ ngắt khi đã gần đầy dòng.
+HEADING_SHARE = 0.5
 SPARSE_STEP = {"ko": 2.1}
 SPARSE_STEP_COMMON = 1.9
 ALIGN_SLACK = 0.35  # lề lệch nhau quá chừng này lần chiều cao dòng thì không phải thẳng lề
@@ -66,6 +89,36 @@ def _script(text: str) -> str:
     return "zh" if _HAN.search(text) else "latin"
 
 
+def _is_fact(text: str) -> bool:
+    """Dòng chỉ số: tên ngắn rồi tới số, hoặc chỉ có số."""
+    found = _FACT.fullmatch(text)
+    if found is None or text_units(text) > _FACT_UNITS:
+        return False
+    label = found["label"].strip()
+    if not label:
+        return True
+    if not any(ch.isalpha() for ch in label) or _END.search(label) or _COMMA.search(label):
+        return False
+    script = _script(label)
+    if script == "latin":
+        return label[0].isupper() and _LATIN_OPEN.search(label) is None
+    return {"ko": _KO_LABEL_OPEN, "zh": _ZH_LABEL_OPEN}.get(script, _JA_LABEL_OPEN).search(
+        label
+    ) is None
+
+
+def _sure_fact(text: str) -> bool:
+    """Dòng chỉ số có tên và dấu cộng trừ, phần trăm hay tiến độ: một mình cũng đủ chắc. Số đứng
+    trơ trọi ("20%") có thể là phần cuối của câu nên không tính."""
+    found = _FACT.fullmatch(text)
+    return (
+        found is not None
+        and _is_fact(text)
+        and found["label"].strip() != ""
+        and _FACT_MARK.search(found["value"]) is not None
+    )
+
+
 def _goes_on(prev: str, cur: str, script: str) -> bool:
     """Chữ cho thấy `cur` nối tiếp câu dở ở `prev`."""
     if _OPEN_END.search(prev):
@@ -75,9 +128,17 @@ def _goes_on(prev: str, cur: str, script: str) -> bool:
     if _END.search(cur):
         return True  # dòng dưới kết câu mà dòng trên thì chưa: cùng một câu
     if script == "latin":
-        return cur[:1].islower() or _LATIN_OPEN.search(prev) is not None
+        found = _LATIN_OPEN.search(prev)
+        # "Subtitles On": chữ hoa giữa dòng là giá trị, không phải giới từ.
+        opens = found is not None and (found[0] == "I" or not found[0].istitle())
+        return cur[:1].islower() or opens
     if script == "ko":
-        return len(prev) > 1 and " " in prev and _KO_OPEN.search(prev) is not None
+        return (
+            len(prev) > 1
+            and " " in prev
+            and _KO_OPEN.search(prev) is not None
+            and _KO_NOUN.search(prev) is None
+        )
     if script == "zh":
         return _ZH_OPEN.search(prev) is not None
     return _JA_OPEN.search(prev) is not None and _JA_MENU.search(prev) is None
@@ -87,7 +148,7 @@ def _same_frame(a: str, b: str, script: str) -> bool:
     """Hai dòng cùng một khuôn: "获得…", "…を手に入れた", "Obtained …", "Attack 120"."""
     if a == b:
         return True
-    if _NUMBER_END.search(a) and _NUMBER_END.search(b):
+    if any(end.search(a) and end.search(b) for end in (_NUMBER_END, _CHOICE_END)):
         return True
     if script in ("latin", "ko"):
         wa, wb = a.split(), b.split()
@@ -117,8 +178,46 @@ def _title_like(text: str) -> bool:
     return len(text.split()) <= MAX_ITEM_WORDS and not _INNER_MARK.search(text)
 
 
+def _cut_between(lines: Sequence[OcrLine], i: int, room: int, flush: bool) -> bool:
+    """Chỗ giữa dòng i và i + 1 chắc chắn là ranh giới, dù các dòng khác là một câu dài: ô mô tả
+    món đồ có tên, độ hiếm, lời mô tả rồi tới các dòng chỉ số, tất cả cùng cỡ, cùng màu."""
+    prev, cur = lines[i].text.strip(), lines[i + 1].text.strip()
+    if _OPEN_END.search(prev):
+        return False
+    ended = _END.search(prev) is not None
+    if _is_fact(cur) and (ended or _is_fact(prev) or _sure_fact(cur)):
+        return ended or not _goes_on(prev, "", _script(prev))
+    if _is_fact(prev):
+        # Sau dòng chỉ số: mục nhiệm vụ kế tiếp, hay lời mô tả.
+        return _sure_fact(prev) and not cur[:1].islower()
+    if ended or not flush or lines[i].rect.w > HEADING_SHARE * room:
+        return False
+    size = lines[i].rect.w / max(1.0, text_units(prev))
+    if room - lines[i].rect.w < (text_units(_first_word(cur)) + SPARE_UNITS[0]) * size:
+        return False  # từ sau dài, câu phải ngắt sớm
+    script = _script(prev + cur)
+    if script == "latin" and not (prev[:1].isupper() and cur[:1].isupper()):
+        return False
+    return not _goes_on(prev, "", script)
+
+
 def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     """Chia một khối đã gom theo hình dạng thành các mục; không phải danh sách thì trả về nguyên."""
+    items = _split_list(lines)
+    if len(lines) < 2 or len(items) > 1:
+        return items
+    room, flush = max(ln.rect.w for ln in lines), _flush(lines)
+    parts = [[lines[0]]]
+    for i, line in enumerate(lines[1:]):
+        if _cut_between(lines, i, room, flush):
+            parts.append([line])
+        else:
+            parts[-1].append(line)
+    return [item for part in parts for item in _split_list(part)]
+
+
+def _split_list(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
+    """Chia khi cả khối là một danh sách: mọi dòng đều là mục riêng."""
     whole = [list(lines)]
     if len(lines) < 2:
         return whole
@@ -149,9 +248,14 @@ def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     spare = SPARE_UNITS[several]
     # Dòng cuối chỉ có một từ thì từ đó có thể đang hiện dần ("FOR" của "FOREST"): không xét.
     typing = script in ("latin", "ko") and " " not in texts[-1]
-    fits = any(
-        a.rect.w + (text_units(_first_word(b)) + spare) * size <= room
+    left_over = [
+        room - a.rect.w - text_units(_first_word(b)) * size
         for a, b in list(zip(lines, texts[1:], strict=False))[: -1 if typing else None]
+    ]
+    # Một chỗ dư rõ ràng, hoặc nhiều chỗ cùng dư chút ít trong một cột tên ngắn.
+    short = len(lines) >= 4 and max(units) <= SHORT_UNITS
+    fits = any(x >= spare * size for x in left_over) or (
+        short and sum(x >= 0 for x in left_over) >= 2
     )
     if (
         sparse

@@ -12,7 +12,7 @@ vài trăm dòng mỗi khung hình.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from functools import reduce
 
@@ -68,19 +68,28 @@ def join_lines(lines: Sequence[str], lang: str | None = None) -> str:
     return tidy_punctuation(out)
 
 
-def merge_row_fragments(lines: Sequence[OcrLine], max_gap_ratio: float = 1.5) -> list[OcrLine]:
+WIDE_GAP = 0.7  # rộng hơn dấu cách, tính theo chiều cao dòng
+
+
+def merge_row_fragments(
+    lines: Sequence[OcrLine], max_gap_ratio: float = 1.5, wide: set[int] | None = None
+) -> list[OcrLine]:
     """Gộp các mẩu nằm cùng một hàng, sát nhau thành một dòng.
 
     OCR đôi khi cắt một dòng thành nhiều mẩu khi chữ thưa (font đều nét như Notepad,
     giãn chữ trong game): "Hello there," | "traveler.". Hai mẩu được gộp khi chồng nhau
     theo chiều dọc ít nhất một nửa chiều cao, cao gần bằng nhau và cách nhau theo chiều
     ngang không quá max_gap_ratio lần chiều cao chữ (các cột giao diện cách xa hơn thế).
+
+    wide: nhận id của các dòng gộp từ hai mẩu cách nhau rộng hơn một dấu cách (tên và giá trị trong
+    bảng cài đặt: "Text speed   Fast").
     """
     rows = sorted(lines, key=lambda ln: (ln.rect.x, ln.rect.y))
     merged: list[OcrLine] = []
+    spread: list[bool] = []
     for line in rows:
         cur = line.rect
-        target = None
+        target, apart = None, False
         for i, prev_line in enumerate(merged):
             prev = prev_line.rect
             ref_h = max(1, min(prev.h, cur.h))
@@ -91,10 +100,11 @@ def merge_row_fragments(lines: Sequence[OcrLine], max_gap_ratio: float = 1.5) ->
                 and max(prev.h, cur.h) <= 1.6 * ref_h
                 and -0.5 * ref_h <= h_gap <= max_gap_ratio * ref_h
             ):
-                target = i
+                target, apart = i, h_gap >= WIDE_GAP * ref_h
                 break
         if target is None:
             merged.append(line)
+            spread.append(False)
         else:
             prev_line = merged[target]
             joined = join_lines([prev_line.text, line.text], prev_line.lang or line.lang)
@@ -104,6 +114,9 @@ def merge_row_fragments(lines: Sequence[OcrLine], max_gap_ratio: float = 1.5) ->
                 confidence=min(prev_line.confidence, line.confidence),
                 lang=prev_line.lang or line.lang,
             )
+            spread[target] = spread[target] or apart
+    if wide is not None:
+        wide.update(id(ln) for ln, apart in zip(merged, spread, strict=True) if apart)
     return merged
 
 
@@ -210,13 +223,20 @@ def line_ink(frame: np.ndarray, rect: Rect) -> Ink | None:
     return int(b), int(g), int(r)
 
 
-def _new_item(block: _OpenBlock, line: OcrLine, ink: Callable[[OcrLine], Ink | None]) -> bool:
+def _new_item(
+    block: _OpenBlock,
+    line: OcrLine,
+    ink: Callable[[OcrLine], Ink | None],
+    wide: Collection[int] = (),
+) -> bool:
     """Khung thoại, bảng mô tả trong game: `line` là chữ khác loại với dòng trên (tên người nói với
     lời thoại, tên món đồ với mô tả). Dính nhau thì tên bị dịch như một phần của câu."""
     prev = block.last
     text = prev.text.strip()
     if _is_status_value(line.text) or _is_status_value(text):
         return True
+    if id(prev) in wide and id(line) in wide:
+        return True  # hai hàng liền nhau đều có tên bên trái, giá trị bên phải
     if len(block.lines) == 1:
         if _LABEL.match(text):
             return True
@@ -242,6 +262,7 @@ def _belongs(
     page: PageLayout | None = None,
     ink: Callable[[OcrLine], Ink | None] | None = None,
     chat: ChatLog | None = None,
+    wide: Collection[int] = (),
 ) -> bool:
     prev = block.last.rect
     cur = line.rect
@@ -264,7 +285,7 @@ def _belongs(
         return False
     if page is not None and _new_paragraph(block, line, page):
         return False
-    if page is None and ink is not None and _new_item(block, line, ink):
+    if page is None and ink is not None and _new_item(block, line, ink, wide):
         return False
     overlap = min(prev.right, cur.right) - max(prev.x, cur.x)
     if overlap > 0:
@@ -370,7 +391,9 @@ def group_lines(
     vertical = [ln for ln in lines if _is_vertical(ln)]
     if vertical:
         lines = [ln for ln in lines if not _is_vertical(ln)]
-    sorted_lines = sorted(merge_row_fragments(lines), key=lambda ln: (ln.rect.y, ln.rect.x))
+    wide: set[int] = set()  # các hàng "tên   giá trị"
+    rows = merge_row_fragments(lines, wide=wide)
+    sorted_lines = sorted(rows, key=lambda ln: (ln.rect.y, ln.rect.x))
     page = PageLayout(sorted_lines, _SENTENCE_END, leading) if reading else None
     chat = ChatLog(sorted_lines) if page is None and ink is not None else None
     blocks: list[_OpenBlock] = []
@@ -378,7 +401,7 @@ def group_lines(
         target: _OpenBlock | None = None
         best_gap: int | None = None
         for block in blocks:
-            if _belongs(block, line, max_gap_ratio, left_tol_ratio, page, ink, chat):
+            if _belongs(block, line, max_gap_ratio, left_tol_ratio, page, ink, chat, wide):
                 gap = line.rect.y - block.last.rect.bottom
                 if best_gap is None or gap < best_gap:
                     target, best_gap = block, gap
