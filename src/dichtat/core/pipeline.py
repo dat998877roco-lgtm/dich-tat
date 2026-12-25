@@ -20,9 +20,11 @@ from typing import Protocol
 
 import numpy as np
 
+from dichtat.context.ui_words import ui_word_translation
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines, line_ink
+from dichtat.core.key_hints import without_keys
 from dichtat.core.models import (
     OcrLine,
     Rect,
@@ -651,6 +653,8 @@ class ScreenPipeline:
         screen = [a.offset(origin.x, origin.y) for a in areas]
         lines, rolled, over = self._follow_captions(lines, screen)
         hidden_gone += over
+        if not self.follow_scroll and subs is None:
+            lines = self._without_keys(lines, frame, origin)
         lines = [ln for ln in lines if worth_tracking(ln.text, self._ocr_lang)]
         lines = self._drop_faded(lines, frame, origin)
         if subs is not None:
@@ -887,6 +891,19 @@ class ScreenPipeline:
     def is_current(self, seg: Segment) -> bool:
         region = self.tracker.get(seg.region_id)
         return region is not None and region.version == seg.version
+
+    def _without_keys(self, lines: list[OcrLine], frame: np.ndarray, origin: Rect) -> list[OcrLine]:
+        """Nút kèm phím ("[E] Open"): chỉ giữ tên nút, để hình phím nằm nguyên trên màn hình."""
+        whole = Rect(0, 0, frame.shape[1], frame.shape[0])
+
+        def crop(rect: Rect) -> np.ndarray | None:
+            r = rect.offset(-origin.x, -origin.y)
+            return frame[r.y : r.bottom, r.x : r.right] if r.intersection(whole) == r else None
+
+        def is_label(text: str) -> bool:
+            return ui_word_translation(text, self._ocr_lang) is not None
+
+        return without_keys(lines, crop, is_label)
 
     def _expand_to_known_regions(
         self, areas: list[Rect], origin: Rect, w: int, h: int
