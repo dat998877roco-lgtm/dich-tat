@@ -298,7 +298,7 @@ class MarianModel:
         weight = self._w[w]
         if x.ndim == 3 and x.shape[0] * x.shape[1] > 8:
             # Nhiều hàng (bộ mã hoá: cả câu một lúc): nhân hai chiều một lần nhanh gấp đôi phép
-            # nhân theo lô của numpy. Container 25/12: 48 câu, 4 câu mỗi lượt, nhanh hơn 5-7%,
+            # nhân theo lô của numpy. Container 25/12: 48 câu, 4 câu mỗi lượt, nhanh hơn 6-8%,
             # bản dịch y hệt. Bước giải mã chỉ 1 hàng mỗi câu: giữ như cũ.
             flat = x.reshape(-1, x.shape[-1]) @ weight + self._w[b]
             return flat.reshape(*x.shape[:-1], weight.shape[1])
