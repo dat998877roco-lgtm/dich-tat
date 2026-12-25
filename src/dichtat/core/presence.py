@@ -120,13 +120,23 @@ def ink_verdict(sig: InkSignature | None, frame: np.ndarray, rect: Rect) -> str:
     return "gone" if score < GONE_INK and sig.clear else "changed"
 
 
-# Bộ đếm khung hình ở góc màn hình: "14.4 FPS", "136 FPS", "FPS: 60", OCR đọc lệch "FPs", "u3 FPS".
-# Laptop 25/12, Master Duel: luôn hiện, số đổi mỗi giây nên vùng chữ đổi tại chỗ và bị dịch đi dịch
-# lại (6 trong 7 lần đổi tại chỗ mới khi phát lại vết B; 'u3 FPS' 68 lần sau bản đầu). Mẩu trước
-# "FPS" phải có chữ số, để nhãn cài đặt như "Max FPS" vẫn được dịch.
+# Bộ đếm khung hình ở góc màn hình: "14.4 FPS", "136 FPS", "FPS: 60", OCR đọc lệch "FPs", "u3 FPS",
+# "141 FPS>", "uS FPS", "Iao FPs". Laptop 25/12, Master Duel: luôn hiện, số đổi mỗi giây nên vùng
+# chữ đổi tại chỗ và bị dịch đi dịch lại (phát lại vết B: 6 trong 7 lần đổi tại chỗ mới; sau hai bản
+# đầu còn '141 FPS>' 54, 'uS FPS' 47, 'Iao FPs' 20 lần quét). Mẩu ngắn trước "FPS" là số đọc lệch,
+# trừ khi là từ của nhãn cài đặt ("Max FPS", "Limit FPS"): những dòng đó vẫn được dịch.
 _FPS_COUNTER = re.compile(
-    r"(?:(?=[\w.,]*\d)[\w.,]{1,6}\s*)?fps(?:\s*[:：]?\s*\d+(?:[.,]\d+)?)?", re.IGNORECASE
+    r"[^\w\s]{0,2}(?:([\w.,]{1,5})\s*)?fps(?:\s*[:：]?\s*\d+(?:[.,]\d+)?)?[^\w\s]{0,2}",
+    re.IGNORECASE,
 )
+_FPS_LABEL_WORDS = frozenset(
+    "max min avg limit cap show target high low best mode lock unlock auto set".split()
+)
+
+
+def _is_fps_counter(text: str) -> bool:
+    m = _FPS_COUNTER.fullmatch(text.strip())
+    return m is not None and (m.group(1) or "").lower() not in _FPS_LABEL_WORDS
 
 
 def worth_tracking(text: str, lang: str | None) -> bool:
@@ -134,7 +144,7 @@ def worth_tracking(text: str, lang: str | None) -> bool:
     vào tracker (mỗi mẩu thành một vùng, tan sau 0,25 giây và lại kích hoạt quét đầy đủ; cảnh giả
     của thread nghiên cứu: số đoạn báo mới/đổi 2.273 -> 228). Trung, Nhật: giữ từ 1 chữ Hán/Kana;
     Hàn: giữ từ 1 âm tiết; tiếng khác cần từ 2 chữ cái."""
-    if _FPS_COUNTER.fullmatch(text.strip()):
+    if _is_fps_counter(text):
         return False
     cjk = sum("\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff" for ch in text)
     letters = sum(ch.isalpha() for ch in text)

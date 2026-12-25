@@ -47,9 +47,20 @@ def test_worth_tracking_drops_specks_and_bare_numbers():
 
 def test_worth_tracking_drops_frame_rate_counter():
     """Laptop 25/12, Master Duel: bộ đếm FPS ở góc màn hình đổi chữ mỗi giây và bị dịch lại mãi."""
-    for counter in ("14.4 FPS", "136 FPS", "FPs", "FPS: 60", "60fps", "fps 59,9", "u3 FPS"):
+    for counter in (
+        "14.4 FPS",
+        "136 FPS",
+        "FPs",
+        "FPS: 60",
+        "60fps",
+        "fps 59,9",
+        "u3 FPS",
+        "141 FPS>",
+        "uS FPS",
+        "Iao FPs",
+    ):
         assert not worth_tracking(counter, "en")
-    for ok in ("FPS mode", "Best FPS games", "Show FPS counter", "Max FPS", "Limit FPS"):
+    for ok in ("FPS mode", "Best FPS games", "Show FPS counter", "Max FPS", "Limit FPS", "MAX FPS"):
         assert worth_tracking(ok, "en")
 
 
