@@ -29,6 +29,7 @@ GROUP_FOUND, GROUP_PART = 0.7, 0.3  # chữ khác vừa dời đúng đoạn đ�
 LEAD = 0.08  # chỗ tốt nhất phải hơn chỗ tốt thứ hai chừng này, không thì không biết là chỗ nào
 MARGIN = 12
 SOFT = 1.0  # làm mềm nét: chữ trôi lệch nửa điểm ảnh thì viền chữ vẽ ra đã khác
+ZOOM = 0.08  # chữ phồng to, thu nhỏ tại chỗ tới mức này vẫn là chữ đó
 MAX_TRIES = 6  # tìm từng ấy vùng mà không thấy vùng nào: cả màn hình đã đổi, thôi không tìm
 
 
@@ -181,6 +182,44 @@ def find(look: Look, gray: np.ndarray, rect: Rect) -> tuple[float, int, int] | N
     return found[0]
 
 
+def find_zoomed(look: Look, gray: np.ndarray, rect: Rect) -> tuple[float, int, int] | None:
+    """Như `find`, cho chữ phồng to hoặc thu nhỏ quanh chỗ cũ (nút đang được chọn). Tìm riêng khúc
+    đầu và khúc cuối dòng: hai khúc xa nhau thêm bao nhiêu thì chữ to lên bấy nhiêu."""
+    gh, gw = gray.shape
+    h, w = look.full.shape
+    size = min(w // 3, 3 * h)  # khúc dài quá thì chính nó phồng lên cũng đã lệch
+    rx, ry = round(ZOOM / 2 * w) + 3, round(ZOOM / 2 * h) + 3
+    if rect.x < rx or rect.y < ry or rect.right + rx > gw or rect.bottom + ry > gh:
+        return None
+    area = _detail(gray, rect.x - rx, rect.y - ry, rect.right + rx, rect.bottom + ry)
+    shifts = []
+    for left in (0, w - size):
+        scores = _match(area[:, left : left + size + 2 * rx], look.full[:, left : left + size])
+        _, best, _, (x, y) = cv2.minMaxLoc(scores)
+        if best < ROUGH:
+            return None
+        shifts.append((x - rx + _fraction(scores[y], x), y - ry + _fraction(scores[:, x], y)))
+    (dx0, dy0), (dx1, dy1) = shifts
+    zoom = 1 + (dx1 - dx0) / (w - size)
+    if abs(zoom - 1) > ZOOM:
+        return None
+    # Điểm giữa dòng dời (dx, dy), các điểm khác giãn ra quanh nó.
+    dx, dy = (dx0 + dx1) / 2, (dy0 + dy1) / 2
+    left = rx + dx + (1 - zoom) * (w - 1) / 2
+    top = ry + dy + (1 - zoom) * (h - 1) / 2
+    here = cv2.warpAffine(
+        area,
+        np.array([[zoom, 0, left], [0, zoom, top]], np.float32),
+        (w, h),
+        flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    best = _alike(look.full, here, look.mask)
+    if best < FOUND or not _parts_match(look, here, best - PART):
+        return None
+    return best, round(dx), round(dy)
+
+
 def find_all(
     looks: dict[int, Look], gray: np.ndarray, rects: Sequence[tuple[int, Rect]]
 ) -> dict[int, tuple[int, int]]:
@@ -204,7 +243,8 @@ def find_all(
             if not steps and tries >= MAX_TRIES:
                 break
             tries += 1
-            hit = find(look, gray, rect)
+            # Tại chỗ trước: tìm xa có thể gặp một nút khác cùng chữ.
+            hit = find_zoomed(look, gray, rect) or find(look, gray, rect)
         if hit is not None:
             step = hit[1:]
             steps.setdefault(step)

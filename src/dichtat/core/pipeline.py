@@ -142,6 +142,11 @@ PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại
 # làm ảnh chỗ cũ đổi, vùng bị xoá ngay trước lần quét nhận ra phụ đề chạy chữ.
 RECENT_GONE_S = 1.0
 
+# Chữ trong game dời chưa quá chừng này điểm ảnh, hoặc chừng này lần chiều cao khung, thì khung đứng
+# yên: nút đung đưa, phồng nhẹ không làm bản dịch rung theo. Bằng mức của tracker lúc đọc lại.
+STILL_PX = 4
+STILL_RATIO = 0.15
+
 
 SCROLL_MARGIN = 40  # điểm ảnh: nới dải mới lộ ra sau khi cuộn để đọc trọn dòng vắt qua mép
 HIDDEN_EDGE = 6  # chữ cách mép phần bị che dưới mức này coi như bị che một phần (bằng phần
@@ -232,7 +237,7 @@ class ScreenPipeline:
         self._low_ncc: dict[int, int] = {}  # vùng -> số lần liền tương quan ảnh thu nhỏ thấp
         # Game: ảnh từng vùng lúc đọc, để tìm lại khi chữ dời chỗ (core/follow.py).
         self._looks: dict[int, Look] = {}
-        self.followed: list[int] = []  # id vùng vừa dời theo chữ ở lần kiểm tra nhanh gần nhất
+        self.followed: list[int] = []  # id vùng vừa dời theo chữ ở lần xem gần nhất
         # vùng -> (độ đậm nét lớn nhất từng thấy (ink rms), độ sáng nền lúc đó)
         self._peak: dict[int, tuple[float, float | None]] = {}
         self._last_ink: dict[int, float] = {}  # vùng -> độ đậm nét ở lần xét màn tối trước
@@ -539,51 +544,57 @@ class ScreenPipeline:
             self._looks.pop(rid, None)
 
     def _follow_moved(self, frame: np.ndarray, origin: Rect, gone: Sequence[int]) -> list[int]:
-        """Các vùng `gone` không còn chữ ở chỗ cũ: chữ dời đi gần đó thì dời khung theo, giữ bản
-        dịch. Trả về id đã dời. Chỉ trong game: trang web đã có _follow_scroll."""
+        """Các vùng `gone` không còn giống ảnh cũ: chữ dời đi gần đó thì dời khung theo, giữ bản
+        dịch. Trả về id tìm thấy chữ; `followed` là các id có dời khung. Chỉ trong game: trang web
+        đã có _follow_scroll."""
+        self.followed = []
         if not gone or self.follow_scroll or self.comic is not None or self.subtitles is not None:
             return []
         regions = [r for rid in gone if (r := self.tracker.get(rid)) is not None and not r.faded]
         spots = [(r.region_id, r.rect.offset(-origin.x, -origin.y)) for r in regions]
         steps = find_all(self._looks, to_gray(frame), spots) if spots else {}
         left = [r.rect for r in self.tracker.regions() if r.region_id not in gone]
-        moved = []
+        found = []
         for region in regions:
             if (step := steps.get(region.region_id)) is None:
                 continue
-            target = region.rect.offset(*step)
+            # Lệch vài điểm ảnh là ánh sáng, hạt nền làm nét chữ khác đi: khung đứng yên, đỡ rung.
+            # Chữ trôi chậm thì độ lệch cộng dồn, tới lúc đủ xa khung vẫn theo.
+            still = max(map(abs, step)) <= max(STILL_PX, STILL_RATIO * region.rect.h)
+            target = region.rect if still else region.rect.offset(*step)
             if any(overlap(target, other) >= 0.3 for other in left):
                 continue  # chỗ đó đang là chữ khác
             left.append(target)
-            region.rect = target
-            region.pending_rect = None
+            if not still:
+                self.followed.append(region.region_id)
+                region.rect = target
+                region.pending_rect = None
             local = target.offset(-origin.x, -origin.y)
             if (sig := region_signature(frame, local)) is not None:
                 self._sigs[region.region_id] = sig
             self._set_ink(region.region_id, frame, local)
             self._low_ncc.pop(region.region_id, None)
-            moved.append(region.region_id)
+            found.append(region.region_id)
             # Lần quét tới đọc lại đúng chỗ mới: OCR không thấy chữ đó thì bỏ vùng (dời nhầm).
             if (part := _padded(local, *frame.shape[1::-1])) is not None:
                 self._force.append(part)
-        self._doubt.update(moved)
-        return moved
+        self._doubt.update(found)
+        return found
 
-    def _follow_lost(self, frame: np.ndarray, origin: Rect) -> list[int]:
+    def _follow_lost(self, frame: np.ndarray, origin: Rect) -> None:
         """Lúc quét đầy đủ: chữ đã rời chỗ từ lần xem nhanh trước thì dời khung theo. Vùng không
         thấy ở đâu để cho lần quét này quyết định."""
         if self.follow_scroll:
-            return []
+            return
         # Số lần liền tương quan thấp là của kiểm tra nhanh: xem thêm ở đây không được tính vào.
         counts = dict(self._low_ncc)
         check = self._presence(frame, origin)
         lost = [r for r in self.tracker.regions() if not r.rolling and check(r) is Presence.GONE]
         self._low_ncc = counts
         old = {r.region_id: r.rect.offset(-origin.x, -origin.y) for r in lost}
-        moved = self._follow_moved(frame, origin, list(old))
+        found = self._follow_moved(frame, origin, list(old))
         h, w = frame.shape[:2]
-        self._force.extend(p for rid in moved if (p := _padded(old[rid], w, h)) is not None)
-        return moved
+        self._force.extend(p for rid in found if (p := _padded(old[rid], w, h)) is not None)
 
     def _drop_covered(self, origin: Rect, hidden: Sequence[Rect]) -> list[int]:
         """Bỏ các vùng chữ chạm phần bị cửa sổ khác che và nhớ chỗ của chúng. Trả về id đã bỏ."""
@@ -641,8 +652,8 @@ class ScreenPipeline:
             for r in self.tracker.regions()
             if r.region_id in gone
         ]
-        self.followed = self._follow_moved(frame, origin, gone)
-        gone = [rid for rid in gone if rid not in self.followed]
+        found = self._follow_moved(frame, origin, gone)
+        gone = [rid for rid in gone if rid not in found]
         for r in self.tracker.regions():
             if r.region_id in gone:
                 if text := r.display_text:
@@ -667,7 +678,7 @@ class ScreenPipeline:
         hidden_gone += self._drop_covered(origin, hidden)
         uncovered = self._take_uncovered(origin, hidden)
         self._screen_dim(frame, origin)
-        self.followed = self._follow_lost(frame, origin)
+        self._follow_lost(frame, origin)
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
         )

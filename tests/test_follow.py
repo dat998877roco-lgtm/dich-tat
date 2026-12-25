@@ -201,3 +201,34 @@ def test_lines_scrolling_in_are_sent_together(qapp):
     assert len(scanner._ready_segments(10.3)[1]) == 2
     scanner._settle[first] = (1, 10.0 - MOVING_HOLD_S)
     assert {rid for rid, _ in scanner._ready_segments(10.0)[1]} == {first}
+
+
+def test_small_shift_keeps_the_box_still():
+    pipe, origin = pipeline_with(ROWS)
+    before = [r.rect for r in pipe.tracker.regions()]
+    ids = [r.region_id for r in pipe.tracker.regions()]
+    pipe._follow_moved(screen(*[(t, x + 2, y) for t, x, y in ROWS]), origin, ids)
+    assert pipe.followed == [] and [r.rect for r in pipe.tracker.regions()] == before
+    # Trôi chậm: độ lệch tính từ khung nên cộng dồn, đủ xa thì khung theo.
+    pipe._follow_moved(screen(*[(t, x + 6, y) for t, x, y in ROWS]), origin, ids)
+    assert pipe.followed == ids
+    assert [r.rect.x for r in pipe.tracker.regions()] == [r.x + 6 for r in before]
+
+
+def zoomed_screen(text: str, x: int, y: int, zoom: float) -> np.ndarray:
+    """Chữ phồng to quanh tâm khung của nó."""
+    rect = box(text, x, y)
+    middle = (rect.x + rect.w / 2, rect.y + rect.h / 2)
+    turn = cv2.getRotationMatrix2D(middle, 0, zoom)
+    frame = screen((text, x, y))
+    return cv2.warpAffine(frame, turn, SIZE[::-1], borderMode=cv2.BORDER_REPLICATE)
+
+
+@pytest.mark.parametrize("zoom", [0.95, 1.03, 1.06])
+def test_pulsing_button_keeps_its_place(zoom):
+    text, x, y = "Ranked tournament", 200, 200
+    looks = {1: look_for(text, x, y)}
+    steps = find_all(looks, to_gray(zoomed_screen(text, x, y, zoom)), [(1, box(text, x, y))])
+    assert max(map(abs, steps[1])) <= 2
+    other = to_gray(zoomed_screen("Ranked tradements", x, y, zoom))
+    assert find_all(looks, other, [(1, box(text, x, y))]) == {}
