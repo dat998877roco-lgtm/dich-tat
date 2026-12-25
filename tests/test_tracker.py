@@ -538,3 +538,21 @@ def test_broken_word_pieces_on_one_row_are_absorbed_without_a_joined_translation
     (only,) = t.regions()
     assert only.source_text == "Missions"
     assert only.display_text in (None, "[vi] Mi", "[vi] Ions")
+
+
+def test_short_heading_is_not_found_scattered_inside_a_long_paragraph():
+    """Laptop 25/12: 'CHAPTER XIV' bị coi là mảnh của đoạn văn 687 ký tự vì các mẩu khớp rải rác
+    khắp đoạn cộng lại đủ 80 %; bản dịch đoạn cũ nằm lại gần 6 s sau khi trang cuộn."""
+    from dichtat.core.tracker import fuzzy_contains, loose_key
+
+    para = loose_key(
+        "He was interrupted by a summons from the house, and the whole party walked over to the "
+        "parsonage together, where Mr. Collins had been expecting them for some time. To "
+        "Catherine and Lydia, who had nothing better to do, it seemed the end of all pleasure. "
+        "Elizabeth, however, had a great deal of interest in the visit, and she observed the "
+        "room with a keen eye, while her cousin explained every piece of furniture with pride."
+    )
+    for heading in ("CHAPTER XIV", "PREFACE", "Illustration"):
+        assert not fuzzy_contains(loose_key(heading), para)
+    for piece in ("whole party walked", "parsnage togeher", "Mr Colins had ben"):  # đọc lệch
+        assert fuzzy_contains(loose_key(piece), para)

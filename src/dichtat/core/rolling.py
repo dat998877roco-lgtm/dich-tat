@@ -99,6 +99,12 @@ def _continues(old: str, new: str) -> bool:
     return a == b or difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= SAME_ROW
 
 
+def _starts_with_word(new: str, word: str) -> bool:
+    """Từ đầu của `new` là `word` (từ đó có thể đọc dở, chữ cuối đọc lệch)."""
+    w, first = _fold(word), tokens(new)
+    return len(w) >= 2 and bool(first) and _fold(first[0]).startswith(w[: max(2, len(w) - 1)])
+
+
 def _alike(old: Sequence[str], new: Sequence[str]) -> float:
     a, b = "".join(_fold(w) for w in old), "".join(_fold(w) for w in new)
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a and b else 0.0
@@ -491,15 +497,18 @@ class RollingCaptions:
             size, h = len(tokens(ln.text)), max(1, ln.rect.h)
             for _, old in self._rows:
                 was = len(tokens(old.text))
-                if was < 2 or not 0.7 <= old.rect.h / h <= 1.4:
+                if was < 1 or not 0.7 <= old.rect.h / h <= 1.4:
                     continue
                 if abs(old.rect.x - ln.rect.x) > 0.6 * h or not _continues(old.text, ln.text):
                     continue
                 rise = old.rect.y - ln.rect.y
                 if abs(rise) <= 0.35 * h:
-                    if size > was and ln.rect.w > old.rect.w + 0.5 * h:
+                    # Dòng mới chỉ có một từ ('transfo' rồi 'transformin Civil') cũng là dài thêm,
+                    # nếu từ đó là đầu dòng mới: vết YouTube 25/12 nhận ra phụ đề sớm hơn 3,6 s.
+                    grew = size > was and ln.rect.w > old.rect.w + 0.5 * h
+                    if grew and (was >= 2 or _starts_with_word(ln.text, old.text)):
                         self._growths.append((now, ln.rect))
-                elif 0.7 * h <= rise <= 2.4 * h and size >= was - 1:
+                elif was >= 2 and 0.7 * h <= rise <= 2.4 * h and size >= was - 1:
                     grown = sum(
                         abs(r.y - old.rect.y) <= 0.35 * h and abs(r.x - old.rect.x) <= 0.6 * h
                         for _, r in self._growths

@@ -361,3 +361,68 @@ def test_pause_while_bottom_row_is_cut_keeps_the_sentence_open():
     fixed = stream.unit(3.1)
     assert fixed is not None and fixed.text.endswith("and immigrant groups from non-european")
     assert fixed.text.startswith("awareness of the role")
+
+
+def test_one_word_line_that_grows_counts_toward_finding_the_caption():
+    """Vết YouTube 25/12: 'transfo' rồi 'transformin Civil' là lần dài thêm thứ nhất. Trước chỉ
+    tính từ dòng có hai từ, phụ đề được nhận ra muộn hơn 3,6 s."""
+    top = OcrLine("know that we had uh a profoundly", Rect(X, Y, 16 * 32, H))
+
+    def bottom(text: str) -> OcrLine:
+        return OcrLine(text, Rect(X, Y + STEP, 16 * len(text), H))
+
+    caps = RollingCaptions()
+    everywhere = [Rect(0, 0, 1600, 900)]
+    for k, text in enumerate(("transfo", "transformin Civil", "transformin Civil Ri hts")):
+        assert not caps.scan([top, bottom(text)], everywhere, k * 0.5).started
+    rose = [OcrLine("transforming Civil Rights", Rect(X, Y, 16 * 25, H)), bottom("Movement")]
+    assert caps.scan(rose, everywhere, 1.5).started
+
+
+def test_one_word_replaced_by_other_text_is_not_a_growth():
+    top = OcrLine("Press any button to continue", Rect(X, Y, 16 * 28, H))
+
+    def bottom(text: str) -> OcrLine:
+        return OcrLine(text, Rect(X, Y + STEP, 16 * len(text), H))
+
+    caps = RollingCaptions()
+    everywhere = [Rect(0, 0, 1600, 900)]
+    for k, text in enumerate(("Loading", "Settings saved", "Settings saved to disk")):
+        caps.scan([top, bottom(text)], everywhere, k * 0.5)
+    rose = [OcrLine("Settings saved to disk now", Rect(X, Y, 16 * 26, H)), bottom("Done")]
+    assert not caps.scan(rose, everywhere, 1.5).started
+
+
+def test_caption_box_keeps_the_translation_shown_just_before_it_was_recognised():
+    """game_sim cảnh phụ đề có bản nháp: dòng đang có bản dịch nhảy lên, kiểm tra nhanh xoá vùng
+    của nó, rồi hộp phụ đề mới trống tới khi có bản dịch: chớp 0,5 s. Giờ hộp giữ bản dịch đó."""
+    h, w = 900, 1600
+    origin = Rect(0, 0, w, h)
+    ocr = FakeOcr()
+    pipe = ScreenPipeline(ocr, None)
+    now = [0.0]
+    pipe.clock = lambda: now[0]
+    first = "Today I want to show you a small"
+
+    def show(rows: list[str], t: float) -> None:
+        now[0] = t
+        found = lines(rows, x=100)
+        ocr.lines = [(ln.text, ln.rect) for ln in found]
+        frame = blank(h, w)
+        for i, ln in enumerate(found):
+            paint(frame, ln.rect, 90 + 40 * i + 7 * len(ln.text) % 50)
+        ocr.frame = frame
+        pipe.quick_check(frame, origin)
+        pipe.scan(frame, origin)
+
+    show(["Today I want to show you a"], 0.0)
+    show([first], 0.5)
+    region = pipe.tracker.regions()[0]
+    assert not region.rolling
+    pipe.tracker.accept(Translation(region.region_id, region.version, "Hôm nay tôi muốn"))
+    for t, tail in ((1.0, "village"), (1.5, "village in the"), (2.0, "village in the mountains.")):
+        show([first, tail], t)
+    show(["village in the mountains.", "Very"], 2.5)  # dòng dưới nhảy lên
+    assert pipe.rolling.area is not None
+    boxes = [r for r in pipe.tracker.regions() if r.rolling]
+    assert len(boxes) == 1 and boxes[0].display_text == "Hôm nay tôi muốn"

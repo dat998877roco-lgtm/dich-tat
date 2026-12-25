@@ -137,6 +137,9 @@ def signature_ncc(old: np.ndarray, cur: np.ndarray) -> float | None:
 
 
 PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại
+# Bản dịch của vùng vừa bị kiểm tra nhanh xoá được nhớ chừng này giây: dòng phụ đề vừa nhảy lên
+# làm ảnh chỗ cũ đổi, vùng bị xoá ngay trước lần quét nhận ra phụ đề chạy chữ.
+RECENT_GONE_S = 1.0
 
 
 SCROLL_MARGIN = 40  # điểm ảnh: nới dải mới lộ ra sau khi cuộn để đọc trọn dòng vắt qua mép
@@ -259,6 +262,7 @@ class ScreenPipeline:
         # Phụ đề chạy chữ (video có phụ đề tự tạo): cả hộp là một vùng, dịch theo câu.
         self.rolling = RollingCaptions()
         self._rolling_id: int | None = None
+        self._recent_gone: list[tuple[float, Rect, str]] = []  # (lúc xoá, khung, bản dịch)
 
     def reset(self) -> list[int]:
         """Quên khung trước và mọi vùng (khi đổi cửa sổ hoặc tắt chế độ)."""
@@ -271,6 +275,7 @@ class ScreenPipeline:
         self._scroll_gray = None
         self._force = []
         self._under_cover = []
+        self._recent_gone = []
         self._doubt.clear()
         self._comic_dirty = True
         self._leading = LeadingMemory()
@@ -573,10 +578,14 @@ class ScreenPipeline:
         check = self._presence(frame, origin, confirm=LOW_NCC_CONFIRM)
         gone = []
         reread = []
+        now = self.clock()
+        self._recent_gone = [g for g in self._recent_gone if now - g[0] <= RECENT_GONE_S]
         for r in self.tracker.regions():
             if not r.rolling and check(r) is Presence.GONE:
                 gone.append(r.region_id)
                 reread.append(r.rect.offset(-origin.x, -origin.y))
+                if text := r.display_text:
+                    self._recent_gone.append((now, r.rect, text))
         removed = self.tracker.remove(gone)
         self._forget(removed)
         # Chỗ chữ vừa mất có thể đã là chữ khác (nút 'START' thành 'BACK' khi hoà cảnh): lần quét
@@ -686,13 +695,25 @@ class ScreenPipeline:
         known = [r.rect for r in self.tracker.regions() if not r.rolling]
         found = self.rolling.scan(lines, areas, self.clock(), known)
         gone: list[int] = []
+        shown: list[str] = []  # bản dịch các vùng thường vừa bỏ, hiện tạm trong hộp phụ đề
         if found.started and found.area is not None:
             spot = found.area
-            gone = [
-                r.region_id
-                for r in self.tracker.regions()
-                if not r.rolling and r.rect.intersection(spot) is not None
+            inside = sorted(
+                (
+                    r
+                    for r in self.tracker.regions()
+                    if not r.rolling and r.rect.intersection(spot) is not None
+                ),
+                key=lambda r: (r.rect.y, r.rect.x),
+            )
+            gone = [r.region_id for r in inside]
+            now = self.clock()
+            spots = [(r.rect, text) for r in inside if (text := r.display_text)] + [
+                (rect, text)
+                for t, rect, text in self._recent_gone
+                if now - t <= RECENT_GONE_S and rect.intersection(spot) is not None
             ]
+            shown = [text for _, text in sorted(spots, key=lambda st: (st[0].y, st[0].x))]
         if found.gone and self._rolling_id is not None:
             gone.append(self._rolling_id)
             self._rolling_id = None
@@ -704,6 +725,12 @@ class ScreenPipeline:
                 self._rolling_id, found.area, found.unit.text, found.unit.partial, self._ocr_lang
             )
             self._rolling_id = region.region_id
+            if shown and region.display_text is None:
+                # Vừa nhận ra phụ đề: giữ bản dịch các dòng vừa hiện tới khi câu có bản dịch, không
+                # để hộp trống (game_sim cảnh phụ đề có nháp: chớp 0,5 s lúc chuyển). Dòng vừa
+                # nhảy lên đã bị kiểm tra nhanh xoá ngay trước đó: lấy từ _recent_gone.
+                region.stale_text = " ".join(dict.fromkeys(shown))
+                self._recent_gone = []
             segments = [Segment(region.region_id, region.version, region.source_text, region.kind)]
         elif self._rolling_id is not None and found.area is not None:
             region = self.tracker.get(self._rolling_id)

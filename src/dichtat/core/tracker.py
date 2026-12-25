@@ -63,6 +63,7 @@ KNOWN_TEXTS_MAX = 6  # số chữ cũ (và bản dịch) mỗi vùng còn nhớ 
 COVERED_GONE = 0.5
 # Đoạn chữ dài (khóa lỏng từ chừng này ký tự) đọc lại ở chỗ mới khác vài ký tự vẫn là cùng đoạn.
 LONG_KEY = 30
+FUZZY_SPAN = 1.5  # fuzzy_contains: các mẩu khớp nằm trong khúc dài tối đa chừng này lần chữ ngắn
 # Vùng chỉ còn được giữ nhờ một mảnh chữ của nó: khối chữ khác (từ chừng này chữ cái, không phải
 # mảnh của vùng) nằm trong khung vùng từ chừng này phần diện tích của khối thì vùng đã lỗi thời.
 OTHER_TEXT_LETTERS = 3
@@ -122,13 +123,27 @@ def is_minor_change(old: str, new: str, new_lines: Sequence[str] = ()) -> bool:
 
 
 def fuzzy_contains(small: str, big: str) -> bool:
-    """Khóa lỏng `small` nằm trong `big`, cho phép OCR đọc lệch vài ký tự."""
+    """Khóa lỏng `small` nằm trong `big`, cho phép OCR đọc lệch vài ký tự.
+
+    Các mẩu khớp phải nằm gọn trong một khúc của `big` dài cỡ `small`: cộng mẩu rải rác khắp
+    một đoạn văn dài thì chữ nào cũng "nằm trong" (laptop 25/12: tiêu đề 'CHAPTER XIV' bị coi là
+    mảnh của đoạn 687 ký tự, bản dịch đoạn cũ nằm lại gần 6 s sau khi cuộn)."""
     if not small:
         return True
     if small in big:
         return True
     sm = difflib.SequenceMatcher(None, small, big, autojunk=False)
-    return sum(b.size for b in sm.get_matching_blocks()) >= 0.8 * len(small)
+    blocks = [b for b in sm.get_matching_blocks() if b.size]
+    need, span = 0.8 * len(small), FUZZY_SPAN * len(small) + 2
+    got, first = 0, 0
+    for block in blocks:  # các mẩu đã theo thứ tự trong cả hai chuỗi
+        got += block.size
+        while block.b + block.size - blocks[first].b > span:
+            got -= blocks[first].size
+            first += 1
+        if got >= need:
+            return True
+    return False
 
 
 def similar_long(a: str, b: str) -> bool:
