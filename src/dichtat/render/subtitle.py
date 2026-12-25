@@ -56,10 +56,20 @@ class SubtitleBoard:
         self._cps = chars_per_s
         self._max = max_show_s
         self._lines: list[SubtitleLine] = []
+        # Câu đang nói dở, luôn nằm dưới cùng và không đẩy câu nào đi: câu trên nó còn đang đọc.
+        self._live: SubtitleLine | None = None
 
     def heard(self, line_id: int, text: str, now: float) -> None:
-        self._lines.append(SubtitleLine(line_id, text, None, now))
+        line = SubtitleLine(line_id, text, None, now)
+        if self._live is not None:  # giữ bản dịch dở tới khi có bản dịch cả câu
+            line.translation, line.draft = self._live.translation, True
+            self._live = None
+        self._lines.append(line)
         del self._lines[: -self.max_lines]
+
+    def live(self, text: str, translation: str, now: float) -> None:
+        """Câu đang nói dở dài thêm. Bản dịch rỗng: bỏ câu đó."""
+        self._live = SubtitleLine(0, text, translation, now, draft=True) if translation else None
 
     def joined(self, line_id: int, before_id: int, whole: str) -> None:
         """Câu `line_id` nói tiếp câu `before_id`: bản dịch của nó sẽ là của cả câu `whole`. Tới
@@ -81,7 +91,7 @@ class SubtitleBoard:
     def _set(self, line_id: int, text: str, now: float, draft: bool) -> bool:
         for line in self._lines:
             if line.line_id == line_id:
-                if draft and line.translation is not None:
+                if draft and line.translation is not None and not line.draft:
                     return False
                 line.draft = draft
                 line.translation = text
@@ -98,20 +108,21 @@ class SubtitleBoard:
 
     def expire(self, now: float) -> bool:
         """Bỏ câu đã hiện đủ lâu. True nếu có thay đổi."""
-        before = len(self._lines)
+        before = len(self.lines())
         self._lines = [ln for ln in self._lines if now - ln.updated_at < self.show_time(ln)]
-        return len(self._lines) != before
+        if self._live is not None and now - self._live.updated_at >= self.show_time(self._live):
+            self._live = None
+        return len(self.lines()) != before
 
     def next_expiry(self) -> float | None:
-        if not self._lines:
-            return None
-        return min(ln.updated_at + self.show_time(ln) for ln in self._lines)
+        return min((ln.updated_at + self.show_time(ln) for ln in self.lines()), default=None)
 
     def lines(self) -> list[SubtitleLine]:
-        return list(self._lines)
+        return [*self._lines, self._live] if self._live is not None else list(self._lines)
 
     def clear(self) -> None:
         self._lines = []
+        self._live = None
 
 
 _FLAGS = (
@@ -240,6 +251,10 @@ class SubtitleWindow(QWidget):
 
     def on_heard(self, line_id: int, text: str) -> None:
         self.board.heard(line_id, text, self._now())
+        self._changed()
+
+    def on_live(self, text: str, translation: str) -> None:
+        self.board.live(text, translation, self._now())
         self._changed()
 
     def on_joined(self, line_id: int, before_id: int, whole: str) -> None:

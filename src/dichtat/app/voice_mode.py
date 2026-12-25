@@ -33,6 +33,7 @@ from PySide6.QtCore import QObject, Signal
 
 from dichtat.app.window_mode import RateGate
 from dichtat.context.address import AddressBook
+from dichtat.context.live_text import LiveText
 from dichtat.context.unfinished import MAX_GAP_S, fits, join_pieces, unfinished
 from dichtat.core.models import Address, ContentKind, Segment, Translation, TranslationContext
 from dichtat.core.service import TranslationService
@@ -57,6 +58,12 @@ SILENCE_FILL_S = 0.3  # loa không gửi mẫu nào quá lâu chừng này: bơm
 SOUND_FLOOR = 1e-4  # mẫu nhỏ hơn mức này coi là im lặng (loa vẫn gửi mẫu toàn số 0)
 REOPEN_AFTER_S = (4.0, 8.0, 16.0, 30.0)  # im lặng bấy lâu thì mở lại loa mặc định, lùi dần
 DRAFT_WAITING = 8  # câu chờ dịch nháp nhiều hơn chừng này (đang tải model) thì bỏ câu cũ
+# Dịch dần câu đang nói: nghe lại phần đã nói mỗi chừng này giây. Máy nghe chậm thì thưa ra, để lúc
+# nghe thử không quá một phần ba thời gian; chậm quá LIVE_MAX_S một lượt (Whisper trên CPU) thì
+# thôi, vì câu trọn sẽ phải đợi lượt nghe thử xong.
+LIVE_STEP_S = 1.0
+LIVE_LOAD = 3.0
+LIVE_MAX_S = 0.8
 LANG_VOTES = 5  # tự nhận ngôn ngữ: xét chừng ấy lượt gần nhất
 LANG_LOCK_HITS = 3  # ... cùng một tiếng từ chừng ấy lượt thì khóa luôn tiếng đó
 # Câu nghe trước câu đang dịch quá chừng này giây thì không gửi kèm làm ngữ cảnh nữa: thường
@@ -107,6 +114,8 @@ class VoiceTranslator(QObject):
     line_joined = Signal(int, int, str)  # id, id câu trước mà nó nói tiếp, chữ gốc cả câu
     line_translated = Signal(int, str)  # id, bản dịch
     line_drafted = Signal(int, str)  # id, bản dịch nháp (bộ dịch nhanh), bản dịch thật tới sau
+    # Câu đang nói dở: phần chữ gốc đã chắc, bản nháp của nó. Hai chuỗi rỗng: bỏ câu đó đi.
+    line_live = Signal(str, str)
     notice = Signal(str, bool)  # nội dung, nghiêm trọng (True thì đã tự tắt hoặc cần xử lý)
     state_changed = Signal(str)  # "loading" | "listening" | "stopped"
     finished = Signal(str)  # luồng tự dừng vì lỗi, kèm lý do
@@ -146,6 +155,15 @@ class VoiceTranslator(QObject):
         # Bộ dịch nhanh theo tiếng nguồn cho bản nháp, hiện trong lúc chờ bộ dịch chính.
         self._draft_factory = draft_factory
         self.drafts_on = True  # tắt trong Cài đặt thì giao diện đặt False trước start()
+        self.live_on = True  # dịch dần câu đang nói; chỉ chạy khi có bản nháp
+        self._live_audio: tuple[int, np.ndarray] | None = None  # (số của câu, phần đã nói)
+        self._live_draft: tuple[int, str, str | None] | None = None  # (số của câu, chữ, tiếng)
+        self._utterance = 0  # số của câu đang nói, tăng khi bộ cắt câu trả ra một câu
+        self._live_at = 0.0  # lượt nghe thử gần nhất: câu đã dài bấy nhiêu giây
+        self._live_text = (0, LiveText())
+        self._live_shown = False
+        self._hear_s: float | None = None  # lượt nhận giọng gần nhất mất bao lâu cho một câu
+        self._drafters: dict[str, Translator] = {}
         self._to_draft: deque[VoiceLine] = deque(maxlen=DRAFT_WAITING)
         self._draft_wake = threading.Event()
         self._asks_address = False  # bộ dịch đang dùng hỏi được cách xưng hô
@@ -187,6 +205,8 @@ class VoiceTranslator(QObject):
             "address_asked": 0,
             "joined": 0,
             "drafts": 0,
+            "live_heard": 0,
+            "live_drafts": 0,
         }
 
     # ----- điều khiển -----
@@ -215,6 +235,11 @@ class VoiceTranslator(QObject):
         self._to_draft.clear()
         with self._audio_cv:
             self._audio.clear()
+            self._live_audio = self._live_draft = None
+            self._utterance += 1
+        self._live_shown = False
+        self._live_at = 0.0
+        self._hear_s = None
         self._auto_lang = None
         self._lang_votes.clear()
         self._last_line = None
@@ -364,6 +389,7 @@ class VoiceTranslator(QObject):
                 gaps = getattr(segmenter, "gaps", None) or [None] * len(done)
                 for utt, quiet in zip(done, gaps, strict=True):
                     self._push_audio(utt, quiet)
+                self._offer_live(segmenter)
                 if reopen is None or getattr(segmenter, "active", False):
                     continue
                 wait = REOPEN_AFTER_S[min(idle_step, len(REOPEN_AFTER_S) - 1)]
@@ -399,11 +425,62 @@ class VoiceTranslator(QObject):
             log.info("Loa mặc định đổi: '%s' -> '%s'", before, after)
             self.notice.emit(f"Đang nghe loa: {after}", False)
 
+    def _offer_live(self, segmenter: UtteranceSegmenter) -> None:
+        """Câu đang nói đã dài thêm: đưa phần đã nói cho luồng nhận giọng nghe thử."""
+        if not self.live_on or not self.drafts_on or self._draft_factory is None:
+            return
+        if self._hear_s is None or self._hear_s > LIVE_MAX_S:
+            return  # chưa biết máy nghe nhanh chậm ra sao, hoặc quá chậm
+        length = getattr(segmenter, "seconds", 0.0)
+        if length - self._live_at < max(LIVE_STEP_S, LIVE_LOAD * self._hear_s):
+            return
+        audio = segmenter.so_far()
+        if audio is None:
+            return
+        self._live_at = length
+        with self._audio_cv:
+            if not self._audio:  # còn câu trọn đang chờ thì khỏi nghe thử
+                self._live_audio = (self._utterance, audio)
+                self._audio_cv.notify()
+
+    def _hear_live(self, engine: SttEngine, limits: object) -> None:
+        """Nghe thử câu đang nói, phần nào đã chắc thì chuyển cho luồng dịch nháp."""
+        with self._audio_cv:
+            job, self._live_audio = self._live_audio, None
+        if job is None or job[0] != self._utterance:
+            return
+        number, audio = job
+        t0 = time.perf_counter()
+        try:
+            raw = transcribe_batch(engine, [audio], self.language or self._auto_lang)[0]
+        except SttError as e:  # câu trọn vẫn được nghe sau, lỗi ở đó mới tính
+            log.warning("Nghe thử câu đang nói lỗi: %s", e)
+            return
+        self._hear_s = time.perf_counter() - t0
+        self.stats["live_heard"] += 1
+        tr = clean_transcript(raw, limits)
+        if tr is None or tr.language == "vi":
+            return
+        if self._live_text[0] != number:
+            self._live_text = (number, LiveText())
+        text = self._live_text[1].feed(tr.text, tr.language)
+        if text is not None:
+            self._live_draft = (number, text, tr.language)
+            self._draft_wake.set()
+
+    def _drop_live(self) -> None:
+        if self._live_shown:
+            self._live_shown = False
+            self.line_live.emit("", "")
+
     def _push_audio(self, utt: np.ndarray, gap: float | None = None) -> None:
         self.stats["utterances"] += 1
         dropped = 0
         with self._audio_cv:
             self._audio.append((time.monotonic(), utt, gap))
+            self._utterance += 1  # từ đây phần nghe thử của câu này thành cũ
+            self._live_audio = self._live_draft = None
+            self._live_at = 0.0
             # Câu được gộp khi nhận, nên chỉ bỏ khi dồn quá nhiều (máy treo, model đang nạp).
             while len(self._audio) > self._max_pending_audio:
                 self._drop_oldest()
@@ -434,7 +511,7 @@ class VoiceTranslator(QObject):
         from dichtat.engines.stt.whisper import BATCH_GAP_S
 
         with self._audio_cv:
-            if not self._audio and not stop.is_set():
+            if not self._audio and self._live_audio is None and not stop.is_set():
                 self._audio_cv.wait(0.3)
             if not self._audio or stop.is_set():
                 return []
@@ -484,6 +561,7 @@ class VoiceTranslator(QObject):
         while not stop.is_set():
             batch = self._next_batch(stop, max_s)
             if not batch:
+                self._hear_live(engine, limits)
                 continue
             gaps = self._batch_gaps
             if self._speaker_id is not None and self._asks_address:
@@ -508,6 +586,7 @@ class VoiceTranslator(QObject):
                 continue
             self.stats["stt_calls"] += 1
             ms = (time.perf_counter() - t0) * 1000
+            self._hear_s = ms / 1000 / len(batch)
             if len(batch) > 1:
                 log.info(
                     "Nhận %d câu một lượt (%.1f s âm thanh, %.0f ms)",
@@ -520,6 +599,7 @@ class VoiceTranslator(QObject):
                 tr = clean_transcript(raw, limits)
                 if tr is None:
                     self.stats["filtered"] += 1
+                    self._drop_live()
                     self._last_line = None  # mất một mẩu ở giữa: câu sau không nối qua được
                     log.info(
                         "Bỏ câu nghi bịa: %r (%.1f s, no_speech %.2f, logprob %.2f)",
@@ -608,6 +688,7 @@ class VoiceTranslator(QObject):
                     self._recent.pop()
             self._recent.append((line.line_id, line.text, line.heard_at))
         self.stats["lines"] += 1
+        self._live_shown = False  # phụ đề thay câu đang nói bằng câu này
         self.line_heard.emit(line.line_id, text)
         if before is not None:
             self.line_joined.emit(line.line_id, before.line_id, line.text)
@@ -653,8 +734,13 @@ class VoiceTranslator(QObject):
         while not stop.is_set():
             wake.wait(0.5)
             wake.clear()
-            while self._to_draft and not stop.is_set():
-                self.draft_step(services, stop)
+            while not stop.is_set():
+                if self._to_draft:
+                    self.draft_step(services, stop)
+                elif self._live_draft is not None:
+                    self.live_step(services, stop)
+                else:
+                    break
 
     def draft_step(
         self, services: dict[str, TranslationService | None], stop: threading.Event
@@ -663,12 +749,7 @@ class VoiceTranslator(QObject):
         line = self._to_draft.popleft()
         lang = line.language or self.language or self.ctx.source_lang
         try:
-            if lang not in services:
-                services[lang] = None
-                drafter = self._draft_factory(lang)
-                if drafter is not None:
-                    services[lang] = TranslationService(drafter, self._db_factory(), batch_size=1)
-            service = services[lang]
+            service = self._draft_service(services, lang)
             if service is None or self._clock() - line.heard_at > self._stale_s:
                 return
             found = service.translate(
@@ -682,6 +763,42 @@ class VoiceTranslator(QObject):
             if not stop.is_set():
                 self.stats["drafts"] += 1
                 self.line_drafted.emit(t.region_id, t.text)
+
+    def _draft_service(
+        self, services: dict[str, TranslationService | None], lang: str
+    ) -> TranslationService | None:
+        if lang not in services:
+            services[lang] = None
+            drafter = self._draft_factory(lang)
+            if drafter is not None:
+                self._drafters[lang] = drafter
+                services[lang] = TranslationService(drafter, self._db_factory(), batch_size=1)
+        return services[lang]
+
+    def live_step(
+        self, services: dict[str, TranslationService | None], stop: threading.Event
+    ) -> None:
+        """Dịch nháp phần đã chắc của câu đang nói. Gọi thẳng bộ dịch: nửa câu không ghi vào bộ
+        nhớ dịch."""
+        job, self._live_draft = self._live_draft, None
+        if job is None:
+            return
+        number, text, said = job
+        lang = said or self.language or self.ctx.source_lang
+        try:
+            if self._draft_service(services, lang) is None:
+                return
+            part = Segment(0, 1, text, ContentKind.DIALOGUE)
+            found = self._drafters[lang].translate([part], self.ctx).get(0, "")
+        except Exception as e:  # noqa: BLE001 - như draft_step
+            log.warning("%s: bộ dịch nháp lỗi, tắt bản nháp tiếng %s: %s", self.label, lang, e)
+            services[lang] = None
+            return
+        found = found.strip().rstrip(".,;:。、")
+        if found and number == self._utterance and not stop.is_set():
+            self.stats["live_drafts"] += 1
+            self._live_shown = True
+            self.line_live.emit(text, found)
 
     # ----- luồng dịch -----
     def _translate_loop(self, translator: str, stop: threading.Event) -> None:

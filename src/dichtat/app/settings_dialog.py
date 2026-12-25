@@ -300,6 +300,14 @@ class SettingsDialog(QDialog):
             "vào. Hết lượt dịch Gemini thì vẫn còn bản nháp để đọc."
         )
         self.voice_draft.setChecked(s.voice_draft)
+        self.voice_live = QCheckBox("Dịch dần trong lúc người ta còn đang nói")
+        self.voice_live.setToolTip(
+            "Câu dài thì phụ đề hiện sớm hơn vài giây, chữ có thể đổi khi nghe thêm. Tốn thêm CPU. "
+            "Chỉ chạy khi bật bản dịch nháp."
+        )
+        self.voice_live.setChecked(s.voice_live)
+        self.voice_live.setEnabled(s.voice_draft)
+        self.voice_draft.toggled.connect(self.voice_live.setEnabled)
         self.voice_original = QCheckBox("Hiện cả câu gốc phía trên bản dịch")
         self.voice_original.setChecked(s.voice_show_original)
         self.voice_font = QSpinBox()
@@ -320,6 +328,7 @@ class SettingsDialog(QDialog):
         voice_form.addRow(self.voice_denoise)
         voice_form.addRow(self.voice_speakers)
         voice_form.addRow(self.voice_draft)
+        voice_form.addRow(self.voice_live)
         voice_form.addRow(self.voice_original)
         voice_form.addRow("Cỡ chữ phụ đề:", self.voice_font)
         self.sub_position = _combo(POSITION_CHOICES, s.subtitle_position)
@@ -405,6 +414,7 @@ class SettingsDialog(QDialog):
             voice_denoise=self.voice_denoise.isChecked(),
             voice_speakers=self.voice_speakers.isChecked(),
             voice_draft=self.voice_draft.isChecked(),
+            voice_live=self.voice_live.isChecked(),
             voice_show_original=self.voice_original.isChecked(),
             voice_font_px=self.voice_font.value(),
             overlay_font=self.font_box.currentData() or self._orig.overlay_font,

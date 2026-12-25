@@ -390,6 +390,7 @@ class SnipController(QObject):
         )
         self.voice.line_drafted.connect(self._on_voice_drafted)
         self.voice.line_heard.connect(self._on_voice_heard)
+        self.voice.line_live.connect(self._on_voice_live)
         self.voice.line_joined.connect(self._on_voice_joined)
         self.voice.line_translated.connect(self._on_voice_translated)
         self.voice.notice.connect(self._on_voice_notice)
@@ -1061,6 +1062,7 @@ class SnipController(QObject):
         self.subtitles.set_area(self._subtitle_area())
         self.subtitles.show()
         self.voice.speakers_on = self.settings.voice_speakers
+        self.voice.live_on = self.settings.voice_live
         self.voice.drafts_on = self.settings.voice_draft and self.settings.translator != "mock"
         self.voice.start(
             self.settings.translator,
@@ -1101,6 +1103,10 @@ class SnipController(QObject):
     def _on_voice_heard(self, line_id: int, text: str) -> None:
         if self._voice_on:
             self.subtitles.on_heard(line_id, text)
+
+    def _on_voice_live(self, text: str, translation: str) -> None:
+        if self._voice_on:
+            self.subtitles.on_live(text, translation)
 
     def _on_voice_joined(self, line_id: int, before_id: int, whole: str) -> None:
         if self._voice_on:

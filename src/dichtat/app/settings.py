@@ -66,6 +66,9 @@ class Settings:
     # Phụ đề giọng nói hiện bản nháp của bộ dịch nhanh ngay khi nghe xong câu, bản dịch của bộ dịch
     # chính thay vào sau. Dùng chung model với fast_draft.
     voice_draft: bool = True
+    # Dịch nháp dần trong lúc người ta còn đang nói, không đợi hết câu. Cần voice_draft; máy nhận
+    # giọng chậm thì tự thôi.
+    voice_live: bool = True
     # tự nhớ tên riêng (người, nơi, chiêu thức) model đã dịch, giữ cách viết thống nhất
     learn_names: bool = True
     # Đọc web: hiện ngay bản nháp của model dịch Firefox (chạy trên máy, tải ~32 MB lần đầu; Trung

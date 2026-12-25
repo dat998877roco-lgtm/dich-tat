@@ -178,6 +178,18 @@ class UtteranceSegmenter:
         """Đang ở giữa một câu."""
         return self._active
 
+    def so_far(self) -> np.ndarray | None:
+        """Phần đã thu của câu đang nói, để nghe thử trước. None khi không có câu nào, hoặc người
+        nói vừa ngừng: câu sắp xong, đợi cả câu thì hơn."""
+        if not self._active or self._silence >= self._long_silence_frames // 2:
+            return None
+        return np.concatenate(self._frames)
+
+    @property
+    def seconds(self) -> float:
+        """Câu đang nói đã dài bao nhiêu giây."""
+        return len(self._frames) * WINDOW / SAMPLE_RATE if self._active else 0.0
+
     def feed(self, audio: np.ndarray) -> list[np.ndarray]:
         """Đưa thêm âm thanh 16 kHz mono float32; trả về các câu vừa hoàn chỉnh."""
         self.gaps = []

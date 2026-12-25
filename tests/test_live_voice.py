@@ -1,0 +1,166 @@
+"""Dịch dần câu đang nói dở: chữ nào đã chắc, lúc nào nghe thử, phụ đề đổi ra sao."""
+
+from __future__ import annotations
+
+import threading
+
+import numpy as np
+import pytest
+
+from dichtat.app import voice_mode
+from dichtat.context.live_text import LiveText
+from dichtat.core.models import TranslationContext
+from dichtat.engines.audio.vad import WINDOW, UtteranceSegmenter
+from dichtat.engines.stt.base import Transcript
+from dichtat.render.subtitle import SubtitleBoard
+from tests.test_voice import Drafter, make_voice
+
+
+def _feed(lang, *heard):
+    live = LiveText()
+    return [live.feed(text, lang) for text in heard]
+
+
+def test_only_words_heard_twice_the_same_are_translated():
+    assert _feed(
+        "en",
+        "Your ability to.",
+        "Their ability to fly.",  # đổi chữ đầu: chưa chắc
+        "Their ability to fly helped even.",
+        "Their ability to fly helped them evade enemies.",
+        "Their ability to fly helped them evade enemies.",
+    ) == [
+        None,
+        None,
+        "Their ability to fly",
+        None,  # mới thêm được một chữ
+        "Their ability to fly helped them evade enemies",
+    ]
+
+
+def test_dangling_words_wait():
+    assert _feed("en", "We have to go to the", "We have to go to the")[-1] == "We have to go"
+    # Tiếng Nhật, Hàn: động từ ở cuối, chưa hết vế thì chưa dịch.
+    assert _feed("ja", "昨日新しい映画を", "昨日新しい映画を")[-1] is None
+    whole = "昨日新しい映画を見たけど、あまり"
+    assert _feed("ja", whole, whole)[-1] == "昨日新しい映画を見たけど"
+    assert _feed("ko", "어제 새 영화를", "어제 새 영화를")[-1] is None
+    assert (
+        _feed("ko", "어제 영화를 봤는데 별로", "어제 영화를 봤는데 별로")[-1]
+        == "어제 영화를 봤는데"
+    )
+    # Tiếng Trung: chữ cuối có thể là nửa từ.
+    assert _feed("zh", "路上有两个残疾人坐", "路上有两个残")[-1] == "路上有两个"
+
+
+def test_segmenter_shows_the_open_utterance_only_while_speech_goes_on():
+    probs = iter([0.9] * 40 + [0.0] * 40)
+    seg = UtteranceSegmenter(
+        vad=type("V", (), {"__call__": lambda s, f: next(probs), "reset": lambda s: None})()
+    )
+    assert seg.so_far() is None and seg.seconds == 0
+    seg.feed(np.ones(WINDOW * 40, np.float32))
+    assert seg.so_far().size == WINDOW * 40
+    assert seg.seconds == pytest.approx(40 * 0.032)
+    seg.feed(np.zeros(WINDOW * 8, np.float32))
+    assert seg.active and seg.so_far() is None  # vừa ngừng nói: đợi cả câu
+
+
+class _Open:
+    """Bộ cắt câu có một câu đang nói dài `seconds` giây."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+
+    def so_far(self):
+        return np.ones(int(self.seconds * 16000), np.float32)
+
+
+class _Hearing:
+    name = "fake"
+
+    def __init__(self, texts):
+        self.texts = list(texts)
+
+    def transcribe(self, audio, language=None):
+        return Transcript(self.texts.pop(0), "en", 0.05, -0.2, audio.size / 16000)
+
+
+@pytest.fixture
+def live(qapp):  # noqa: ARG001
+    drafter = Drafter()
+    voice, _ = make_voice(None, None, draft_factory=lambda lang: drafter)  # noqa: ARG005
+    voice.ctx = TranslationContext(source_lang="en")
+    shown = []
+    voice.line_live.connect(lambda a, b: shown.append((a, b)))
+    voice._hear_s = 0.2
+    return voice, shown
+
+
+def _round(voice, seconds, engine):
+    voice._offer_live(_Open(seconds))
+    if voice._live_audio is None:
+        return False
+    voice._hear_live(engine, None)
+    voice.live_step({}, threading.Event())
+    return True
+
+
+def test_live_translation_grows_while_speaking(live):
+    voice, shown = live
+    engine = _Hearing(["I told you", "I told you never to come", "I told you never to come here"])
+    assert not _round(voice, 0.6, engine)  # chưa đủ một giây
+    assert _round(voice, 1.1, engine) and shown == []
+    assert not _round(voice, 1.6, engine)  # chưa thêm đủ một giây
+    assert _round(voice, 2.2, engine) and _round(voice, 3.3, engine)
+    assert shown == [
+        ("I told you", "[nháp] I told you"),
+        ("I told you never to come", "[nháp] I told you never to come"),
+    ]
+    assert voice.stats["live_heard"] == 3
+
+
+def test_no_live_listening_on_slow_machines_or_when_busy(live):
+    voice, _ = live
+    voice._hear_s = None
+    voice._offer_live(_Open(3.0))
+    assert voice._live_audio is None  # chưa đo được máy nhanh chậm
+    voice._hear_s = voice_mode.LIVE_MAX_S + 0.1
+    voice._offer_live(_Open(3.0))
+    assert voice._live_audio is None
+    voice._hear_s = 0.6
+    voice._offer_live(_Open(1.5))
+    assert voice._live_audio is None  # nghe mất 0,6 s thì 1,8 s mới nghe thử một lần
+    voice._offer_live(_Open(1.9))
+    assert voice._live_audio is not None
+    voice._push_audio(np.ones(16000, np.float32))  # câu đã xong: phần nghe thử bỏ
+    assert voice._live_audio is None
+    voice._offer_live(_Open(2.5))
+    assert voice._live_audio is None  # còn câu trọn đang chờ nhận
+
+
+def test_finished_utterance_cancels_a_late_live_draft(live):
+    voice, shown = live
+    voice._live_draft = (voice._utterance, "I told you never", "en")
+    voice._utterance += 1
+    voice.live_step({}, threading.Event())
+    assert shown == []
+
+
+def test_board_keeps_the_live_text_until_the_sentence_is_translated():
+    board = SubtitleBoard(max_lines=2)
+    for i in (1, 2):
+        board.heard(i, f"câu {i}", 0.0)
+        board.translated(i, f"dịch {i}", 0.0)
+    board.live("I told you", "Tôi đã bảo", 1.0)
+    assert [ln.translation for ln in board.lines()] == ["dịch 1", "dịch 2", "Tôi đã bảo"]
+    board.heard(3, "I told you never to come here.", 2.0)
+    assert [ln.translation for ln in board.lines()] == ["dịch 2", "Tôi đã bảo"]
+    assert board.drafted(3, "Tôi đã bảo đừng đến đây", 2.1)
+    assert board.translated(3, "Đã bảo đừng bao giờ tới đây", 3.0)
+    assert not board.drafted(3, "muộn", 3.1)
+    board.live("Hey", "Này", 4.0)
+    board.live("", "", 4.1)
+    assert board.lines()[-1].line_id == 3
+    board.live("Hey", "Này", 5.0)
+    assert board.expire(5.0 + 10.1) and board.lines() == [] and board.next_expiry() is None
