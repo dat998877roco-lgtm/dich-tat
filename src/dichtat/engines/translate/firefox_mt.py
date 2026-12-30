@@ -36,7 +36,7 @@ import numpy as np
 
 from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
-from dichtat.engines.translate import keep_numbers
+from dichtat.engines.translate import game_sense, keep_numbers
 from dichtat.engines.translate.base import TranslationError
 from dichtat.engines.translate.keep_names import terms, translate_keeping
 from dichtat.engines.translate.marian_onnx import OnnxMarian, Packed, Weight
@@ -646,8 +646,11 @@ class FirefoxDraftTranslator:
 
     def _translate(self, texts: Sequence[str]) -> list[str]:
         pivot = self.load_pivot()
+        sources: Sequence[str] | None = None
         if pivot is not None:  # Trung/Nhật/Hàn: sang tiếng Anh trước
-            texts = pivot.translate(texts)
+            sources = texts
+            texts = pivot.translate([game_sense.clear_source(t, self._source) for t in texts])
+        texts = [game_sense.clear_english(t) for t in texts]
         model = self.load()
         keep = [i for i, t in enumerate(texts) if t.strip()]
         out = [""] * len(texts)
@@ -655,4 +658,4 @@ class FirefoxDraftTranslator:
             keep, model.translate([texts[i] for i in keep]) if keep else [], strict=True
         ):
             out[i] = text
-        return out
+        return game_sense.fix_all(texts, out, sources)
