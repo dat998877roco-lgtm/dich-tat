@@ -28,6 +28,10 @@ from dichtat.context.ui_words_table import TABLE
         ("창 모드", "ko", "Chế độ cửa sổ"),  # "chế độ sáng"
         ("首通奖励", "zh", "Thưởng qua màn lần đầu"),
         ("ロード中…", "ja", "Đang tải..."),
+        ("Light attack", "en", "Đánh nhẹ"),  # "Tấn công ánh sáng"
+        ("약공격", "ko", "Đánh nhẹ"),  # "Tấn công ma túy"
+        ("Party leader", "en", "Đội trưởng"),  # "Lãnh đạo đảng"
+        ("Quest log", "en", "Nhật ký nhiệm vụ"),  # "Đăng nhập Nhiệm vụ"
     ],
 )
 def test_translates_a_word_standing_alone(text, source, vi):
@@ -45,6 +49,7 @@ def test_translates_a_word_standing_alone(text, source, vi):
         ("ミス", "ja"),  # "đánh hụt" hay "cô"
         ("Draw", "en"),  # "rút bài", "hòa" hay "vẽ"
         ("Pity", "en"),
+        ("队长", "zh"),  # gọi "Đội trưởng!" trong lời thoại, để model dịch
         ("충전", "ko"),  # "nạp tiền" hay "sạc pin"
         ("除外", "ja"),
         ("Options", "fr"),

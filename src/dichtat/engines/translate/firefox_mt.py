@@ -650,7 +650,10 @@ class FirefoxDraftTranslator:
         if pivot is not None:  # Trung/Nhật/Hàn: sang tiếng Anh trước
             sources = texts
             texts = pivot.translate([game_sense.clear_source(t, self._source) for t in texts])
-        texts = [game_sense.clear_english(t) for t in texts]
+        texts = [
+            game_sense.clear_english(t, src)
+            for t, src in zip(texts, sources or [""] * len(texts), strict=True)
+        ]
         model = self.load()
         keep = [i for i, t in enumerate(texts) if t.strip()]
         out = [""] * len(texts)
