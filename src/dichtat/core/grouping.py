@@ -24,6 +24,7 @@ from dichtat.core.columns import dated_rows, grid_cells, same_row, speech_rows
 from dichtat.core.item_list import split_items
 from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.page_layout import LeadingMemory, PageLayout, other_size, text_units
+from dichtat.core.tilt import group_tilted
 from dichtat.core.two_scripts import own_half, script_of
 
 # Ngôn ngữ viết liền không có dấu cách giữa các dòng.
@@ -458,6 +459,12 @@ def group_lines(
         không phải reading). Không có thì chỉ xét khoảng cách như trước.
     """
     lines = [ln for ln in lines if ln.text.strip()]
+
+    def straight(flat: list[OcrLine], source: Callable[[OcrLine], OcrLine]) -> list[TextBlock]:
+        look = None if ink is None else (lambda ln: ink(source(ln)))
+        return group_lines(flat, max_gap_ratio, left_tol_ratio, lang, reading, None, look)
+
+    tilted, lines = group_tilted(lines, straight)
     # Cột chữ dọc gom riêng: gộp theo hàng sẽ nối các cột cạnh nhau từ trái sang (sai thứ tự).
     vertical = [ln for ln in lines if _is_vertical(ln)]
     if vertical:
@@ -510,5 +517,8 @@ def group_lines(
     result.sort(key=lambda b: (b.rect.y, b.rect.x))
     if vertical:
         result += _group_vertical(vertical, lang)
+    if tilted:
+        result += tilted
+    if vertical or tilted:
         result.sort(key=lambda b: (b.rect.y, b.rect.x))
     return result

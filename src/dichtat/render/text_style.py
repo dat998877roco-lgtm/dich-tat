@@ -23,6 +23,7 @@ from PySide6.QtGui import (
     QImage,
     QPainter,
     QRawFont,
+    QTransform,
 )
 
 STYLE_BOX = "box"  # nền tối mờ phía sau chữ
@@ -34,6 +35,9 @@ log = logging.getLogger(__name__)
 DEFAULT_FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 # Phông hay có sẵn trên Windows và đủ dấu tiếng Việt, đưa lên đầu danh sách chọn.
 PREFERRED_FONTS = ("Segoe UI", "Arial", "Tahoma", "Verdana", "Times New Roman", "Calibri")
+# Phông có chân cho bản dịch khi chữ game có chân. Times New Roman đứng đầu: đã soi trên laptop,
+# chữ hai dấu (Ỗ, Ẫ) rõ từ 14 px. Hai phông cuối cho máy Linux chạy kiểm thử.
+SERIF_FONTS = ("Times New Roman", "Cambria", "Georgia", "DejaVu Serif", "Liberation Serif")
 VI_SAMPLE = "Xin chào lữ khách! Ặ ẵ ễ ộ ữ ỹ"
 
 
@@ -88,6 +92,13 @@ def vietnamese_fonts() -> list[str]:
     ]
     first = [f for f in PREFERRED_FONTS if f in found]
     return first + sorted(f for f in found if f not in first)
+
+
+@functools.cache
+def serif_font() -> str | None:
+    """Phông có chân đủ chữ tiếng Việt có sẵn trên máy; None: không có. Cần QApplication."""
+    installed = set(QFontDatabase.families())
+    return next((f for f in SERIF_FONTS if f in installed and covers_vietnamese(f)), None)
 
 
 def tune_font(font: QFont) -> QFont:
@@ -170,15 +181,22 @@ def draw_text(
         return
     font = painter.font()
     margin = math.ceil(QFontMetricsF(font).height() * 0.5 + outline_px + 2)
+    turn = painter.transform()
+    area = rect
+    if turn.isRotating():  # chữ nghiêng: lớp ảnh là khung ngang ôm trọn chữ đã xoay
+        area = turn.mapRect(rect)
+    elif not turn.isIdentity():
+        _draw_direct(painter, rect, flags, text, color, outline, outline_px)
+        return
     dev = painter.device()
     dpr = dev.devicePixelRatioF() if dev is not None else 1.0
     # Gốc lớp ảnh trùng một điểm ảnh thật của màn hình, để ghép lên không bị lệch nửa điểm.
-    dev_x = math.floor((rect.x() - margin) * dpr)
-    dev_y = math.floor((rect.y() - margin) * dpr)
+    dev_x = math.floor((area.x() - margin) * dpr)
+    dev_y = math.floor((area.y() - margin) * dpr)
     ox, oy = dev_x / dpr, dev_y / dpr
-    w = math.ceil((rect.right() + margin - ox) * dpr)
-    h = math.ceil((rect.bottom() + margin - oy) * dpr)
-    if w <= 0 or h <= 0 or w * h > _MAX_LAYER_PX or not painter.transform().isIdentity():
+    w = math.ceil((area.right() + margin - ox) * dpr)
+    h = math.ceil((area.bottom() + margin - oy) * dpr)
+    if w <= 0 or h <= 0 or w * h > _MAX_LAYER_PX:
         _draw_direct(painter, rect, flags, text, color, outline, outline_px)
         return
     layer = QImage(w, h, QImage.Format.Format_ARGB32)
@@ -188,6 +206,15 @@ def draw_text(
     lp.setRenderHints(painter.renderHints())
     lp.setFont(font)
     local = QRectF(rect.x() - ox, rect.y() - oy, rect.width(), rect.height())
+    if turn.isRotating():
+        local = rect
+        lp.setTransform(turn * QTransform.fromTranslate(-ox, -oy))
     _draw_direct(lp, local, flags, text, color, outline, outline_px)
     lp.end()
+    if turn.isRotating():
+        painter.save()
+        painter.resetTransform()
+        painter.drawImage(QPointF(ox, oy), layer)
+        painter.restore()
+        return
     painter.drawImage(QPointF(ox, oy), layer)

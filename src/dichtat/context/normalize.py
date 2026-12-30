@@ -66,6 +66,23 @@ def meaning_key(text: str) -> str:
     return kept + "?" if asks and kept and not kept.endswith("か") else kept
 
 
+_DECIMAL = re.compile(r"(?<=\d)[.,](?=\d{1,2}(?!\d))")
+
+
+def number_marks(text: str) -> str:
+    """Các dấu làm đổi giá trị con số, theo thứ tự: "+5" và "-5", "1.5" và "15" khác nhau. Dấu
+    ngăn hàng nghìn ("1,000") không tính: OCR đọc sót thì giá trị vẫn vậy."""
+    t = unicodedata.normalize("NFKC", text)
+    t = _SIGNED.sub(lambda m: "\ue001" if m[1] == "+" else "\ue002", t)
+    t = _DECIMAL.sub("\ue003", t)
+    # Chữ số giữ chỗ cho dấu: "+1 2" khác "1 +2".
+    return "".join(ch if "\ue001" <= ch <= "\ue003" else "0" for ch in t if _keeps(ch)).rstrip("0")
+
+
+def _keeps(ch: str) -> bool:
+    return ch.isdigit() or "\ue001" <= ch <= "\ue003"
+
+
 def clean_display_text(text: str) -> str:
     """Chữ bản dịch trước khi hiện: NFC, bỏ ký tự vô hình/điều khiển, giữ xuống dòng.
 

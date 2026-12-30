@@ -20,10 +20,13 @@ from typing import Protocol
 
 import numpy as np
 
+from dichtat.context.ui_words import ui_word_translation
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
+from dichtat.core.follow import Look, altered, find_all, take_look, to_gray
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines, line_ink
 from dichtat.core.inline_icons import join_icons, keep_icons, number_icons
+from dichtat.core.key_hints import without_keys
 from dichtat.core.models import (
     OcrLine,
     Rect,
@@ -47,7 +50,7 @@ from dichtat.core.scroll import STEP as SCROLL_STEP
 from dichtat.core.scroll import estimate_scroll, gray_small
 from dichtat.core.service import TranslationService
 from dichtat.core.subtitle_roi import SubtitleLocator, subtitle_boxes
-from dichtat.core.tracker import Presence, RegionTracker
+from dichtat.core.tracker import Presence, RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 
 
@@ -143,6 +146,15 @@ PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại
 RECENT_GONE_S = 1.0
 PIECES_KEPT = 64  # số mẩu chữ cạnh hình phím nhớ lại
 
+# Chữ trong game dời chưa quá chừng này điểm ảnh, hoặc chừng này lần chiều cao khung, thì khung đứng
+# yên: nút đung đưa, phồng nhẹ không làm bản dịch rung theo. Bằng mức của tracker lúc đọc lại.
+STILL_PX = 4
+STILL_RATIO = 0.15
+
+# Chữ trông như đổi một phần thì đọc lại; đọc ra vẫn chữ cũ thì nghỉ, mỗi lần gấp đôi.
+RECHECK_MIN_S = 1.0
+RECHECK_MAX_S = 8.0
+
 
 SCROLL_MARGIN = 40  # điểm ảnh: nới dải mới lộ ra sau khi cuộn để đọc trọn dòng vắt qua mép
 HIDDEN_EDGE = 6  # chữ cách mép phần bị che dưới mức này coi như bị che một phần (bằng phần
@@ -231,6 +243,10 @@ class ScreenPipeline:
         # nhỏ (_sigs) chỉ còn dùng để dời vùng theo trang cuộn.
         self._inks: dict[int, InkSignature] = {}
         self._low_ncc: dict[int, int] = {}  # vùng -> số lần liền tương quan ảnh thu nhỏ thấp
+        # Game: ảnh từng vùng lúc đọc, để tìm lại khi chữ dời chỗ (core/follow.py).
+        self._looks: dict[int, Look] = {}
+        self._recheck: dict[int, tuple[float, float]] = {}  # id -> (lúc được đọc lại, lần nghỉ)
+        self.followed: list[int] = []  # id vùng vừa dời theo chữ ở lần xem gần nhất
         # vùng -> (độ đậm nét lớn nhất từng thấy (ink rms), độ sáng nền lúc đó)
         self._peak: dict[int, tuple[float, float | None]] = {}
         self._last_ink: dict[int, float] = {}  # vùng -> độ đậm nét ở lần xét màn tối trước
@@ -279,6 +295,9 @@ class ScreenPipeline:
         self._force = []
         self._under_cover = []
         self._recent_gone = []
+        self._looks.clear()
+        self._recheck.clear()
+        self.followed = []
         self._doubt.clear()
         self._comic_dirty = True
         self._leading = LeadingMemory()
@@ -533,6 +552,61 @@ class ScreenPipeline:
             self._peak.pop(rid, None)
             self._last_ink.pop(rid, None)
             self._dim.pop(rid, None)
+            self._looks.pop(rid, None)
+            self._recheck.pop(rid, None)
+
+    def _follow_moved(self, frame: np.ndarray, origin: Rect, gone: Sequence[int]) -> list[int]:
+        """Các vùng `gone` không còn giống ảnh cũ: chữ dời đi gần đó thì dời khung theo, giữ bản
+        dịch. Trả về id tìm thấy chữ; `followed` là các id có dời khung. Chỉ trong game: trang web
+        đã có _follow_scroll."""
+        self.followed = []
+        if not gone or self.follow_scroll or self.comic is not None or self.subtitles is not None:
+            return []
+        regions = [r for rid in gone if (r := self.tracker.get(rid)) is not None and not r.faded]
+        spots = [(r.region_id, r.rect.offset(-origin.x, -origin.y)) for r in regions]
+        steps = find_all(self._looks, to_gray(frame), spots) if spots else {}
+        left = [r.rect for r in self.tracker.regions() if r.region_id not in gone]
+        found = []
+        for region in regions:
+            if (step := steps.get(region.region_id)) is None:
+                continue
+            # Lệch vài điểm ảnh là ánh sáng, hạt nền làm nét chữ khác đi: khung đứng yên, đỡ rung.
+            # Chữ trôi chậm thì độ lệch cộng dồn, tới lúc đủ xa khung vẫn theo.
+            still = max(map(abs, step)) <= max(STILL_PX, STILL_RATIO * region.rect.h)
+            target = region.rect if still else region.rect.offset(*step)
+            if any(overlap(target, other) >= 0.3 for other in left):
+                continue  # chỗ đó đang là chữ khác
+            left.append(target)
+            if not still:
+                self.followed.append(region.region_id)
+                region.rect = target
+                region.pending_rect = None
+            local = target.offset(-origin.x, -origin.y)
+            if (sig := region_signature(frame, local)) is not None:
+                self._sigs[region.region_id] = sig
+            self._set_ink(region.region_id, frame, local)
+            self._low_ncc.pop(region.region_id, None)
+            found.append(region.region_id)
+            # Lần quét tới đọc lại đúng chỗ mới: OCR không thấy chữ đó thì bỏ vùng (dời nhầm).
+            if (part := _padded(local, *frame.shape[1::-1])) is not None:
+                self._force.append(part)
+        self._doubt.update(found)
+        return found
+
+    def _follow_lost(self, frame: np.ndarray, origin: Rect) -> None:
+        """Lúc quét đầy đủ: chữ đã rời chỗ từ lần xem nhanh trước thì dời khung theo. Vùng không
+        thấy ở đâu để cho lần quét này quyết định."""
+        if self.follow_scroll:
+            return
+        # Số lần liền tương quan thấp là của kiểm tra nhanh: xem thêm ở đây không được tính vào.
+        counts = dict(self._low_ncc)
+        check = self._presence(frame, origin)
+        lost = [r for r in self.tracker.regions() if not r.rolling and check(r) is Presence.GONE]
+        self._low_ncc = counts
+        old = {r.region_id: r.rect.offset(-origin.x, -origin.y) for r in lost}
+        found = self._follow_moved(frame, origin, list(old))
+        h, w = frame.shape[:2]
+        self._force.extend(p for rid in found if (p := _padded(old[rid], w, h)) is not None)
 
     def _drop_covered(self, origin: Rect, hidden: Sequence[Rect]) -> list[int]:
         """Bỏ các vùng chữ chạm phần bị cửa sổ khác che và nhớ chỗ của chúng. Trả về id đã bỏ."""
@@ -580,21 +654,28 @@ class ScreenPipeline:
         self._screen_dim(frame, origin)
         check = self._presence(frame, origin, confirm=LOW_NCC_CONFIRM)
         gone = []
-        reread = []
         now = self.clock()
         self._recent_gone = [g for g in self._recent_gone if now - g[0] <= RECENT_GONE_S]
         for r in self.tracker.regions():
             if not r.rolling and check(r) is Presence.GONE:
                 gone.append(r.region_id)
-                reread.append(r.rect.offset(-origin.x, -origin.y))
+        reread = [
+            r.rect.offset(-origin.x, -origin.y)
+            for r in self.tracker.regions()
+            if r.region_id in gone
+        ]
+        found = self._follow_moved(frame, origin, gone)
+        gone = [rid for rid in gone if rid not in found]
+        for r in self.tracker.regions():
+            if r.region_id in gone:
                 if text := r.display_text:
                     self._recent_gone.append((now, r.rect, text))
         removed = self.tracker.remove(gone)
         self._forget(removed)
-        # Chỗ chữ vừa mất có thể đã là chữ khác (nút 'START' thành 'BACK' khi hoà cảnh): lần quét
-        # đầy đủ tới đọc lại chỗ đó. Ảnh so sánh của lần quét trước có thể đã mang chữ mới mà độ
-        # sáng từng ô gần như không đổi, nên vùng thay đổi không chứa chỗ đó: chữ mới không bao
-        # giờ được đọc (cảnh game giả 24/12).
+        # Chỗ chữ vừa mất hoặc vừa dời đi có thể đã là chữ khác (nút 'START' thành 'BACK' khi hoà
+        # cảnh, dòng kế tiếp của danh sách vừa cuộn): lần quét đầy đủ tới đọc lại chỗ đó. Ảnh so
+        # sánh của lần quét trước có thể đã mang chữ mới mà độ sáng từng ô gần như không đổi, nên
+        # vùng thay đổi không chứa chỗ đó: chữ mới không bao giờ được đọc (cảnh game giả 24/12).
         h, w = frame.shape[:2]
         self._force.extend(p for rect in reread if (p := _padded(rect, w, h)) is not None)
         return [*scrolled_out, *removed]
@@ -609,6 +690,7 @@ class ScreenPipeline:
         hidden_gone += self._drop_covered(origin, hidden)
         uncovered = self._take_uncovered(origin, hidden)
         self._screen_dim(frame, origin)
+        self._follow_lost(frame, origin)
         areas = changed_regions(
             self._prev, frame, cell=self._diff_cell, threshold=self._diff_threshold
         )
@@ -647,7 +729,9 @@ class ScreenPipeline:
                 continue
             found = self._ocr.recognize(crop, self._ocr_lang)
             if not self.follow_scroll and self.subtitles is None:
-                found = join_icons(found, crop, self._read_piece)
+                flat = [ln for ln in found if ln.tilt is None]  # hình phím chỉ dò ở chữ nằm ngang
+                tilted = [ln for ln in found if ln.tilt is not None]
+                found = join_icons(flat, crop, self._read_piece) + tilted
             for line in found:
                 # Toạ độ OCR tính theo ảnh cắt -> đổi sang toạ độ màn hình.
                 dx, dy = origin.x + area.x, origin.y + area.y
@@ -658,6 +742,8 @@ class ScreenPipeline:
         screen = [a.offset(origin.x, origin.y) for a in areas]
         lines, rolled, over = self._follow_captions(lines, screen)
         hidden_gone += over
+        if not self.follow_scroll and subs is None:
+            lines = self._without_keys(lines, frame, origin)
         lines = [ln for ln in lines if worth_tracking(ln.text, self._ocr_lang)]
         lines = self._drop_faded(lines, frame, origin)
         if subs is not None:
@@ -768,13 +854,30 @@ class ScreenPipeline:
         Nét còn như cũ (kể cả màn tối đi, vệt sáng quét qua) thì không đọc lại. ~0,3 ms mỗi vùng."""
         h, w = frame.shape[:2]
         check = self._presence(frame, origin)
+        gray = to_gray(frame) if self._looks else None
+        now = self.clock()
         out = []
         for region in self.tracker.regions():
             local = region.rect.offset(-origin.x, -origin.y)
             if region.rolling or any(a.intersection(local) is not None for a in areas):
                 continue
-            if check(region) is Presence.GONE and (part := _padded(local, w, h)) is not None:
+            if (part := _padded(local, w, h)) is None:
+                continue
+            if check(region) is Presence.GONE:
                 out.append(part)
+            elif (
+                gray is not None
+                and not region.faded
+                and (look := self._looks.get(region.region_id)) is not None
+                and now >= (wait := self._recheck.get(region.region_id, (-math.inf, 0.0)))[0]
+                and altered(look, gray, local)
+            ):
+                # Đọc lại mà vẫn chữ cũ (nền động, con trỏ nhấp nháy) thì thưa dần.
+                pause = min(RECHECK_MAX_S, max(RECHECK_MIN_S, 2 * wait[1]))
+                self._recheck[region.region_id] = (now + pause, pause)
+                # Chữ có thể đã dài ra ("On" thành "Off"): đọc rộng thêm về bên phải.
+                longer = Rect(local.x, local.y, local.w + 3 * local.h, local.h)
+                out.append(_padded(longer, w, h) or part)
         return out
 
     def _drop_faded(self, lines: list[OcrLine], frame: np.ndarray, origin: Rect) -> list[OcrLine]:
@@ -815,6 +918,7 @@ class ScreenPipeline:
 
     def _after_update(self, update, frame: np.ndarray, origin: Rect) -> list[Segment]:  # noqa: ANN001
         self._forget(update.removed)
+        gray = None if self.follow_scroll or not update.seen else to_gray(frame)
         for rid in update.seen:
             region = self.tracker.get(rid)
             if region is None:
@@ -827,6 +931,13 @@ class ScreenPipeline:
                 self._sigs[rid] = sig
             self._set_ink(rid, frame, local)
             self._low_ncc.pop(rid, None)
+            if (
+                gray is not None
+                and (look := take_look(gray, local, region.source_text)) is not None
+            ):
+                self._looks[rid] = look
+        for region in update.changed:
+            self._recheck.pop(region.region_id, None)
         changed = sorted(update.changed, key=self._priority)
         return [Segment(r.region_id, r.version, r.source_text, r.kind) for r in changed]
 
@@ -908,6 +1019,19 @@ class ScreenPipeline:
     def is_current(self, seg: Segment) -> bool:
         region = self.tracker.get(seg.region_id)
         return region is not None and region.version == seg.version
+
+    def _without_keys(self, lines: list[OcrLine], frame: np.ndarray, origin: Rect) -> list[OcrLine]:
+        """Nút kèm phím ("[E] Open"): chỉ giữ tên nút, để hình phím nằm nguyên trên màn hình."""
+        whole = Rect(0, 0, frame.shape[1], frame.shape[0])
+
+        def crop(rect: Rect) -> np.ndarray | None:
+            r = rect.offset(-origin.x, -origin.y)
+            return frame[r.y : r.bottom, r.x : r.right] if r.intersection(whole) == r else None
+
+        def is_label(text: str) -> bool:
+            return ui_word_translation(text, self._ocr_lang) is not None
+
+        return without_keys(lines, crop, is_label)
 
     def _expand_to_known_regions(
         self, areas: list[Rect], origin: Rect, w: int, h: int

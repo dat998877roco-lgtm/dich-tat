@@ -25,6 +25,7 @@ _MAX_REACH = 7  # ...và chừng này điểm ảnh
 _MIN_STEP = 24  # nét phải lệch chung quanh ít nhất chừng này
 _TAIL = 10  # viền, bóng còn lệch từ chừng này thì vẫn thuộc về chữ
 _CONTEXT = 6  # xem thêm chừng này điểm ảnh quanh ô để vá sát mép
+_ICON_EDGE = 0.15  # viền tối, bóng mờ quanh hình phím, tính theo chiều cao hình
 # Còn ít hơn chừng này phần ô không dính nét thì vá cũng chỉ là đoán: dựng từ bốn cạnh tốt hơn.
 _MIN_KEPT = 0.12
 # Quầng sáng mềm quanh chữ không lần hết được. Nhận ra nó khi nền giữa các nét lệch nền ngoài ô từ
@@ -123,8 +124,9 @@ def erased_patch(
     holes[spot] = ink_mask(img, row_h, box)[spot]
     holes |= avoid_mask(img.shape[:2], ax, ay, avoid)
     for icon in icons:
-        top, left = max(0, icon.y - 1 - ay), max(0, icon.x - 1 - ax)
-        holes[top : icon.bottom + 1 - ay, left : icon.right + 1 - ax] = True
+        more = max(1, round(_ICON_EDGE * icon.h))
+        top, left = max(0, icon.y - more - ay), max(0, icon.x - more - ax)
+        holes[top : icon.bottom + more - ay, left : icon.right + more - ax] = True
     if 1.0 - holes[spot].mean() < _MIN_KEPT:
         return None
     inside = np.zeros(img.shape[:2], bool)

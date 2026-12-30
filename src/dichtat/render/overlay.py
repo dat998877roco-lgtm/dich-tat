@@ -12,9 +12,11 @@ Chưa xác minh: click xuyên qua bằng tay, toạ độ trên 2 màn hình kh�
 
 from __future__ import annotations
 
+import math
 import sys
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from statistics import median_low
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import QWidget
 
 from dichtat.core.alignment import CENTER, LEFT, RIGHT
 from dichtat.render.icon_text import draw_icons
+from dichtat.render.serif import SERIF_SCORE
 from dichtat.render.style import needs_outline
 from dichtat.render.text_style import (
     DEFAULT_FONT,
@@ -31,8 +34,10 @@ from dichtat.render.text_style import (
     draw_text,
     keep_last_words,
     outline_color_for,
+    serif_font,
     tune_font,
 )
+from dichtat.render.weight import BOLD_SCORE
 
 
 class DisplayMode(StrEnum):
@@ -58,9 +63,31 @@ class OverlayItem:
     text_box: tuple[float, float, float, float] | None = None
     src_px: float | None = None  # cỡ chữ gốc của nhãn một dòng (render/style.py); None: chưa đo
     insets: tuple[float, float] | None = None  # nét chữ gốc cách mép trái, mép phải khung
+    weight: float | None = None  # chữ gốc: 0 như chữ thường, 1 như chữ đậm (render/weight.py)
     align: str | None = None  # căn như chữ gốc: "left", "center", "right"; None: chưa biết
     # Hình phím vẽ vào các chỗ chừa sẵn trong `text`, theo thứ tự (place_icons)
     icons: tuple[np.ndarray, ...] = field(default=(), compare=False, repr=False)
+    serif: float | None = None  # chữ gốc: dương là có chân (render/serif.py); None: chưa đo
+    # Chữ gốc nghiêng: khung (x, y, w, h) và nền là của chữ đã xoay cho nằm ngang, vẽ thì xoay
+    # quanh tâm khung bấy nhiêu độ (dương: theo chiều kim đồng hồ).
+    angle: float = 0.0
+
+
+def upright(item: OverlayItem) -> OverlayItem:
+    """Khung ngang ôm trọn khung nghiêng (chế độ song ngữ vẫn đặt bản dịch nằm ngang bên dưới)."""
+    if not item.angle:
+        return item
+    c, s = abs(math.cos(math.radians(item.angle))), abs(math.sin(math.radians(item.angle)))
+    w, h = item.w * c + item.h * s, item.w * s + item.h * c
+    x, y = item.x + (item.w - w) / 2, item.y + (item.h - h) / 2
+    return replace(item, x=x, y=y, w=w, h=h, angle=0.0)
+
+
+def _flat_center(item: OverlayItem, angle: float) -> tuple[float, float]:
+    """Tâm khung khi xoay cả màn hình cho chữ nghiêng `angle` độ nằm ngang."""
+    x, y = item.x + item.w / 2, item.y + item.h / 2
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    return x * c + y * s, y * c - x * s
 
 
 def text_item(item: OverlayItem) -> OverlayItem:
@@ -314,6 +341,58 @@ def _size_cap(item: OverlayItem, max_px: float) -> float:
     return max(float(REPLACE_MIN_PX), min(max_px, round(item.src_px)))
 
 
+def _same_column(a: OverlayItem, b: OverlayItem) -> bool:
+    """Cùng cột (mục menu dọc) hoặc cùng hàng (các tab nằm ngang) và cao gần bằng nhau."""
+    if a.src_px and b.src_px:
+        if abs(a.src_px - b.src_px) > SAME_SIZE * min(a.src_px, b.src_px):
+            return False
+    elif abs(a.h - b.h) > 2:
+        return False
+    if a.angle or b.angle:
+        if abs(a.angle - b.angle) > 3:
+            return False
+        (ax, ay), (bx, by) = _flat_center(a, a.angle), _flat_center(b, a.angle)
+        left = abs((ax - a.w / 2) - (bx - b.w / 2))
+        return abs(ay - by) <= 3 or left <= 8 or abs(ax - bx) <= 8
+    if abs((a.y + a.h / 2) - (b.y + b.h / 2)) <= 3:
+        return True
+    return abs(a.x - b.x) <= 4 or abs((a.x + a.w / 2) - (b.x + b.w / 2)) <= 4
+
+
+def _bases(items: list[OverlayItem], base: QFont) -> list[QFont]:
+    """Phông cho từng khung: đậm khi chữ gốc đậm, có chân khi chữ gốc có chân. Các nhãn nối nhau
+    theo cột hay hàng và cùng cỡ quyết chung theo số đo ở giữa, nên một menu không có mục đậm mục
+    thường, không lẫn hai kiểu phông."""
+    out = [base] * len(items)
+    # Người dùng đã tự chọn phông hay chọn in đậm cho mọi chữ thì theo người dùng.
+    family = serif_font() if base.family() == DEFAULT_FONT else None
+    left = list(range(len(items)))
+    while left:
+        group = [left.pop()]
+        for i in group:  # group dài thêm trong lúc duyệt: nhãn kề của nhãn kề cũng vào nhóm
+            if not items[i].src_px:
+                continue  # đoạn văn, khung thoại: tự quyết
+            near = [j for j in left if items[j].src_px and _same_column(items[i], items[j])]
+            group += near
+            left = [j for j in left if j not in near]
+        # Đoạn văn, bong bóng thoại: bề dày nét không đo được chắc.
+        labels = [items[i] for i in group if items[i].src_px]
+        weights = [it.weight for it in labels if it.weight is not None]
+        serifs = [items[i].serif for i in group if items[i].serif is not None]
+        heavy = not base.bold() and weights and median_low(weights) > BOLD_SCORE
+        footed = family and serifs and median_low(serifs) > SERIF_SCORE
+        if not heavy and not footed:
+            continue
+        font = QFont(base)
+        if heavy:
+            font.setBold(True)
+        if footed:
+            font.setFamily(family)
+        for i in group:
+            out[i] = font
+    return out
+
+
 def layout_replace_all(
     items: list[OverlayItem], base: QFont, max_px: float
 ) -> list[ReplaceLayout | None]:
@@ -325,31 +404,21 @@ def layout_replace_all(
     hơn; nhãn nhỏ hơn giữ cỡ của nó (không phóng to để khỏi tràn).
     """
     items = [text_item(it) for it in items]  # bố cục theo chỗ đặt chữ (lòng bong bóng)
+    fonts = _bases(items, base)
     lays: list[ReplaceLayout | None] = [
-        layout_replace(it, it.text, base, _size_cap(it, max_px)) if it.text else None
-        for it in items
+        layout_replace(it, it.text, font, _size_cap(it, max_px)) if it.text else None
+        for it, font in zip(items, fonts, strict=True)
     ]
     singles = [i for i, lay in enumerate(lays) if lay is not None and lay.single]
 
-    def same_column(a: OverlayItem, b: OverlayItem) -> bool:
-        """Cùng cột (mục menu dọc) hoặc cùng hàng (các tab nằm ngang) và cao gần bằng nhau."""
-        if a.src_px and b.src_px:
-            if abs(a.src_px - b.src_px) > SAME_SIZE * min(a.src_px, b.src_px):
-                return False
-        elif abs(a.h - b.h) > 2:
-            return False
-        if abs((a.y + a.h / 2) - (b.y + b.h / 2)) <= 3:
-            return True
-        return abs(a.x - b.x) <= 4 or abs((a.x + a.w / 2) - (b.x + b.w / 2)) <= 4
-
     for i in singles:
-        group = [j for j in singles if same_column(items[i], items[j])]
+        group = [j for j in singles if _same_column(items[i], items[j])]
         if len(group) < 3:
             continue
         sizes = sorted(lays[j].font.pixelSize() for j in group)
         median = sizes[len(sizes) // 2]
         if lays[i].font.pixelSize() > median:
-            lays[i] = layout_replace(items[i], items[i].text, base, median)
+            lays[i] = layout_replace(items[i], items[i].text, fonts[i], median)
 
     # Đoạn văn trên trang web (tự xuống dòng) cùng một cột: cùng cỡ chữ gốc, nhưng mỗi bản dịch
     # dài ngắn khác nhau nên mỗi đoạn co một cỡ, đoạn 15 px cạnh đoạn 12 px nhìn lổn nhổn. Đoạn to
@@ -357,6 +426,8 @@ def layout_replace_all(
     wraps = [i for i, lay in enumerate(lays) if lay is not None and not lay.single]
 
     def same_page_column(a: OverlayItem, b: OverlayItem) -> bool:
+        if a.angle or b.angle:
+            return False
         return abs(a.x - b.x) <= 8 and abs(a.w - b.w) <= 0.15 * max(a.w, b.w)
 
     wanted: dict[int, int] = {}
@@ -369,7 +440,7 @@ def layout_replace_all(
         if lays[i].font.pixelSize() > lower:
             wanted[i] = lower
     for i, px in wanted.items():
-        lays[i] = layout_replace(items[i], items[i].text, base, px)
+        lays[i] = layout_replace(items[i], items[i].text, fonts[i], px)
     return lays
 
 
@@ -540,12 +611,12 @@ class OverlayWindow(QWidget):
                 font, needed = fit_font(
                     self.base_font,
                     text,
-                    item.w,
-                    max(item.h, 16.0),
+                    upright(item).w,
+                    max(upright(item).h, 16.0),
                     self.max_font_px,
                     self.min_font_px,
                 )
-                box = place_box(item, needed, self.mode, float(self.height()))
+                box = place_box(upright(item), needed, self.mode, float(self.height()))
                 text_rect = box.adjusted(PADDING, PADDING, -PADDING, -PADDING)
             painter.setFont(font)
             inner = text_rect
@@ -556,6 +627,14 @@ class OverlayWindow(QWidget):
                 draw_text(painter, inner, item_flags, text, fg, outline_color_for(fg), px)
                 draw_icons(painter, item.icons, text, font, inner, item_flags)
                 continue
+            painter.save()
+            if item.angle and self.mode is DisplayMode.REPLACE:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                center = QRectF(item.x, item.y, item.w, item.h).center()
+                painter.translate(center)
+                painter.rotate(item.angle)
+                painter.translate(-center)
             bg = QColor(*item.bg)
             # Che chữ gốc: nền che kín. Nền hơi trong (độ đậm 92% trước đây) để lộ bóng chữ gốc
             # sau chữ dịch, chữ chồng lên nhau nhìn như lệch (soi ảnh ghép 24/12).
@@ -569,9 +648,9 @@ class OverlayWindow(QWidget):
                 edge = outline_color_for(fg) if self._edged[idx] else None
                 px = max(1.0, font.pixelSize() / 16) if edge is not None else 0.0
                 draw_text(painter, inner, item_flags, text, fg, edge, px)
-                draw_icons(painter, item.icons, text, font, inner, item_flags)
-                continue
-            painter.fillRect(box, bg)
-            draw_text(painter, inner, item_flags, text, QColor(*item.fg))
+            else:
+                painter.fillRect(box, bg)
+                draw_text(painter, inner, item_flags, text, QColor(*item.fg))
             draw_icons(painter, item.icons, text, font, inner, item_flags)
+            painter.restore()
         painter.end()

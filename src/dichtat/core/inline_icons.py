@@ -265,6 +265,8 @@ def _one_line(chain: list[OcrLine | Rect]) -> OcrLine | None:
 
 
 _MARK = re.compile(r"\s*[\[【［]\s*K\s*(\d{1,2})\s*[\]】］]\s*", re.IGNORECASE)
+# Model dịch nháp có lúc bỏ dấu ngoặc: "Nhấn K1 để mở".
+_BARE = re.compile(r"\s*(?<![\w\[])K(\d{1,2})(?!\w)\s*")
 _SAME_PICTURE = 14.0  # ảnh hình lệch trung bình dưới mức này: vẫn hình đó (nhấp nháy, nền động)
 
 
@@ -332,7 +334,8 @@ def split_marks(text: str, count: int) -> list[str | int]:
     parts: list[str | int] = []
     seen: set[int] = set()
     at = 0
-    for found in _MARK.finditer(text):
+    mark = _MARK if _MARK.search(text) else _BARE
+    for found in mark.finditer(text):
         parts.append(text[at : found.start()])
         at = found.end()
         n = int(found[1]) - 1

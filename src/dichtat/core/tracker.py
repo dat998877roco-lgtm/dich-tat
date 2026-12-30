@@ -27,7 +27,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
-from dichtat.context.normalize import loose_key, normalize_text
+from dichtat.context.normalize import loose_key, normalize_text, number_marks
 from dichtat.core.alignment import lines_align, row_count
 from dichtat.core.models import Rect, TextBlock, TextRegion, Translation
 
@@ -81,6 +81,17 @@ def _same_row(a: Rect, b: Rect) -> bool:
 def ocr_key(text: str) -> str:
     """Khóa lỏng coi các ký tự OCR hay lẫn là một: "LP BOOO" và "LP 8000" cùng khóa."""
     return loose_key(text).translate(_CONFUSABLE)
+
+
+def known_key(text: str) -> str:
+    """Khóa của chữ một vùng từng mang: khóa lỏng, kèm dấu của con số nếu có."""
+    return f"{loose_key(text)}\u241f{number_marks(text)}"
+
+
+def same_reading(a: str, b: str) -> bool:
+    """Hai lần đọc cùng một dòng chữ: chỉ khác dấu câu hay ký tự OCR hay lẫn. "ATK +5" và "ATK -5"
+    thì không: chỉ số đổi ngay tại chỗ, giữ bản dịch cũ là sai giá trị."""
+    return ocr_key(a) == ocr_key(b) and number_marks(a) == number_marks(b)
 
 
 # Biểu tượng cạnh nhãn (nút Solo có hình người) lúc OCR đọc thành một ký tự lạ, lúc không: vết
@@ -328,7 +339,7 @@ class RegionTracker:
                 # nút đã ghép với khung của nó, không bị dời nhầm.
                 region = self._moved_text(block, candidates, matched, removed_now)
                 if region is not None:
-                    region.rect = block.rect
+                    region.rect, region.tilt = block.rect, block.tilt
                     region.pending_text, region.pending_count = None, 0
                     region.fresh = region.sliding = True  # có thể còn trượt: đọc lại chỗ dừng
                 else:
@@ -416,6 +427,7 @@ class RegionTracker:
             lang=block.lang,
             align=lines_align(block.lines),
             rows=row_count(block.lines),
+            tilt=block.tilt,
         )
         self._next_id += 1
         self._regions[region.region_id] = region
@@ -585,12 +597,12 @@ class RegionTracker:
         """Cập nhật vùng đã ghép được với khối mới. True nếu chữ đổi (cần dịch lại).
 
         `tight`: lần đọc lại đầu tiên sau khi vùng vừa dời chỗ (xem rect_moved)."""
-        if ocr_key(block.text) == ocr_key(region.source_text):
+        if same_reading(block.text, region.source_text):
             # Cùng chữ, chỉ khác ở ký tự OCR hay đọc lẫn: giữ chữ và bản dịch đang có.
             region.pending_text, region.pending_count = None, 0
             region.align = region.align or lines_align(block.lines)
             if rect_moved(region.rect, block.rect, tight=tight):
-                region.rect = block.rect
+                region.rect, region.tilt = block.rect, block.tilt
             return False
         if (
             icon_affix(block.text, region.source_text)
@@ -603,7 +615,7 @@ class RegionTracker:
             return False
         read = [ln.text for ln in block.read or block.lines]
         if is_minor_change(region.source_text, block.text, read):
-            if region.pending_text is not None and loose_key(region.pending_text) == loose_key(
+            if region.pending_text is not None and known_key(region.pending_text) == known_key(
                 block.text
             ):
                 region.pending_count += 1
@@ -621,12 +633,12 @@ class RegionTracker:
         region.lang = block.lang
         region.align = lines_align(block.lines)
         region.rows = row_count(block.lines)
-        region.rect = block.rect
+        region.rect, region.tilt = block.rect, block.tilt
         region.version += 1
         region.translated_text = None
         region.draft = False
         region.pending_text, region.pending_count = None, 0
-        known = region.known.get(loose_key(block.text))
+        known = region.known.get(known_key(block.text))
         if known is not None:
             # OCR đọc lật về chữ vùng này từng có: dùng lại bản dịch ngay, không chớp.
             region.translated_text, region.translated_version = known, region.version
@@ -673,7 +685,7 @@ class RegionTracker:
             region.draft = draft
             region.stale_text = None
             if not draft:
-                key = loose_key(region.source_text)
+                key = known_key(region.source_text)
                 region.known.pop(key, None)
                 region.known[key] = result.text
                 while len(region.known) > KNOWN_TEXTS_MAX:

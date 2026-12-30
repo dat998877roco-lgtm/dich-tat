@@ -27,7 +27,7 @@ from typing import Protocol
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from dichtat.app.ocr_worker import recognize_adaptive
+from dichtat.app.ocr_worker import LOOK_MARGIN, recognize_adaptive
 from dichtat.app.trace import WindowTrace
 from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
@@ -41,6 +41,7 @@ from dichtat.core.models import (
     Rect,
     Segment,
     TextRegion,
+    Tilt,
     Translation,
     TranslationContext,
 )
@@ -48,11 +49,13 @@ from dichtat.core.pipeline import ComicDetector, ScreenPipeline
 from dichtat.core.service import TranslationService
 from dichtat.core.spot_language import ScreenLanguage
 from dichtat.core.subtitle_roi import SubtitleLocator
+from dichtat.core.tilt import shared, straight_rect, straighten
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.render.erase import erased_patch
 from dichtat.render.room import spare_room, widened
+from dichtat.render.serif import serif_score
 from dichtat.render.style import (
     SourceInk,
     background_patch,
@@ -63,6 +66,7 @@ from dichtat.render.style import (
     source_ink,
     text_color,
 )
+from dichtat.render.weight import bold_score
 from dichtat.storage.db import Database
 
 log = logging.getLogger("dichtat.window")
@@ -246,6 +250,13 @@ SPEECH_MARKS = frozenset(".…‥・·•!?！？。、，,~〜～ー-—\"'“�
 # nhưng không chờ quá SPEAKER_HOLD_S kể từ lúc nhãn hiện (chữ bên dưới đổi mãi: đồng hồ, số đếm).
 SPEAKER_HOLD_CHARS = 24
 SPEAKER_HOLD_S = 4.0
+# Danh sách đang cuộn, bảng đang trượt (có chữ vừa dời chỗ): dòng mới lộ ra trước đợi các dòng đang
+# lộ ra tiếp để gửi cùng lô, không đợi quá chừng này giây. Gửi ngay dòng đầu thì các dòng sau phải
+# đợi hết RateGate (cảnh "scroll" 25/12: 6 s thay vì 2,5 s).
+MOVING_HOLD_S = 1.5
+# Chữ đang di chuyển thì xem nhanh dày hơn, tới khi đứng yên MOVING_TICK_FOR_S giây.
+MOVING_TICK_S = 0.1
+MOVING_TICK_FOR_S = 1.0
 
 
 def speaker_of(label: Rect, body: Rect) -> bool:
@@ -302,10 +313,16 @@ def reread_low_confidence(
             out.append(ln)
             continue
         done += 1
-        pad = max(4, r.h // 3)
-        x0, y0 = max(0, r.x - pad), max(0, r.y - pad)
-        x1, y1 = min(w, r.right + pad), min(h, r.bottom + pad)
-        crop = image[y0:y1, x0:x1]
+        flat = straighten(image, r, ln.tilt, max(4, round(ln.tilt.h / 3))) if ln.tilt else None
+        if flat is not None:  # chữ nghiêng: đọc lại trên ảnh đã xoay thẳng
+            crop, box = flat
+            middle, line_h = box.center_y, box.h
+        else:
+            pad = max(4, r.h // 3)
+            x0, y0 = max(0, r.x - pad), max(0, r.y - pad)
+            x1, y1 = min(w, r.right + pad), min(h, r.bottom + pad)
+            crop = image[y0:y1, x0:x1]
+            middle, line_h = r.center_y - y0, r.h
         if crop.size == 0:
             out.append(ln)
             continue
@@ -317,7 +334,7 @@ def reread_low_confidence(
             out.append(ln)
             continue
         # Chỉ lấy mẩu nằm trên đúng dòng đó (ảnh cắt có thể dính mép dòng trên, dưới).
-        band = [a for a in again if abs((a.rect.center_y / 2 + y0) - r.center_y) <= 0.5 * r.h]
+        band = [a for a in again if abs(a.rect.center_y / 2 - middle) <= 0.5 * line_h]
         if not band:
             out.append(ln)
             continue
@@ -325,7 +342,7 @@ def reread_low_confidence(
         text = sep.join(a.text.strip() for a in band if a.text.strip())
         score = min(a.confidence for a in band)
         if score * len(text) > ln.confidence * len(ln.text.strip()):
-            out.append(OcrLine(text, r, score, ln.lang))
+            out.append(replace(ln, text=text, confidence=score))
         else:
             out.append(ln)
     return out
@@ -591,6 +608,9 @@ class RegionView:
     ink: SourceInk | None = None  # cỡ chữ và mép chữ gốc của nhãn một dòng; None: không đo
     # ảnh RGBA các hình phím [K1], [K2] trong `text`
     icons: tuple[np.ndarray, ...] = field(default=(), compare=False)
+    weight: float | None = None  # chữ gốc: 0 như chữ thường, 1 như chữ đậm
+    serif: float | None = None  # chữ gốc: dương là có chân (render/serif.py); None: không đo
+    tilt: Tilt | None = None  # chữ nghiêng: bg_patch là ảnh nền đã xoay cho chữ nằm ngang
 
 
 SAME_TEXT_OVERLAP = 0.3  # phần chung so với khung nhỏ hơn
@@ -626,12 +646,18 @@ def separate_stacked(rects: list[Rect], max_ratio: float = 0.5) -> list[Rect]:
     return out
 
 
+def _covered(big: RegionView, small: RegionView) -> bool:
+    if big.tilt or small.tilt:  # khung ôm của chữ nghiêng đè nhau dù chữ thật không chạm nhau
+        return shared(big.rect, big.tilt, small.rect, small.tilt) >= 0.5
+    return overlap(big.rect, small.rect) >= 0.5
+
+
 def drop_overlapping(views: list[RegionView]) -> list[RegionView]:
     """Không vẽ hai bản dịch chồng lên nhau: khung nằm phần lớn (từ một nửa) trong một khung
     lớn hơn đã vẽ thì bỏ. Lưới an toàn khi OCR lúc gộp lúc tách dòng để lại hai vùng chồng nhau."""
     kept: list[RegionView] = []
     for v in sorted(views, key=lambda v: -v.rect.area):
-        if any(overlap(k.rect, v.rect) >= 0.5 for k in kept):
+        if any(_covered(k, v) for k in kept):
             continue
         kept.append(v)
     return sorted(kept, key=lambda v: (v.rect.y, v.rect.x))
@@ -701,6 +727,7 @@ class WindowScanner(QObject):
         self._lock = threading.Lock()
         self._drafting = False  # luồng nháp đang chạy và đã dịch được (đọc trang)
         self._last_scroll_t = -math.inf  # lần cuối thấy trang cuộn (đồng hồ self._clock)
+        self._followed_t = -math.inf  # lần cuối bản dịch trong game dời theo chữ
         self._scroll_starts: list[float] = []  # lúc bắt đầu các lần cuộn gần đây
         self._scroll_dir = 0  # chiều chữ trôi lần cuộn cuối: -1 lên (đọc tiếp), +1 xuống
         self._frame: np.ndarray | None = None
@@ -784,7 +811,7 @@ class WindowScanner(QObject):
         self._tracker.clear()
         self._last_covered = []
         self._drafting = False
-        self._last_scroll_t = -math.inf
+        self._last_scroll_t = self._followed_t = -math.inf
         self._scroll_starts = []
         self._scroll_dir = 0
         self.recent.clear()
@@ -870,7 +897,9 @@ class WindowScanner(QObject):
         aligns = dict(
             zip(
                 (r.region_id for r in regions),
-                column_aligns([r.rect for r in regions], [r.align for r in regions]),
+                column_aligns(
+                    [straight_rect(r.rect, r.tilt) for r in regions], [r.align for r in regions]
+                ),
                 strict=True,
             )
         )
@@ -883,17 +912,22 @@ class WindowScanner(QObject):
                 # 'IDI-JEL' cho logo DUEL): để nguyên chữ gốc, vẽ đè chỉ làm xấu đi.
                 continue
             shown.append((r, text))
-        rects = separate_stacked([r.rect for r, _ in shown])
+        flat_rects = iter(separate_stacked([r.rect for r, _ in shown if r.tilt is None]))
         taken: list[Rect] = []  # các khung đã nới ra chỗ trống
-        for (r, text), rect in zip(shown, rects, strict=True):
-            pad = cover_pad(rect.h)
-            key = (r.version, rect, origin, r.icons)
+        for r, text in shown:
+            tilt = r.tilt
+            rect = next(flat_rects) if tilt is None else r.rect
+            pad = cover_pad(rect.h if tilt is None else round(tilt.h))
+            key = (r.version, rect, origin, r.icons, tilt)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
-                bg, fg, patch, room, ink, free, kept = cached[1]
+                bg, fg, patch, room, ink, free, weight, serif, kept = cached[1]
             else:
-                local = rect.offset(-origin.x, -origin.y)
-                fill = flat_fill(frame, local, pad) if self._comic_on else None
+                local, look = rect.offset(-origin.x, -origin.y), frame
+                turned = straighten(frame, local, tilt, pad + LOOK_MARGIN) if tilt else None
+                if turned is not None:  # lấy nền, màu chữ, cỡ chữ trên ảnh đã xoay thẳng
+                    look, local = turned
+                fill = flat_fill(frame, local, pad) if self._comic_on and tilt is None else None
                 room = None
                 if fill is not None:  # lòng bong bóng thoại: nền trơn, không dựng từ viền
                     # Chỉ tô trong lòng bong bóng; viền và tranh ở góc khung giữ nguyên. Chữ đặt
@@ -902,23 +936,23 @@ class WindowScanner(QObject):
                     inner = bubble_room(frame, local, fill, pad)
                     room = None if inner is None else inner.offset(origin.x, origin.y)
                 else:
-                    bg = border_color(frame, local)
+                    bg = border_color(look, local)
                     # Khung chồng nhiều lên khung này là cùng một chữ OCR đọc thành hai vùng.
                     others = [
                         o.rect.offset(-origin.x, -origin.y)
                         for o in regions
-                        if o is not r and overlap(o.rect, rect) < SAME_TEXT_OVERLAP
+                        if tilt is None and o is not r and overlap(o.rect, rect) < SAME_TEXT_OVERLAP
                     ]
                     places = [
                         i.place.offset(r.rect.x - origin.x, r.rect.y - origin.y) for i in r.icons
                     ]
-                    patch = erased_patch(frame, local, r.rows, pad, others, places)
+                    patch = erased_patch(look, local, r.rows, pad, others, places)
                     if patch is None:
-                        patch = background_patch(frame, local, inflate=pad, avoid=others)
+                        patch = background_patch(look, local, inflate=pad, avoid=others)
                 under = patch if fill is None else None
-                seen = frame
+                seen = look
                 if r.icons and fill is None:  # đo màu, cỡ chữ mà không lẫn hình phím
-                    seen = frame.copy()
+                    seen = look.copy()
                     for spot in places:
                         seen[max(0, spot.y) : spot.bottom, max(0, spot.x) : spot.right, :3] = bg[
                             ::-1
@@ -927,12 +961,18 @@ class WindowScanner(QObject):
                 # Trong bong bóng thoại chữ dịch được to hết chỗ; nhãn game thì theo cỡ chữ gốc.
                 single = r.rows == 1 and not self._comic_on
                 ink = source_ink(seen, local, r.source_text) if single else None
-                free = spare_room(frame, local, pad) if single and self.use_spare_room else (0, 0)
+                roomy = single and self.use_spare_room and tilt is None
+                free = spare_room(look, local, pad) if roomy else (0, 0)
+                # Câu có hình phím: chữ gốc xen hình, không so được với chữ dựng thử.
+                weight = None if r.icons else bold_score(r.source_text, ink)
+                serif = None  # truyện tranh: lời thoại giữ một kiểu chữ cho cả trang
+                if not self._comic_on and not r.icons:
+                    serif = serif_score(seen, local, r.source_text, r.rows)
                 kept = None
             # Truyện tranh: lời thoại căn giữa bong bóng, trừ khi thấy rõ chữ gốc căn kiểu khác.
             # Nhãn thẳng cột với nó vừa biến mất thì giữ kiểu căn đã biết, chữ không dời ngang.
             align = aligns[r.region_id] or kept or (CENTER if self._comic_on else None)
-            keep[r.region_id] = (key, (bg, fg, patch, room, ink, free, align))
+            keep[r.region_id] = (key, (bg, fg, patch, room, ink, free, weight, serif, align))
             if any(free):
                 # Hai đoạn cạnh nhau không cùng nới vào một chỗ trống.
                 near = [o.rect for o in regions if o is not r] + taken
@@ -943,7 +983,22 @@ class WindowScanner(QObject):
                     align = wide[1]
             pictures = tuple(i.picture for i in r.icons)
             out.append(
-                RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink, pictures)
+                RegionView(
+                    r.region_id,
+                    rect,
+                    text,
+                    bg,
+                    fg,
+                    patch,
+                    pad,
+                    room,
+                    align,
+                    ink,
+                    icons=pictures,
+                    weight=weight,
+                    serif=serif,
+                    tilt=tilt,
+                )
             )
         self._looks = keep
         return drop_overlapping(out)
@@ -1014,7 +1069,7 @@ class WindowScanner(QObject):
                         if language is not None and self._look_language(language):
                             return  # giao diện bật lại bộ quét với tiếng mới
                     last_rect = rect
-                stop.wait(max(0.02, tick - (self._clock() - t0)))
+                stop.wait(max(0.02, self._tick(tick, t0) - (self._clock() - t0)))
         except Exception as e:  # noqa: BLE001 - báo lên giao diện thay vì chết lặng
             log.exception("Luồng quét cửa sổ lỗi")
             self._finish(stop, f"Lỗi khi quét cửa sổ game: {e}")
@@ -1068,6 +1123,10 @@ class WindowScanner(QObject):
                 self.language_spotted.emit(found)
                 return
             stop.wait(self._quick_s)
+
+    def _tick(self, tick: float, now: float) -> float:
+        """Số giây tới lần xem kế tiếp: ngắn hơn khi chữ trong game đang di chuyển."""
+        return min(tick, MOVING_TICK_S) if now - self._followed_t < MOVING_TICK_FOR_S else tick
 
     def _comic_detector(self) -> ComicDetector | None:
         try:
@@ -1125,7 +1184,7 @@ class WindowScanner(QObject):
         rect: Rect,
         wake: threading.Event,
     ) -> bool:
-        """Xem nhanh, không OCR. True nếu có chữ đã biến mất hoặc trang vừa cuộn (nên quét
+        """Xem nhanh, không OCR. True nếu có chữ đã biến mất hoặc trang web vừa cuộn (nên quét
         đầy đủ ngay: đọc phần chữ mới lộ ra)."""
         if not self._tracker.regions():
             return False
@@ -1138,6 +1197,9 @@ class WindowScanner(QObject):
         moved = list(pipeline.last_moved)
         if moved or pipeline.last_dy:
             self._saw_scroll(self._clock(), pipeline.last_dy)
+        if pipeline.followed:
+            self._followed_t = self._clock()
+            moved += pipeline.followed
         if pipeline.fade_changed and not removed and not moved:
             # Chữ vừa chìm hẳn hoặc rõ lại: chỉ vẽ lại lớp dịch, không cần quét đầy đủ ngay.
             with self._lock:
@@ -1154,7 +1216,8 @@ class WindowScanner(QObject):
             self.trace.write({"ev": "quick", "rm": removed, "mv": moved})
         self.regions_changed.emit()
         wake.set()
-        return True
+        # Chữ trong game chỉ dời chỗ thì bản dịch đã đi theo: để OCR cho nhịp quét thường.
+        return bool(removed) or bool(pipeline.last_moved)
 
     def _scan_once(
         self,
@@ -1179,6 +1242,8 @@ class WindowScanner(QObject):
         now = self._clock()
         if pipeline.last_moved or pipeline.last_dy:
             self._saw_scroll(now, pipeline.last_dy)
+        if pipeline.followed:
+            self._followed_t = now
         with self._lock:
             self._frame, self._origin = frame, origin
             for rid in dropped:
@@ -1206,7 +1271,7 @@ class WindowScanner(QObject):
                 len(res.segments),
                 {k: round(v) for k, v in res.timings_ms.items()},
             )
-        if res.segments or res.removed or moved:
+        if res.segments or res.removed or moved or pipeline.followed:
             self.regions_changed.emit()
             wake.set()
         elif pipeline.fade_changed:
@@ -1529,6 +1594,7 @@ class WindowScanner(QObject):
         order: dict[int, tuple[int, int]] = {}
         captions: set[int] = set()
         settled: set[tuple[int, int]] = set()
+        fresh: list[tuple[int, int]] = []  # vừa đứng yên
         next_due: float | None = None
         with self._lock:
             settle = dict(self._settle)
@@ -1569,8 +1635,12 @@ class WindowScanner(QObject):
                 arriving.append(r.rect)
             else:
                 settled.add((r.region_id, r.version))
+                if version == r.version and now - since < MOVING_HOLD_S:
+                    fresh.append((r.region_id, r.version))
                 if len(text) <= SPEAKER_HOLD_CHARS and version == r.version:
                     short.append(((r.region_id, r.version), r.rect, since))
+        if arriving and now - self._followed_t < MOVING_HOLD_S:
+            settled.difference_update(fresh)  # next_due đã có: lúc dòng đang hiện đứng yên
         if arriving and not self.follow_scroll:
             # Tên người nói hiện trước, lời thoại còn đang chạy từng chữ: gửi riêng cái tên là phí
             # một lượt gọi model, câu thoại phải chờ lượt sau (game_sim 25/12, tách "Guide" khỏi

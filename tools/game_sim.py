@@ -12,7 +12,8 @@ khác, hoà cảnh, chữ đổi tại chỗ. Cảnh "tabs" (44 s): đổi tab d
 thoại hiện dần từng chữ, bảng lá bài trong mờ 90% trượt vào đè lên danh sách.
 
 Dùng:
-    python tools/game_sim.py make --out <thư mục> [--seed 3] [--scene menu|tabs]
+    python tools/game_sim.py make --out <thư mục> [--seed 3]
+        [--scene menu|tabs|play|captions|scroll]
     python tools/game_sim.py run <thư mục> [--ocr rapid] [--ocr-s 0.3] [--latency 1.5]
         [--gate 4] [--json kết_quả.json] [--debug]
 
@@ -51,6 +52,7 @@ T0 = 100.0  # giờ của khung đầu trong vết (như vết thật)
 ORIGIN = (151, 66, W, H)
 PRESENT = 0.25  # độ rõ tối thiểu để coi là chữ còn trên màn hình
 PULSE_LOW = 0.4  # chữ nhấp nháy mờ nhất còn chừng này phần độ rõ lúc sáng nhất
+FOLLOW_S = 1.0  # chữ đang di chuyển, hoặc vừa dừng chưa tới chừng này giây
 CLEAR = 0.7  # độ rõ để coi là chữ hiện rõ (phải có bản dịch, không được chớp)
 STALE_MIN_S = 0.5  # kẹt ngắn hơn chừng này (chuyển động, một lượt quét) không tính
 
@@ -90,7 +92,25 @@ PHASES_PLAY = [
 # Cảnh "captions": video có phụ đề chạy chữ kiểu YouTube: hộp đen hai dòng, từng từ hiện thêm ở dòng
 # dưới, đầy dòng thì dòng dưới nhảy lên trên và dòng mới bắt đầu.
 PHASES_CAPTIONS = [("nói liền", 0.0, 24.0), ("ngừng", 24.0, 30.0), ("nói tiếp", 30.0, 52.0)]
+# Cảnh "scroll": nhật ký nhiệm vụ cuộn từng nấc rồi cuộn đều, khung thoại và tên nhân vật trôi theo
+# máy quay. Chữ y nguyên, chỉ đổi chỗ: bản dịch phải đi theo.
+PHASES_SCROLL = [
+    ("đứng yên", 0.0, 6.0),
+    ("cuộn từng nấc", 6.0, 22.0),
+    ("nghỉ", 22.0, 26.0),
+    ("cuộn đều", 26.0, 36.0),
+    ("cuối", 36.0, 42.0),
+]
+QUESTS = (
+    "Find the missing blacksmith", "Deliver the sealed letter", "Defeat the swamp troll",
+    "Collect twelve moon flowers", "Escort the merchant home", "Repair the broken bridge",
+    "Search the abandoned mine", "Return the stolen necklace", "Talk to the village elder",
+    "Light the northern beacon", "Catch a silver salmon", "Win the archery contest",
+    "Explore the frozen temple", "Free the captured scouts", "Brew a healing potion",
+    "Guard the harvest wagon", "Track the white stag", "Close the shadow gate",
+)  # fmt: skip
 SCENES = {
+    "scroll": (42.0, PHASES_SCROLL),
     "menu": (DURATION, PHASES_MENU),
     "tabs": (44.0, PHASES_TABS),
     "play": (48.0, PHASES_PLAY),
@@ -700,6 +720,43 @@ class Scenes:
                     )
         return c
 
+    def scroll(self, t: float) -> Canvas:
+        from PIL import Image
+
+        if self._world is None:
+            self._world = self.world()
+        pan = 45 * max(0.0, min(t, 20.0) - 8.0) + 25 * max(0.0, t - 26.0)
+        x = round(pan)
+        c = Canvas(Image.fromarray(self._world[100 : 100 + H, x : x + W]))
+        white = (255, 255, 255)
+        bx = 1500 - pan  # khung thoại đứng yên trong thế giới, máy quay lướt sang phải
+        if bx > 760:
+            c.draw.rounded_rectangle([bx - 330, 300, bx + 60, 380], 10, fill=(15, 15, 25))
+            c.text("scroll.say", "Come closer, traveler.", (bx - 310, 322), self.f["body"], white)
+            c.text(
+                "scroll.name", "Old Blacksmith", (bx - 250, 470), self.f["body"], white, outline=2
+            )
+        steps = sum(192 * _ease((t - a) / 0.75) for a in (6.0, 10.0, 14.0, 18.0))
+        scroll = steps + 40 * max(0.0, min(t, 36.0) - 26.0)
+        lw, lh = 640, 640
+        lc = Canvas(Image.new("RGB", (lw, lh), (32, 38, 56)))
+        for i, label in enumerate(QUESTS):
+            y = 18 + 64 * i - scroll
+            if -40 < y < lh:
+                lc.text(f"scroll.q{i}", label, (24, y), self.f["body"], (230, 230, 230))
+        c.cover((60, 140, 60 + lw, 140 + lh))
+        c.image.paste(lc.image, (60, 140))
+        c.text(
+            "scroll.title", "Quest Log", (60, 80), self.f["panel_title"], (255, 230, 120), outline=2
+        )
+        for it in lc.items:
+            share = max(0, min(lh, it.y + it.h) - max(0, it.y)) / max(1, it.h)
+            it.vis *= 1.0 if share >= 0.999 else (0.5 if share >= 0.5 else 0.0)
+            it.x += 60
+            it.y += 140
+            c.items.append(it)
+        return c
+
     def captions(self, t: float) -> Canvas:
         from PIL import Image
 
@@ -791,6 +848,7 @@ def make(args: argparse.Namespace) -> int:
         "tabs": scenes.tabs_frame,
         "play": scenes.play,
         "captions": scenes.captions,
+        "scroll": scenes.scroll,
     }[args.scene]
     n = round(duration * FPS)
     events = [{"t": T0, "ev": "start", "pid": 0}]
@@ -861,10 +919,12 @@ class Stint:
     covered: bool = False
     gap_start: float | None = None
     rect: tuple[int, int, int, int] | None = None
+    moved_at: float = -math.inf
 
 
 @dataclass
 class Stats:
+    follow: dict[str, list[int]] = field(default_factory=dict)  # pha -> [đúng chỗ, số lần xét]
     stale_runs: list[tuple[float, float, str, str]] = field(default_factory=list)
     latency: list[tuple[str, float, str]] = field(default_factory=list)
     never: list[tuple[str, float, str]] = field(default_factory=list)
@@ -1083,6 +1143,12 @@ class GameSim:
             if s is None:
                 s = self.stints[tr.key] = Stint(t)
             rid = covered_by(tr)
+            if prev is not None and not still:
+                s.moved_at = t
+            if s.covered and t - s.moved_at <= FOLLOW_S:
+                ok = st.follow.setdefault(phase(t), [0, 0])
+                ok[0] += rid is not None
+                ok[1] += 1
             if rid is not None:
                 if not s.covered:
                     s.covered = True
@@ -1203,6 +1269,7 @@ class GameSim:
             "mất hẳn khi chữ còn": [
                 f"{b[1]:.2f} s ({b[0]}) {b[2]:.2f} s: {b[3][:40]!r}" for b in st.lost
             ],
+            "bám theo chữ di chuyển": {ph: f"{a}/{n}" for ph, (a, n) in st.follow.items()},
             "độ trễ có bản dịch": dist([d for _, d, _ in st.latency]),
             "không có bản dịch (>= 2 s)": [
                 f"{d:.2f} s ({ph}): {s[:40]!r}" for ph, d, s in st.never

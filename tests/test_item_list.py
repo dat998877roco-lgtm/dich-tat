@@ -203,3 +203,32 @@ def test_rows_with_a_wide_gap_between_name_and_value():
         lines.append(OcrLine(value, Rect(x, y, round(text_units(value) * 20), 22), 0.99, "en"))
     blocks = group_lines(lines, lang="en", ink=lambda ln: (240, 240, 240))
     assert [b.text for b in blocks] == [f"{a} {b}" for a, b in rows]
+
+
+def _centred(texts: list[str], step: float) -> list[str]:
+    widths = [round(text_units(t) * SIZE) for t in texts]
+    lines = [
+        OcrLine(t, Rect(300 + (max(widths) - w) // 2, round(200 + i * step * SIZE), w, SIZE))
+        for i, (t, w) in enumerate(zip(texts, widths, strict=True))
+    ]
+    return [b.text for b in group_lines(lines, ink=lambda ln: (255, 255, 255))]  # noqa: ARG005
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        ["Resume", "Settings", "Main Menu"],
+        ["START", "OPTIONS", "EXIT"],
+        ["Items", "Skills"],
+        ["つづきから", "オプション", "終了"],
+        ["저장", "불러오기", "종료"],
+        ["开始游戏", "选项", "退出游戏"],
+    ],
+)
+def test_centred_menu_of_known_words_is_split(items):
+    assert _centred(items, 1.5) == items
+
+
+@pytest.mark.parametrize("label", [["New", "Game"], ["Item", "Shop"], ["Event", "Quests"]])
+def test_tight_centred_label_stays_whole(label):
+    assert _centred(label, 1.2) == [" ".join(label)]

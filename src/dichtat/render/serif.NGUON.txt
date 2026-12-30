@@ -1,0 +1,39 @@
+serif.onnx là mạng tự luyện cho Dịch Tất (7.425 tham số), không lấy từ mạng có sẵn nào.
+
+Dữ liệu luyện: ảnh chữ Anh, Nhật, Hàn, Trung tự dựng (cỡ 14-44 px, nền trơn và nền loang màu, có và
+không có viền, bóng) bằng 223 phông trong kho google/fonts. Các phông đó theo giấy phép SIL Open Font
+License 1.1, Apache 2.0 hoặc Ubuntu Font Licence; tệp này không chứa phông hay một phần của phông.
+
+Ý tưởng vẽ bản dịch theo kiểu phông của chữ trong game: NKC_Galgame_Translator (MIT). Mã viết riêng.
+
+Phông có chân (84):
+AbrilFatface, Alegreya, Amiri, Arvo, BIZUDMincho, BIZUDPMincho, Besley, Bitter, BodoniModa,
+CactusClassicalSerif, Cardo, Castoro, Caudex, Cinzel, CinzelDecorative, Cormorant, CreteRound,
+CrimsonPro, DMSerifDisplay, DMSerifText, Domine, EBGaramond, Eczar, FrankRuhlLibre, Fraunces,
+Gelasio, GowunBatang, Gupter, Hahmlet, HinaMincho, IbarraRealNova, InstrumentSerif, JosefinSlab,
+Judson, KaiseiDecol, KaiseiHarunoUmi, KaiseiOpti, KaiseiOpti, KaiseiTokumin, Kreon,
+LibreBaskerville, LibreCaslonText, Literata, Lora, Lusitana, Marcellus, Merriweather,
+NanumMyeongjo, Neuton, Newsreader, NoticiaText, NotoSerif, NotoSerifDisplay, NotoSerifHK,
+NotoSerifJP, NotoSerifKR, NotoSerifSC, NotoSerifTC, Petrona, Playfair, PlayfairDisplay, Prata,
+Pridi, Quattrocento, RobotoSerif, Rokkitt, Rufina, STIXTwoText, SawarabiMincho, ShipporiMincho,
+SongMyung, SortsMillGoudy, SourceSerif4, Spectral, Taviraj, Tinos, Trirong, Unna, Volkhov,
+Vollkorn, ZenAntique, ZenAntiqueSoft, ZenOldMincho, ZillaSlab
+
+Phông không chân, viết tay, điểm ảnh (139):
+Anton, Archivo, ArchivoNarrow, Asap, Audiowide, BIZUDGothic, BIZUDPGothic, Baloo2, Bangers,
+Barlow, BarlowCondensed, BebasNeue, BlackHanSans, BlackOpsOne, Bungee, Cabin, Catamaran, Caveat,
+ChakraPetch, Chivo, ChocolateClassicalSans, Comfortaa, ComicNeue, CuteFont, DMSans, DancingScript,
+DelaGothicOne, DoHyeon, Dosis, DotGothic16, EastSeaDokdo, Electrolize, EncodeSans, Exo, FiraCode,
+FiraSans, FjallaOne, Fredoka, Gaegu, GothicA1, GowunDodum, Gugi, HachiMaruPop, Heebo, HiMelody,
+Hind, IBMPlexSansJP, IBMPlexSansKR, Inconsolata, IndieFlower, Inter, Jersey10, JetBrainsMono,
+JosefinSans, Jost, Jua, Kalam, Kanit, Karla, KleeOne, Kosugi, KosugiMaru, LINESeedJP, Lato,
+Lexend, LiuJianMaoCao, Lobster, LongCang, LuckiestGuy, MPLUS1, MPLUS1p, MPLUS2, MPLUSRounded1c,
+MaShanZheng, Manrope, MavenPro, Michroma, Montserrat, Mulish, Murecho, NanumGothic,
+NanumPenScript, NotoSans, NotoSansHK, NotoSansJP, NotoSansKR, NotoSansSC, NotoSansTC, Nunito,
+OpenSans, Orbitron, Outfit, Overpass, Oxygen, Pacifico, PathwayGothicOne, PatrickHand,
+PixelifySans, Play, PoorStory, Poppins, PottaOne, PressStart2P, Prompt, PublicSans, Questrial,
+Quicksand, Rajdhani, Raleway, ReggaeOne, Roboto, RobotoMono, RocknRollOne, Rubik, RussoOne, Saira,
+SairaCondensed, Sarabun, SawarabiGothic, Silkscreen, Sora, SourceCodePro, SourceSans3, Stick,
+TitilliumWeb, TrainOne, Ubuntu, VT323, VarelaRound, WDXLLubrifontSC, WorkSans, Yantramanav,
+YuseiMagic, ZCOOLKuaiLe, ZCOOLQingKeHuangYou, ZenKakuGothicAntique, ZenKakuGothicNew,
+ZenMaruGothic, ZhiMangXing

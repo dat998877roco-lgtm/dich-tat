@@ -90,6 +90,16 @@ class InlineIcon:
 
 
 @dataclass(frozen=True, slots=True)
+class Tilt:
+    """Chữ nghiêng: góc (độ, dương là cuối dòng thấp hơn đầu dòng) và cỡ thật của khung chữ. Tâm
+    khung là tâm của `rect` đi kèm (core/tilt.py)."""
+
+    angle: float
+    w: float
+    h: float
+
+
+@dataclass(frozen=True, slots=True)
 class OcrLine:
     """Một dòng chữ do OCR engine trả về."""
 
@@ -97,6 +107,7 @@ class OcrLine:
     rect: Rect
     confidence: float = 1.0
     lang: str | None = None
+    tilt: Tilt | None = None  # None: chữ nằm ngang, hoặc bộ đọc không cho biết
     # Khung các hình phím, biểu tượng nằm trong dòng, theo thứ tự ký tự ICON trong `text`
     # (core/inline_icons.py).
     icons: tuple[Rect, ...] = ()
@@ -110,6 +121,7 @@ class TextBlock:
     rect: Rect
     text: str
     lang: str | None = None
+    tilt: Tilt | None = None
     # Phụ đề hai thứ tiếng: `lines` là cả hai nửa, còn đây là các dòng đem dịch.
     read: tuple[OcrLine, ...] = ()
 
@@ -168,6 +180,8 @@ class TextRegion:
     rows: int = 0
     # Các hình nằm giữa câu, theo thứ tự [K1], [K2] trong chữ (core/inline_icons.py).
     icons: tuple[InlineIcon, ...] = ()
+    # Chữ nghiêng: vẽ bản dịch nghiêng theo. `rect` vẫn là khung ngang ôm trọn khung nghiêng.
+    tilt: Tilt | None = None
 
     @property
     def needs_translation(self) -> bool:

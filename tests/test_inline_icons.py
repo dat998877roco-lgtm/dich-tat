@@ -131,6 +131,8 @@ def test_changed_key_picture_replaces_the_old_one() -> None:
 def test_translation_keeps_every_key() -> None:
     assert split_marks("Nhấn [K1] để mở", 1) == ["Nhấn", 0, "để mở"]
     assert split_marks("[K2]nhấn, rồi [ k1 ]", 2) == [1, "nhấn, rồi", 0]
+    assert split_marks("Nhấn K1 để mở, K2 để đóng", 2) == ["Nhấn", 0, "để mở,", 1, "để đóng"]
+    assert split_marks("Mua AK12 hay K100?", 1) == [0, "Mua AK12 hay K100?"]
     assert split_marks("Nghỉ bên đống lửa", 1) == [0, "Nghỉ bên đống lửa"]
     assert split_marks("Nhấn [K1] hay [K1] hay [K7]", 1) == ["Nhấn", 0, "hay", "hay"]
 
@@ -202,3 +204,26 @@ def test_web_pages_are_not_searched_for_keys() -> None:
     pipeline = ScreenPipeline(_Ocr(), ocr_lang="en", follow_scroll=True)
     pipeline.scan(_frame(), Rect(0, 0, 640, 120))
     assert [r.source_text for r in pipeline.tracker.regions()] == ["Press E to open the map"]
+
+
+def test_weight_and_serif_are_not_measured_beside_a_key(qapp, monkeypatch) -> None:  # noqa: ANN001
+    # Chữ có "[K1]" không so được với ảnh: đo ra "đậm" dù chữ gốc mảnh.
+    from dichtat.app import window_mode
+    from dichtat.core.models import InlineIcon, Translation
+    from tests.test_window_mode import MockTranslator, Scene, make_scanner
+
+    monkeypatch.setattr(window_mode, "bold_score", lambda *_a: 1.0)
+    monkeypatch.setattr(window_mode, "serif_score", lambda *_a: 1.0)
+    scanner, _db = make_scanner(Scene(), MockTranslator())
+    tracker = scanner._tracker
+    boxes = {"Press [K1] to open": Rect(56, 40, 360, 40), "Open the map": Rect(56, 200, 200, 30)}
+    lines = [OcrLine(text, rect) for text, rect in boxes.items()]
+    tracker.update([TextBlock((ln,), ln.rect, ln.text) for ln in lines], [Rect(0, 0, 640, 400)])
+    for region in tracker.regions():
+        tracker.accept(Translation(region.region_id, region.version, "Nhấn [K1] để mở"))
+        if "[K1]" in region.source_text:
+            region.icons = (InlineIcon(Rect(94, 4, 34, 34), np.zeros((34, 34, 4), np.uint8)),)
+    scanner._frame, scanner._origin = np.full((400, 640, 4), 30, np.uint8), Rect(0, 0, 640, 400)
+    views = {bool(v.icons): v for v in scanner.snapshot()}
+    assert views[True].weight is None and views[True].serif is None
+    assert views[False].weight == 1.0 and views[False].serif == 1.0

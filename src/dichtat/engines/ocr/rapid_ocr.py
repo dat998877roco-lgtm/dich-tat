@@ -38,6 +38,7 @@ from typing import Any
 import numpy as np
 
 from dichtat.core.models import OcrLine, Rect
+from dichtat.core.tilt import box_tilt
 from dichtat.engines.ocr.windows_ocr import clean_cjk_spaces
 
 log = logging.getLogger(__name__)
@@ -541,7 +542,9 @@ class RapidOcr:
             if engine in WIDEN_LANGS and text[0] == "一":
                 # Chữ 一 thường nằm ngoài khung gốc: khung phải che cả nó. Chỉ nới bên trái.
                 box = np.array([wide[i][0], box[1], box[2], wide[i][3]])
-            lines.append(OcrLine(text, polygon_rect(box), float(score), code))
+            # Một chữ lẻ thường là vạch xéo của hình nền đọc thành "1", "一": góc của nó vô nghĩa.
+            tilt = box_tilt(box) if sum(c.isalnum() for c in text) > 1 else None
+            lines.append(OcrLine(text, polygon_rect(box), float(score), code, tilt))
         # Thứ tự đọc: trên xuống, trái sang
         lines.sort(key=lambda ln: (ln.rect.y, ln.rect.x))
         return lines
