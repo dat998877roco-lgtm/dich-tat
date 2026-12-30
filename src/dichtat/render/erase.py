@@ -91,12 +91,18 @@ def _fill(img: np.ndarray, holes: np.ndarray) -> np.ndarray:
 
 
 def erased_patch(
-    frame: np.ndarray, rect: Rect, rows: int, inflate: int = 3, avoid: Sequence[Rect] = ()
+    frame: np.ndarray,
+    rect: Rect,
+    rows: int,
+    inflate: int = 3,
+    avoid: Sequence[Rect] = (),
+    icons: Sequence[Rect] = (),
 ) -> np.ndarray | None:
     """Ảnh nền RGB (h, w, 3) uint8 cho `rect` nới `inflate` px với nét chữ đã xoá; None khi không
     làm được (chữ dọc, chữ quá nhỏ, nét phủ gần kín ô).
 
-    rows: số hàng chữ trong khung. avoid: khung các đoạn chữ khác, không lấy màu từ đó."""
+    rows: số hàng chữ trong khung. avoid: khung các đoạn chữ khác, không lấy màu từ đó.
+    icons: khung các hình nằm giữa câu, xoá cả hình."""
     h, w = frame.shape[:2]
     x0, y0 = max(0, rect.x - inflate), max(0, rect.y - inflate)
     x1, y1 = min(w, rect.right + inflate), min(h, rect.bottom + inflate)
@@ -116,6 +122,9 @@ def erased_patch(
     holes = np.zeros(img.shape[:2], bool)
     holes[spot] = ink_mask(img, row_h, box)[spot]
     holes |= avoid_mask(img.shape[:2], ax, ay, avoid)
+    for icon in icons:
+        top, left = max(0, icon.y - 1 - ay), max(0, icon.x - 1 - ax)
+        holes[top : icon.bottom + 1 - ay, left : icon.right + 1 - ax] = True
     if 1.0 - holes[spot].mean() < _MIN_KEPT:
         return None
     inside = np.zeros(img.shape[:2], bool)

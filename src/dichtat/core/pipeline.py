@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 import numpy as np
@@ -23,6 +23,7 @@ import numpy as np
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
 from dichtat.core.grouping import group_lines, line_ink
+from dichtat.core.inline_icons import join_icons, keep_icons, number_icons
 from dichtat.core.models import (
     OcrLine,
     Rect,
@@ -140,6 +141,7 @@ PENDING_PAD = 8  # nới khung vùng chữ chờ xác nhận khi đọc lại
 # Bản dịch của vùng vừa bị kiểm tra nhanh xoá được nhớ chừng này giây: dòng phụ đề vừa nhảy lên
 # làm ảnh chỗ cũ đổi, vùng bị xoá ngay trước lần quét nhận ra phụ đề chạy chữ.
 RECENT_GONE_S = 1.0
+PIECES_KEPT = 64  # số mẩu chữ cạnh hình phím nhớ lại
 
 
 SCROLL_MARGIN = 40  # điểm ảnh: nới dải mới lộ ra sau khi cuộn để đọc trọn dòng vắt qua mép
@@ -262,6 +264,7 @@ class ScreenPipeline:
         # Phụ đề chạy chữ (video có phụ đề tự tạo): cả hộp là một vùng, dịch theo câu.
         self.rolling = RollingCaptions()
         self._rolling_id: int | None = None
+        self._pieces: dict[tuple, list[OcrLine]] = {}  # chữ cạnh các hình phím đã đọc
         self._recent_gone: list[tuple[float, Rect, str]] = []  # (lúc xoá, khung, bản dịch)
 
     def reset(self) -> list[int]:
@@ -642,10 +645,14 @@ class ScreenPipeline:
             crop = frame[area.y : area.bottom, area.x : area.right]
             if crop.size == 0:
                 continue
-            for line in self._ocr.recognize(crop, self._ocr_lang):
+            found = self._ocr.recognize(crop, self._ocr_lang)
+            if not self.follow_scroll and self.subtitles is None:
+                found = join_icons(found, crop, self._read_piece)
+            for line in found:
                 # Toạ độ OCR tính theo ảnh cắt -> đổi sang toạ độ màn hình.
-                screen_rect = line.rect.offset(origin.x + area.x, origin.y + area.y)
-                lines.append(OcrLine(line.text, screen_rect, line.confidence, line.lang))
+                dx, dy = origin.x + area.x, origin.y + area.y
+                icons = tuple(icon.offset(dx, dy) for icon in line.icons)
+                lines.append(replace(line, rect=line.rect.offset(dx, dy), icons=icons))
         t2 = time.perf_counter()
 
         screen = [a.offset(origin.x, origin.y) for a in areas]
@@ -660,6 +667,8 @@ class ScreenPipeline:
         inks: dict[int, tuple[int, int, int] | None] = {}
 
         def ink(ln: OcrLine) -> tuple[int, int, int] | None:  # mỗi dòng đo màu một lần
+            if ln.icons:  # màu của hình lẫn vào màu chữ
+                return None
             if id(ln) not in inks:
                 inks[id(ln)] = line_ink(frame, ln.rect.offset(-origin.x, -origin.y))
             return inks[id(ln)]
@@ -671,6 +680,7 @@ class ScreenPipeline:
             leading=self._leading,
             ink=ink,
         )
+        blocks = [number_icons(b) for b in blocks]
         if hidden:
             blocks = self._keep_visible(blocks, origin, hidden)
         screen_areas = [a.offset(origin.x, origin.y) for a in areas]
@@ -678,6 +688,8 @@ class ScreenPipeline:
         update = self.tracker.update(
             blocks, scanned_areas=screen_areas, presence=presence, doubtful=self._take_doubt()
         )
+        for region in self.tracker.regions():
+            keep_icons(region, blocks, frame, origin)
         segments = rolled + self._after_update(update, frame, origin)
         t3 = time.perf_counter()
         return ScanResult(
@@ -686,6 +698,15 @@ class ScreenPipeline:
             areas,
             {"diff": (t1 - t0) * 1000, "ocr": (t2 - t1) * 1000, "track": (t3 - t2) * 1000},
         )
+
+    def _read_piece(self, crop: np.ndarray) -> list[OcrLine]:
+        """Đọc mẩu chữ cạnh một hình phím. Màn hình đứng yên thì mẩu y như lần trước: dùng lại."""
+        key = (crop.shape, hash(crop.tobytes()))
+        if key not in self._pieces:
+            while len(self._pieces) >= PIECES_KEPT:
+                self._pieces.pop(next(iter(self._pieces)))
+            self._pieces[key] = self._ocr.recognize(crop, self._ocr_lang)
+        return self._pieces[key]
 
     def _follow_captions(
         self, lines: list[OcrLine], areas: Sequence[Rect]

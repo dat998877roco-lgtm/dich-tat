@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+import numpy as np
+
 
 @dataclass(frozen=True, slots=True)
 class Rect:
@@ -79,6 +81,14 @@ class ContentKind(StrEnum):
     UNKNOWN = "unknown"
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class InlineIcon:
+    """Hình phím nằm giữa câu: `place` tính từ góc trên trái vùng chữ, `picture` RGBA."""
+
+    place: Rect
+    picture: np.ndarray
+
+
 @dataclass(frozen=True, slots=True)
 class OcrLine:
     """Một dòng chữ do OCR engine trả về."""
@@ -87,6 +97,9 @@ class OcrLine:
     rect: Rect
     confidence: float = 1.0
     lang: str | None = None
+    # Khung các hình phím, biểu tượng nằm trong dòng, theo thứ tự ký tự ICON trong `text`
+    # (core/inline_icons.py).
+    icons: tuple[Rect, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +166,8 @@ class TextRegion:
     align: str | None = None
     # Số hàng chữ gốc (0: chưa biết hoặc chữ dọc). Nhãn một hàng thì đo được cỡ chữ gốc.
     rows: int = 0
+    # Các hình nằm giữa câu, theo thứ tự [K1], [K2] trong chữ (core/inline_icons.py).
+    icons: tuple[InlineIcon, ...] = ()
 
     @property
     def needs_translation(self) -> bool:

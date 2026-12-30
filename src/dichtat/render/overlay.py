@@ -22,6 +22,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
 from dichtat.core.alignment import CENTER, LEFT, RIGHT
+from dichtat.render.icon_text import draw_icons
 from dichtat.render.style import needs_outline
 from dichtat.render.text_style import (
     DEFAULT_FONT,
@@ -58,6 +59,8 @@ class OverlayItem:
     src_px: float | None = None  # cỡ chữ gốc của nhãn một dòng (render/style.py); None: chưa đo
     insets: tuple[float, float] | None = None  # nét chữ gốc cách mép trái, mép phải khung
     align: str | None = None  # căn như chữ gốc: "left", "center", "right"; None: chưa biết
+    # Hình phím vẽ vào các chỗ chừa sẵn trong `text`, theo thứ tự (place_icons)
+    icons: tuple[np.ndarray, ...] = field(default=(), compare=False, repr=False)
 
 
 def text_item(item: OverlayItem) -> OverlayItem:
@@ -281,7 +284,7 @@ def _elide_wrapped(font: QFont, text: str, width: float, height: float) -> str:
 
     if fits(text):
         return text
-    words = text.split()
+    words = text.split(" ")  # chỗ chừa cho hình phím là dấu cách không ngắt, giữ nguyên
     while words:
         candidate = " ".join(words) + "…"
         if fits(candidate):
@@ -411,7 +414,10 @@ def _layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) ->
     # Khung item đã nới PAD quanh khung OCR (overlay_items), nên dùng trọn khung, không chừa
     # PADDING như chế độ song ngữ: nét chữ dịch vẫn nằm trong khung che.
     inner = QRectF(box)
-    single = fit_single_line(base, text, inner.width(), inner.height(), max_px)
+    # Đo theo nét chữ thì không thấy chỗ chừa cho hình phím: có hình thì đo theo dòng.
+    single = (
+        None if item.icons else fit_single_line(base, text, inner.width(), inner.height(), max_px)
+    )
     wrap_font, needed = fit_font(
         base, text, item.w + 2 * PADDING, item.h + 2 * PADDING, max_px, REPLACE_MIN_PX
     )
@@ -548,6 +554,7 @@ class OverlayWindow(QWidget):
                 fg = QColor(255, 255, 255)
                 px = max(1.0, font.pixelSize() / 14)
                 draw_text(painter, inner, item_flags, text, fg, outline_color_for(fg), px)
+                draw_icons(painter, item.icons, text, font, inner, item_flags)
                 continue
             bg = QColor(*item.bg)
             # Che chữ gốc: nền che kín. Nền hơi trong (độ đậm 92% trước đây) để lộ bóng chữ gốc
@@ -562,7 +569,9 @@ class OverlayWindow(QWidget):
                 edge = outline_color_for(fg) if self._edged[idx] else None
                 px = max(1.0, font.pixelSize() / 16) if edge is not None else 0.0
                 draw_text(painter, inner, item_flags, text, fg, edge, px)
+                draw_icons(painter, item.icons, text, font, inner, item_flags)
                 continue
             painter.fillRect(box, bg)
             draw_text(painter, inner, item_flags, text, QColor(*item.fg))
+            draw_icons(painter, item.icons, text, font, inner, item_flags)
         painter.end()

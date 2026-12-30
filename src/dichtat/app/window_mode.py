@@ -589,6 +589,8 @@ class RegionView:
     text_rect: Rect | None = None
     align: str | None = None  # căn chữ như chữ gốc (core/alignment.py)
     ink: SourceInk | None = None  # cỡ chữ và mép chữ gốc của nhãn một dòng; None: không đo
+    # ảnh RGBA các hình phím [K1], [K2] trong `text`
+    icons: tuple[np.ndarray, ...] = field(default=(), compare=False)
 
 
 SAME_TEXT_OVERLAP = 0.3  # phần chung so với khung nhỏ hơn
@@ -885,7 +887,7 @@ class WindowScanner(QObject):
         taken: list[Rect] = []  # các khung đã nới ra chỗ trống
         for (r, text), rect in zip(shown, rects, strict=True):
             pad = cover_pad(rect.h)
-            key = (r.version, rect, origin)
+            key = (r.version, rect, origin, r.icons)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
                 bg, fg, patch, room, ink, free, kept = cached[1]
@@ -907,14 +909,24 @@ class WindowScanner(QObject):
                         for o in regions
                         if o is not r and overlap(o.rect, rect) < SAME_TEXT_OVERLAP
                     ]
-                    patch = erased_patch(frame, local, r.rows, pad, others)
+                    places = [
+                        i.place.offset(r.rect.x - origin.x, r.rect.y - origin.y) for i in r.icons
+                    ]
+                    patch = erased_patch(frame, local, r.rows, pad, others, places)
                     if patch is None:
                         patch = background_patch(frame, local, inflate=pad, avoid=others)
                 under = patch if fill is None else None
-                fg = text_color(frame, local, bg, under, pad)
+                seen = frame
+                if r.icons and fill is None:  # đo màu, cỡ chữ mà không lẫn hình phím
+                    seen = frame.copy()
+                    for spot in places:
+                        seen[max(0, spot.y) : spot.bottom, max(0, spot.x) : spot.right, :3] = bg[
+                            ::-1
+                        ]
+                fg = text_color(seen, local, bg, under, pad)
                 # Trong bong bóng thoại chữ dịch được to hết chỗ; nhãn game thì theo cỡ chữ gốc.
                 single = r.rows == 1 and not self._comic_on
-                ink = source_ink(frame, local, r.source_text) if single else None
+                ink = source_ink(seen, local, r.source_text) if single else None
                 free = spare_room(frame, local, pad) if single and self.use_spare_room else (0, 0)
                 kept = None
             # Truyện tranh: lời thoại căn giữa bong bóng, trừ khi thấy rõ chữ gốc căn kiểu khác.
@@ -929,7 +941,10 @@ class WindowScanner(QObject):
                     taken.append(w)
                     room = Rect(w.x - pad, w.y - pad, w.w + 2 * pad, w.h + 2 * pad)
                     align = wide[1]
-            out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink))
+            pictures = tuple(i.picture for i in r.icons)
+            out.append(
+                RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink, pictures)
+            )
         self._looks = keep
         return drop_overlapping(out)
 

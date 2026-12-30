@@ -123,6 +123,7 @@ def merge_row_fragments(
                 prev_line.rect.union(cur),
                 confidence=min(prev_line.confidence, line.confidence),
                 lang=prev_line.lang or line.lang,
+                icons=(*prev_line.icons, *line.icons),
             )
             spread[target] = spread[target] or apart
     if wide is not None:

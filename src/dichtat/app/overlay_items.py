@@ -8,6 +8,7 @@ import numpy as np
 
 from dichtat.app.ocr_worker import OcrResult
 from dichtat.core.models import Rect
+from dichtat.render.icon_text import place_icons
 from dichtat.render.overlay import OverlayItem
 from dichtat.render.screens import ScreenMap
 
@@ -82,6 +83,7 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
             tx1, ty1 = screen.to_logical(room.right, room.bottom)
             text_box = (tx0 - screen.logical.x, ty0 - screen.logical.y, tx1 - tx0, ty1 - ty0)
             more = (x0 - extra - tx0, tx1 - x1 - extra)
+        text, icons = place_icons(r.text, getattr(r, "icons", ()))
         ink = getattr(r, "ink", None)  # chữ gốc đo bằng pixel vật lý, đổi sang đơn vị logic
         scale = (y1 - y0) / max(1, r.rect.h + 2 * grow)
         items.append(
@@ -90,7 +92,8 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
                 y=y0 - screen.logical.y - extra,
                 w=(x1 - x0) + 2 * extra,
                 h=(y1 - y0) + 2 * extra,
-                text=r.text,
+                text=text,
+                icons=icons,
                 bg=r.bg,
                 fg=r.fg,
                 bg_image=getattr(r, "bg_patch", None),
