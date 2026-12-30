@@ -5,6 +5,10 @@ còn RapidOCR chỉ cần `pip install rapidocr onnxruntime`.
 
 - Nhật, Trung giản thể, Trung phồn thể, Anh: mô hình PP-OCRv6 small, có sẵn trong gói pip
   rapidocr 3.10 (không tải gì thêm).
+- Nhật kiểu game: OverOCR-JA-PP-OCRv6 (Hon-Lu, Apache-2.0, PP-OCRv6 small học thêm chữ game và
+  giao diện tiếng Nhật), 21 MB, app tải về lần đầu cần; chưa có thì dùng mô hình sẵn trong gói.
+  Đo 31/12 trên cảnh dựng, đọc cả khung: đúng cả dòng 717 -> 770 trên 811, lẫn số và tiếng Anh
+  212 -> 233 trên 241, thời gian như cũ. Chỗ kém hơn: câu dài có lúc sót một chữ kana.
 - Hàn: PaddleOCR chưa có PP-OCRv6 tiếng Hàn, dùng korean-ppocrv6-small-rec (Beeam9, Apache-2.0,
   PP-OCRv6 small học thêm tiếng Hàn; dữ liệu học từ AI Hub và Wikipedia), 18 MB, app tải về lần
   đầu cần. Trong lúc tải hoặc khi tải hỏng dùng korean_PP-OCRv5_rec_mobile do RapidOCR tự tải.
@@ -51,6 +55,8 @@ _REC_MODELS: dict[str, tuple[str, str, str]] = {
     "ko": ("korean", "PP-OCRv5", "mobile"),
 }
 SUPPORTED_LANGS = tuple(_REC_MODELS)
+# Tiếng có model tải thêm đọc tốt hơn mô hình thường (_EXTRA_FILES)
+_BETTER = {"ko": "ko-v6", "ja": "ja-game"}
 # Ngôn ngữ mà mô hình có sẵn trong gói pip, không phải tải
 BUNDLED_LANGS = ("ja", "zh", "zh-tw", "en")
 # Kích thước ảnh đưa vào bước tìm chữ. Mặc định của RapidOCR phóng ảnh nhỏ lên cạnh ngắn
@@ -83,6 +89,22 @@ KO_V6_FILES = {
 }
 KO_V6_DIR = "korean-ppocrv6-small-rec"
 KO_V6_KEYS = "keys.txt"  # bảng chữ RapidOCR cần, rút ra từ inference.yml lúc cài
+
+# Model chữ Nhật trong game và giao diện (github.com/Hon-Lu/OverOCR), bản v1.0.1.
+JA_GAME_COMMIT = "d0d7c97943fff80cd538af6d6cba7bf2b2e7728c"
+JA_GAME_URL = "https://huggingface.co/hon-lu/OverOCR-JA-PP-OCRv6/resolve/{commit}/{name}"
+JA_GAME_FILES = {
+    "rec.onnx": "20db6454ef6d89638cf0f8bf581469544e61a0ea9853714b596a88983d217427",
+    "dict.txt": "4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b",
+}
+JA_GAME_DIR = "overocr-ja-ppocrv6"
+
+# Model tải thêm: tên phiên đọc -> (ngôn ngữ, tệp model, bảng chữ)
+_EXTRA_FILES = {
+    "ko-hw": ("ko", "rec_korean_hw.onnx", "ppocrv5_korean_dict.txt"),
+    "ko-v6": ("ko", "model.onnx", KO_V6_KEYS),
+    "ja-game": ("ja", "rec.onnx", "dict.txt"),
+}
 _CHUNK = 1 << 16
 
 
@@ -106,6 +128,14 @@ def ko_v6_dir() -> Path:
 
 def ko_v6_ready(folder: Path) -> bool:
     return all((folder / name).is_file() for name in (*KO_V6_FILES, KO_V6_KEYS))
+
+
+def ja_game_dir() -> Path:
+    return _model_dir(JA_GAME_DIR)
+
+
+def ja_game_ready(folder: Path) -> bool:
+    return all((folder / name).is_file() for name in JA_GAME_FILES)
 
 
 def _sha256(path: Path) -> str:
@@ -160,6 +190,12 @@ def install_ko_v6(target: Path, fetch: Callable[[str, Path], None] = _download) 
     """Tải model chữ Hàn PP-OCRv6 và rút bảng chữ của nó ra tệp riêng cho RapidOCR."""
     url = KO_V6_URL.format(commit=KO_V6_COMMIT, name="{name}")
     _install(target, KO_V6_FILES, url, "model chữ Hàn PP-OCRv6", fetch, _write_v6_keys)
+
+
+def install_ja_game(target: Path, fetch: Callable[[str, Path], None] = _download) -> None:
+    """Tải model chữ Nhật trong game."""
+    url = JA_GAME_URL.format(commit=JA_GAME_COMMIT, name="{name}")
+    _install(target, JA_GAME_FILES, url, "model chữ Nhật trong game", fetch)
 
 
 def _write_v6_keys(folder: Path) -> None:
@@ -247,7 +283,7 @@ def polygon_rect(box: Any) -> Rect:
 # dòng trước khi đọc. Chỉ cho tiếng Nhật, Trung: tiếng Anh, Hàn không mất chữ kiểu này.
 END_MARGIN = 0.35
 YI_MARGIN = 0.6  # dòng đọc ra bắt đầu bằng 一: khung che bản gốc nới chừng này cho kín cả chữ
-WIDEN_LANGS = frozenset({"ja", "zh", "zh-tw"})
+WIDEN_LANGS = frozenset({"ja", "ja-game", "zh", "zh-tw"})
 
 
 def widen_ends(boxes: Any, width: int, margin: float = END_MARGIN) -> np.ndarray:
@@ -377,6 +413,7 @@ class RapidOcr:
         hw_dir: Path | None = None,
         v6_dir: Path | None = None,
         fetch: Callable[[str, Path], None] | None = None,
+        ja_dir: Path | None = None,
     ) -> None:
         if not is_available():
             raise RuntimeError(
@@ -400,13 +437,21 @@ class RapidOcr:
             ko_v6_ready,
             lambda folder: install_ko_v6(folder, get),
         )
+        self._ja_game = _ExtraModel(
+            "model chữ Nhật trong game",
+            lambda: ja_dir or ja_game_dir(),
+            ja_game_ready,
+            lambda folder: install_ja_game(folder, get),
+        )
+        self._extras = {"ko-hw": self._hw, "ko-v6": self._v6, "ja-game": self._ja_game}
         # Tạo sớm để báo lỗi (thiếu mô hình) ngay khi mở.
-        if self._default_lang == "ko" and self._v6.installed():
+        better = _BETTER.get(self._default_lang)
+        if better is not None and self._extras[better].installed():
             try:
-                self._engine("ko-v6")
+                self._engine(better)
                 return
             except RuntimeError as e:
-                self._v6.broken(e)
+                self._extras[better].broken(e)
         self._engine(self._default_lang)
 
     @staticmethod
@@ -425,8 +470,9 @@ class RapidOcr:
                 return eng
             from rapidocr import LangDet, LangRec, ModelType, OCRVersion, RapidOCR
 
-            extra = {"ko-hw": self._hw, "ko-v6": self._v6}.get(lang)
-            rec_lang, rec_version, rec_type = _REC_MODELS["ko" if extra else lang]
+            extra = self._extras.get(lang)
+            base = _EXTRA_FILES[lang][0] if extra else lang
+            rec_lang, rec_version, rec_type = _REC_MODELS[base]
             params = {
                 "Global.log_level": "warning",
                 "Global.use_cls": False,  # chữ game nằm ngang: bỏ bước xoay ảnh cho nhanh
@@ -440,11 +486,7 @@ class RapidOcr:
             }
             if extra is not None:
                 folder = extra.folder()
-                model, keys = (
-                    ("rec_korean_hw.onnx", "ppocrv5_korean_dict.txt")
-                    if lang == "ko-hw"
-                    else ("model.onnx", KO_V6_KEYS)
-                )
+                _, model, keys = _EXTRA_FILES[lang]
                 params["Rec.model_path"] = str(folder / model)
                 params["Rec.rec_keys_path"] = str(folder / keys)
             try:
@@ -459,14 +501,13 @@ class RapidOcr:
             self._engines[lang] = eng
             return eng
 
-    def _read_extra(
-        self, extra: _ExtraModel, engine: str, image: np.ndarray
-    ) -> list[OcrLine] | None:
-        """Đọc chữ Hàn bằng model tải thêm. None khi chưa có, hoặc hỏng: cả phiên bỏ model đó."""
+    def _read_extra(self, engine: str, image: np.ndarray) -> list[OcrLine] | None:
+        """Đọc bằng model tải thêm. None khi chưa có, hoặc hỏng: cả phiên bỏ model đó."""
+        extra = self._extras[engine]
         if not extra.available():
             return None
         try:
-            return self._read(image, engine, "ko")
+            return self._read(image, engine, _EXTRA_FILES[engine][0])
         except Exception as e:  # noqa: BLE001 - RapidOCR nạp tệp model lúc đọc, lỗi đủ loại
             extra.broken(e)
             return None
@@ -476,15 +517,15 @@ class RapidOcr:
         có (chữ in nhỏ kiểu game thì model này kém hơn, nên chỉ dùng ở đây)."""
         code = self._check_lang(lang) if lang else self._default_lang
         if code == "ko":
-            lines = self._read_extra(self._hw, "ko-hw", image)
+            lines = self._read_extra("ko-hw", image)
             if lines is not None:
                 return lines
         return self.recognize(image, code)
 
     def recognize(self, image: np.ndarray, lang: str | None = None) -> list[OcrLine]:
         code = self._check_lang(lang) if lang else self._default_lang
-        if code == "ko":
-            lines = self._read_extra(self._v6, "ko-v6", image)
+        if code in _BETTER:
+            lines = self._read_extra(_BETTER[code], image)
             if lines is not None:
                 return lines
         return self._read(image, code, code)
@@ -503,7 +544,9 @@ class RapidOcr:
         return sorted(crops, key=lambda c: c.shape[0] * c.shape[1], reverse=True)[:limit]
 
     def read_crops(self, crops: list[np.ndarray]) -> list[tuple[str, float]]:
-        """Đọc các dòng đã cắt: (chữ, độ chắc) theo đúng thứ tự, kể cả dòng đọc không chắc."""
+        """Đọc các dòng đã cắt: (chữ, độ chắc) theo đúng thứ tự, kể cả dòng đọc không chắc. Dùng
+        để nhận ra tiếng trên màn hình (spotter.py): các ngưỡng ở đó đo bằng mô hình thường, nên
+        tiếng Nhật vẫn đọc bằng mô hình thường."""
         if not crops:
             return []
         code = self._default_lang
