@@ -397,4 +397,82 @@ lưu và thoát | save and quit; save and exit; save & quit; save & exit | セ�
 về menu | return to menu; back to menu; return to main menu; back to main menu | メニューに戻る; メニューへ戻る; メインメニューに戻る | 메뉴로 돌아가기; 메인 메뉴로 | 返回菜单; 返回主菜单; 返回主選單; 返回選單
 chơi lại nhiệm vụ | restart mission | ミッションをやり直す | 임무 재시작 | 重新开始任务; 重新開始任務
 gửi | submit | - | 제출 | 提交
+# vòng 79: chiến đấu, túi đồ, nhiệm vụ, phòng chơi
+đánh nhẹ | light attack | 弱攻撃 | 약공격; 약 공격 | 轻攻击; 輕攻擊
+đánh mạnh | heavy attack; strong attack | 強攻撃 | 강공격; 강 공격 | 重攻击; 重攻擊
+đòn tụ lực | charge attack; charged attack | 溜め攻撃; ため攻撃 | 차지 공격; 차징 공격 | 蓄力攻击; 蓄力攻擊
+đánh tầm xa | ranged attack | 遠距離攻撃 | 원거리 공격 | 远程攻击; 遠程攻擊
+đánh cận chiến | melee attack | 近接攻撃 | 근접 공격 | 近战攻击; 近戰攻擊
+vũ khí cận chiến | melee weapon; melee weapons | 近接武器 | 근접 무기 | 近战武器; 近戰武器
+vũ khí tầm xa | ranged weapon; ranged weapons | 遠距離武器; 遠隔武器 | 원거리 무기 | 远程武器; 遠程武器
+vũ khí chính | primary weapon; main weapon | メイン武器; メインウェポン | 주무기; 주 무기 | 主武器
+vũ khí phụ | secondary weapon; sub weapon | サブ武器; サブウェポン | 보조무기; 보조 무기 | 副武器
+cất vũ khí | sheathe weapon; holster weapon | 武器をしまう; 納刀 | 무기 넣기 | 收起武器
+đổi vũ khí | switch weapon; swap weapon; change weapon; switch weapons | 武器切替; 武器切り替え; 武器変更 | 무기 교체; 무기 변경 | 切换武器; 切換武器; 更换武器
+nạp đạn | reload weapon | リロード | 재장전 | 换弹; 換彈
+hết đạn | out of ammo; no ammo | 弾切れ | 탄약 부족 | 弹药耗尽; 彈藥耗盡
+bắn trúng đầu | headshot | ヘッドショット | 헤드샷 | 爆头; 爆頭
+chuỗi hạ gục | kill streak; killstreak | キルストリーク; 連続キル | 연속 처치; 연속 킬 | 连杀; 連殺; 连续击杀; 連續擊殺
+hỗ trợ hạ gục | - | - | - | 助攻
+hạ gục kép | double kill | ダブルキル | 더블 킬; 더블킬 | 双杀; 雙殺
+chí mạng | critical strike | - | 크리티컬 히트 | -
+tỉ lệ né | evasion rate; dodge chance; dodge rate | - | - | -
+tỉ lệ chính xác | hit rate; accuracy rate | - | 적중률 | -
+né tránh | evasion | - | - | -
+tốc độ di chuyển | - | - | 이동속도 | -
+tốc độ đánh | - | - | 공격속도 | -
+sát thương chí mạng | - | - | 크리티컬 데미지 | 爆伤
+tỉ lệ chí mạng | critical hit rate; critical hit chance | - | 치명타율 | -
+sát thương theo thời gian | damage over time | 継続ダメージ; 持続ダメージ | 지속 피해; 지속 데미지 | 持续伤害; 持續傷害
+sát thương diện rộng | area damage; splash damage | 範囲ダメージ | 범위 피해; 광역 피해 | 范围伤害; 範圍傷害
+phạm vi tác dụng | area of effect; effect radius | 効果範囲 | 효과 범위 | 作用范围; 作用範圍
+khống chế | crowd control | - | 군중 제어 | 控制效果; 群体控制
+hiệu ứng trạng thái | status effect; status effects | 状態変化 | 상태 효과 | 状态效果; 狀態效果
+trạng thái bất lợi | status ailment; status ailments; debuff | - | - | 減益
+hồi chiêu | cooldown time | - | 쿨다운 | -
+hồi mana | mana regen; mana regeneration | mp回復; mp自動回復 | 마나 재생; 마나 회복 | 法力回复; 法力恢復
+hồi máu | health regen; health regeneration; hp regen; hp recovery | hp回復; 体力回復 | 체력 회복; 체력 재생; hp 회복 | 生命回复; 生命恢復; 回血
+thuốc hồi máu | hp potion | hpポーション; 回復ポーション | hp 물약; 체력 포션 | 血瓶
+bình mana | mana potion; mp potion | マナポーション; mpポーション | 마나 물약; 마나 포션; mp 물약 | 法力药水; 法力藥水; 蓝瓶
+túi đồ đầy | inventory full; inventory is full | - | 인벤토리가 가득 찼습니다 | 背包已满; 背包已滿
+ô túi đồ | inventory slot; inventory slots | - | 인벤토리 칸 | 背包格子
+ô lưu | save slot; save slots | セーブスロット | 저장 슬롯; 세이브 슬롯 | 存档位; 存檔欄位
+điểm lưu | save point | - | 세이브 포인트 | -
+tải điểm lưu gần nhất | load last checkpoint; load checkpoint | チェックポイントから再開 | 마지막 체크포인트 불러오기 | 读取检查点
+bỏ vật phẩm | drop item | アイテムを捨てる | 아이템 버리기 | 丢弃物品; 丟棄物品
+vật phẩm hiếm | rare item; rare items; rare drop | レアアイテム; レアドロップ | 희귀 아이템; 레어 아이템 | 稀有物品; 稀有掉落
+hiệu ứng bộ | set bonus; set effect | セット効果 | 세트 효과 | 套装效果; 套裝效果
+thưởng kinh nghiệm | xp bonus; exp bonus; bonus xp; bonus exp | 経験値ボーナス | 경험치 보너스 | 经验加成; 經驗加成
+nhân đôi kinh nghiệm | double xp; double exp | 経験値2倍; 経験値二倍 | 경험치 2배 | 双倍经验; 雙倍經驗
+thưởng đăng nhập | daily login bonus; login reward | ログボ | 로그인 보상; 접속 보상; 출석 보너스 | 登录奖励; 登入獎勵; 签到奖励; 簽到獎勵
+nhật ký nhiệm vụ | quest log; quest journal; mission log | クエストログ | 퀘스트 일지; 퀘스트 목록 | 任务日志; 任務日誌
+người giao nhiệm vụ | quest giver | クエスト依頼人 | - | 任务发布人
+nhiệm vụ đang làm | active quests; active quest; current quest; tracked quest | 進行中のクエスト; 受注中のクエスト | 진행 중인 퀘스트; 진행중인 퀘스트 | 进行中的任务; 進行中的任務
+theo dõi nhiệm vụ | - | クエストを追跡 | - | -
+nhận nhiệm vụ | - | - | - | 领取任务
+nhiệm vụ tiêu diệt | hunt quest | 討伐クエスト; 討伐依頼 | 토벌 퀘스트; 토벌 의뢰 | 讨伐任务; 討伐任務
+độ khó | difficulty level | - | - | -
+cạy khóa | lockpick; pick lock; lockpicking | ピッキング | 자물쇠 따기 | 撬锁; 撬鎖
+mức truy nã | wanted level | 手配度; 指名手配度 | 수배 레벨; 수배 등급 | 通缉等级; 通緝等級
+xuống thú cưỡi | dismount | - | 탈것에서 내리기 | 下马; 下坐骑
+gọi thú cưỡi | summon mount; call mount | マウントを呼ぶ | 탈것 소환 | 召唤坐骑; 召喚坐騎
+dịch chuyển nhanh | - | - | - | 快速傳送
+điểm hồi sinh | spawn point; respawn point | リスポーン地点; スポーン地点; 復活地点 | 부활 지점; 리스폰 지점; 스폰 지점 | 复活点; 復活點; 重生点; 重生點
+trò chơi mới+ | new game plus; new game+ | 強くてニューゲーム | 새 게임 플러스; 새 게임+ | 新游戏+; 新遊戲+; 多周目
+nhấn giữ để nói | push to talk; push-to-talk; hold to talk | プッシュトゥトーク | 눌러서 말하기 | 按键说话; 按住说话; 按鍵發話
+tắt tiếng tất cả | mute all | 全員ミュート | 모두 음소거; 전체 음소거 | 全部静音; 全部靜音; 屏蔽所有人
+đuổi người chơi | kick player | プレイヤーをキック | 플레이어 추방; 강퇴 | 踢出玩家
+báo cáo người chơi | - | プレイヤーを通報; プレイヤーを報告 | - | -
+đấu hạng | ranked mode; ranked play | ランク戦 | 경쟁전 | 天梯赛
+đấu thường | unranked match | - | - | -
+tìm trận | - | - | 매치 찾기; 게임 찾기 | 匹配对战; 開始配對
+chủ phòng | - | ルームマスター | 방장 | 房主
+rời đội | leave team | パーティー脱退 | - | 离开队伍; 離開隊伍
+mời vào đội | party invite; party invitation | パーティー招待 | - | 组队邀请; 組隊邀請
+đội trưởng | party leader | パーティーリーダー | 파티장 | -
+điểm kỹ năng | - | - | 스킬포인트 | 技能点数
+cây kỹ năng | talent tree | - | 스킬트리 | 天赋树
+kỹ năng bị động | - | 常時発動スキル | - | -
+chiêu cuối | - | - | - | 終極技能
+sinh vật triệu hồi | summoned creature | 召喚獣 | 소환수 | 召唤兽; 召喚獸; 召唤物
 """

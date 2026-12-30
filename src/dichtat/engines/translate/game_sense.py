@@ -21,6 +21,8 @@ import re
 from collections.abc import Sequence
 from typing import NamedTuple
 
+from dichtat.engines.translate import game_terms
+
 _I = re.IGNORECASE
 
 
@@ -69,11 +71,13 @@ _SOURCE: dict[str, list[tuple[re.Pattern[str], str]]] = {
     }.items()
 }
 
+for _lang, _rules in game_terms.SOURCE.items():
+    _SOURCE[_lang] += [(re.compile(a), b) for a, b in _rules]
+
 # Câu tiếng Anh -> câu tiếng Anh dễ dịch hơn. Tránh đổi khi câu nói về sân khấu, tiệc, đảng thật.
 _ENGLISH: list[tuple[re.Pattern[str], str]] = [
     (re.compile(a, _I), b)
     for a, b in [
-        (r"\b(clear|beat)(ed)? the stage\b", r"complete\2 the level"),
         (r"\bstage clear(ed)?\b", "level completed"),
         (r"\b(your|the) party(?= (?:is|was) (?:already )?full\b)", r"\1 team"),
         (
@@ -305,6 +309,24 @@ _KNOWN_FIXES = [
 ]
 
 
+# Bảng thêm ở vòng 79: cột cuối của mỗi dòng là chữ chặn, rỗng thì không chặn.
+_ENGLISH_TERMS = [
+    (re.compile(a, _I), new, re.compile(unless, _I) if unless else None)
+    for a, new, unless in game_terms.ENGLISH
+]
+_VIETNAMESE += [_fix(*row) for row in game_terms.VIETNAMESE]
+_BY_SOURCE = [_fix(*row) for row in game_terms.KNOWN]
+_PIVOT = [
+    (
+        re.compile(source),
+        re.compile(wrong, _I),
+        new,
+        re.compile(unless) if unless else None,
+    )
+    for source, wrong, new, unless in game_terms.PIVOT
+]
+
+
 def clear_source(text: str, lang: str) -> str:
     """Câu Nhật, Hàn với từ nhiều nghĩa đã đổi sang từ một nghĩa."""
     for pattern, new in _SOURCE.get(lang, ()):
@@ -312,8 +334,18 @@ def clear_source(text: str, lang: str) -> str:
     return text
 
 
-def clear_english(text: str) -> str:
-    """Câu tiếng Anh với cách nói của game đã đổi sang cách nói thường, giữ chữ hoa đầu câu."""
+def clear_english(text: str, source: str = "") -> str:
+    """Câu tiếng Anh với cách nói của game đã đổi sang cách nói thường, giữ chữ hoa đầu câu.
+
+    `source`: câu gốc khi `text` là bước giữa, để sửa từ mà bước giữa đã dịch sai.
+    """
+    if source:
+        for known, wrong, new, unless in _PIVOT:
+            if known.search(source) and not (unless and unless.search(source)):
+                text = wrong.sub(lambda m, new=new: _like(m.group(), m.expand(new)), text)
+    for pattern, new, unless in _ENGLISH_TERMS:
+        if pattern.search(text) and not (unless and unless.search(text)):
+            text = pattern.sub(lambda m, new=new: _like(m.group(), m.expand(new)), text)
     for pattern, new in _ENGLISH:
         text = pattern.sub(lambda m, new=new: _like(m.group(), m.expand(new)), text)
     return text
@@ -329,6 +361,10 @@ def fix_vietnamese(english: str, vietnamese: str, source: str = "") -> str:
         for pattern, fix in _KNOWN_FIXES:
             if pattern.search(source) and fix.english.search(english):
                 vietnamese = _put(fix, vietnamese)
+        for fix in _BY_SOURCE:  # `english` ở đây là điều kiện trên câu gốc
+            if fix.wrong.search(vietnamese) and fix.english.search(source):
+                if fix.unless is None or not fix.unless.search(source):
+                    vietnamese = _put(fix, vietnamese)
     return vietnamese
 
 

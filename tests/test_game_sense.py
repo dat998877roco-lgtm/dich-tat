@@ -120,6 +120,82 @@ class _Model:
         return [self.table.get(t, t) for t in texts]
 
 
+# Vòng 79: vế giữa là bản dịch thật của model Firefox.
+@pytest.mark.parametrize(
+    ("english", "source", "draft", "right"),
+    [
+        (
+            "Increases evasion rate by 10%.",
+            "",
+            "Tăng tỷ lệ trốn tránh thêm 10%.",
+            "Tăng tỷ lệ né tránh thêm 10%.",
+        ),
+        ("Your inventory is full.", "", "Hàng tồn kho của cô đã đầy.", "Túi đồ của cô đã đầy."),
+        (
+            "Enemies spawn near the core.",
+            "",
+            "Kẻ thù sinh sản gần lõi.",
+            "Kẻ thù xuất hiện gần lõi.",
+        ),
+        (
+            "I don't have enough MPs.",
+            "MPが足りません。",
+            "Tôi không có đủ nghị sĩ.",
+            "Tôi không có đủ MP.",
+        ),
+        (
+            "The damage increases.",
+            "ダメージが上昇する。",
+            "Thiệt hại tăng lên.",
+            "Sát thương tăng lên.",
+        ),
+        (
+            "This item can be bought.",
+            "このアイテムは店で購入できる。",
+            "Mặt hàng này có thể được mua.",
+            "Vật phẩm này có thể được mua.",
+        ),
+        ("Defeat the raid boss.", "레이드 보스를 처치하세요.", "Đánh bại sếp.", "Đánh bại trùm."),
+    ],
+)
+def test_terms_from_real_drafts(english, source, draft, right):
+    assert fix_vietnamese(english, draft, source) == right
+
+
+# Câu phụ đề, câu Tatoeba mà bản luật đầu tiên đã sửa nhầm khi đo.
+@pytest.mark.parametrize(
+    ("english", "source", "draft"),
+    [
+        ("Good morning, boss.", "좋은 아침입니다, 보스", "Chào buổi sáng, sếp."),
+        ("Who's the boss?", "보스가 누구냐?", "Ai là ông chủ?"),
+        ("The damaged region of Wasior", "피해를 입은 와시오르 지역", "khu vực Wasior bị hư hỏng"),
+        ("Tax evasion is a crime.", "", "Trốn thuế là tội phạm."),
+        ("Salmon spawn in the river.", "", "Cá hồi sinh sản trên sông."),
+        ("The store checks its inventory.", "", "Cửa hàng kiểm kê hàng tồn kho."),
+        ("Several MPs resigned.", "数人の議員が辞めた。", "Nhiều nghị sĩ từ chức."),
+        (
+            "The storm damaged crops.",
+            "台風で作物がダメージを受けた。",
+            "Bão gây thiệt hại mùa màng.",
+        ),
+    ],
+)
+def test_ordinary_sentences_stay_with_new_terms(english, source, draft):
+    assert clear_english(english, source) == english
+    assert fix_vietnamese(english, draft, source) == draft
+
+
+def test_middle_step_words_are_put_right_by_the_source():
+    ko = "이 아이템은 거래할 수 없습니다."
+    assert clear_english("This system cannot be traded.", ko) == "This item cannot be traded."
+    assert clear_english("This system is old.", "이 시스템은 오래됐다.") == "This system is old."
+    ja = "実績を解除しました。"
+    assert clear_english("Performance removed.", ja) == "Achievement unlocked."
+    assert clear_english("You cleared the stage!") == "You completed the level!"  # "completeed"
+    assert clear_english("I was absent from the party.") == "I was absent from the party."
+    assert clear_source("안도감을 느낄 거야.", "ko") == "안도감을 느낄 거야."  # không phải 도감
+
+
 def test_draft_translator_uses_the_game_meaning(tmp_path):
     draft = FirefoxDraftTranslator(tmp_path / "vi", download=False, source="ja")
     pivot = _Model({"チームは満員です。": "The party is full.", "セーブしますか？": "Save it?"})
