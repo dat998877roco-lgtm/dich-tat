@@ -42,6 +42,7 @@ from typing import Any
 import numpy as np
 
 from dichtat.core.models import OcrLine, Rect
+from dichtat.engines.ocr.pixel_text import soften_pixels
 from dichtat.engines.ocr.windows_ocr import clean_cjk_spaces
 
 log = logging.getLogger(__name__)
@@ -558,7 +559,7 @@ class RapidOcr:
     def _read(self, image: np.ndarray, engine: str, code: str) -> list[OcrLine]:
         if image.size == 0:
             return []
-        bgr = to_bgr(image)
+        bgr = soften_pixels(to_bgr(image))
         hw = engine == "ko-hw"
         if hw:  # cần hộp từng chữ để thêm lại dấu cách (add_word_spaces)
             result = self._engine(engine)(bgr, return_word_box=True, return_single_char_box=True)
