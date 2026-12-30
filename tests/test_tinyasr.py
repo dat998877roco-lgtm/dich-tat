@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import threading
 import time
 
 import numpy as np
@@ -53,9 +54,12 @@ def _wait(reader):
 
 
 def test_reader_loads_in_the_background_and_skips_short_audio(files, tmp_path, monkeypatch):
+    loading = threading.Event()  # giữ việc tải chưa xong tới khi thử xong câu đầu
+
     class Asr:
         def __init__(self, folder, threads, library):
             assert mod.is_downloaded(folder)
+            loading.wait(5)
 
         def read(self, audio):
             return "안녕하세요"
@@ -66,6 +70,7 @@ def test_reader_loads_in_the_background_and_skips_short_audio(files, tmp_path, m
     reader = mod.KoreanReader(1, tmp_path / "ko", lib, files)
     assert reader.read(LONG[: 2 * mod.SAMPLE_RATE]) is None and reader.state == "idle"
     assert reader.read(LONG) is None  # đang tải: câu này giữ của SenseVoice
+    loading.set()
     _wait(reader)
     assert reader.read(LONG) == "안녕하세요"
 
