@@ -1220,3 +1220,25 @@ def test_voice_follows_a_change_of_language(qapp):
     finally:
         voice.stop()
     assert seen == ["ja"] * 4 + ["ko"] * 2
+
+
+def test_voice_pairs_the_reply_with_the_line_just_heard():
+    from dichtat.app.voice_mode import VoiceLine
+    from dichtat.core.models import TranslationContext
+    from dichtat.core.service import TranslationService
+    from dichtat.engines.translate.mock import MockTranslator
+
+    now = [1000.0]
+    voice, _ = make_voice(
+        FakeSource([]), FakeEngine([]), min_call_s=0.0, stale_s=600.0, clock=lambda: now[0]
+    )
+    voice.ctx = TranslationContext()
+    shown = {}
+    voice.line_translated.connect(lambda i, t: shown.__setitem__(i, t))
+    service = TranslationService(MockTranslator(), Database(":memory:"))
+    voice._recent.append((1, "Have you eaten?", now[0] - 3))
+    voice._recent_vi = {1: "Con ăn chưa?"}
+    voice._recent.append((2, "I have.", now[0]))
+    voice._pending = [VoiceLine(2, "I have.", "en", now[0])]
+    voice.translate_step(service, threading.Event())
+    assert shown[2] == "Rồi."
