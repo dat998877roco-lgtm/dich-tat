@@ -46,6 +46,7 @@ import numpy as np
 from dichtat.core.models import OcrLine, Rect
 from dichtat.core.tilt import box_tilt
 from dichtat.engines.ocr.char_sense import plain_reading, use_char_sense
+from dichtat.engines.ocr.line_ends import cover_ends
 from dichtat.engines.ocr.pixel_text import soften_pixels
 from dichtat.engines.ocr.two_readers import add_second_reader
 from dichtat.engines.ocr.windows_ocr import clean_cjk_spaces
@@ -342,8 +343,9 @@ def widen_ends(boxes: Any, width: int, margin: float = END_MARGIN) -> np.ndarray
     return out
 
 
-def _widen_crops(engine: Any) -> None:
-    """Cho RapidOCR cắt ảnh từng dòng theo khung đã nới. Khung trả về vẫn là khung gốc."""
+def _widen_crops(engine: Any, whole_ends: bool) -> None:
+    """Cho RapidOCR cắt ảnh từng dòng theo khung đã nới: kín dấu …… ―― ở hai đầu (line_ends.py),
+    và rộng thêm một chút khi `whole_ends`. Khung trả về vẫn là khung gốc."""
     crop = getattr(engine, "crop_text_regions", None)
     if crop is None:  # bản RapidOCR khác không có bước này: đọc như cũ
         return
@@ -351,7 +353,10 @@ def _widen_crops(engine: Any) -> None:
     def crop_wide(img: np.ndarray, *args: Any, **kwargs: Any) -> Any:
         # RapidOCR 3.10 gọi crop_text_regions(img, boxes). Bản khác gọi kiểu khác thì để nguyên.
         if args:
-            args = (widen_ends(args[0], img.shape[1]), *args[1:])
+            boxes = cover_ends(img, args[0])
+            if whole_ends:
+                boxes = widen_ends(boxes, img.shape[1])
+            args = (boxes, *args[1:])
         return crop(img, *args, **kwargs)
 
     engine.crop_text_regions = crop_wide
@@ -538,8 +543,8 @@ class RapidOcr:
             except Exception as e:
                 hint = " (lần đầu cần mạng để tải mô hình)" if lang not in BUNDLED_LANGS else ""
                 raise RuntimeError(f"Không nạp được mô hình đọc chữ {lang}{hint}: {e}") from e
-            if lang in WIDEN_LANGS:
-                _widen_crops(eng)
+            if lang != "ko-hw":
+                _widen_crops(eng, lang in WIDEN_LANGS)
             if use_char_sense(eng, base) and lang == "ko-v6":
                 add_second_reader(eng, self._second_korean, base)
             if extra is not None:  # để xem log biết đang đọc bằng model nào (laptop 24/12)
@@ -628,6 +633,8 @@ class RapidOcr:
             return []
         words = getattr(result, "word_results", None) or () if hw else ()
         gray = bgr.mean(axis=2).astype(np.uint8) if words else None
+        if not hw:
+            boxes = cover_ends(bgr, boxes)
         wide = widen_ends(boxes, bgr.shape[1], YI_MARGIN) if engine in WIDEN_LANGS else boxes
         lines: list[OcrLine] = []
         for i, (box, text, score) in enumerate(zip(boxes, txts, scores, strict=False)):
