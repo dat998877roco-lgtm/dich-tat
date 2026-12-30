@@ -29,6 +29,11 @@ hiddenimports += ["rapidocr.inference_engine.base"]
 datas += collect_data_files("faster_whisper")
 # Bảng chữ phồn thể sang giản thể cho bản nháp tiếng Trung (HachimiMT), đọc cạnh hachimi_mt.py.
 datas += [(str(SRC / "dichtat/engines/translate/phon_gian.txt"), "dichtat/engines/translate")]
+# Danh sách từ ghép tiếng Việt để xuống dòng không cắt đôi từ, đọc cạnh tidy_wrap.py.
+datas += [
+    (str(SRC / "dichtat/render/tu_ghep.txt.gz"), "dichtat/render"),
+    (str(SRC / "dichtat/render/tu_ghep.NGUON.txt"), "dichtat/render"),
+]
 # Bảng cách đọc tên người Nhật, đọc cạnh names_ja.py; tệp NGUON giữ thông báo bản quyền.
 datas += [
     (str(SRC / "dichtat/context/ten_nhat.tsv.gz"), "dichtat/context"),
