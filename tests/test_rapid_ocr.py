@@ -310,6 +310,39 @@ def test_ko_v6_install_writes_character_table_and_checks_hash(monkeypatch, tmp_p
     assert mod.ko_v6_ready(target)
 
 
+def test_second_korean_model_is_official_and_optional(monkeypatch, tmp_path):
+    import hashlib
+
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    data = {
+        "inference.onnx": b"model",
+        "inference.yml": "PostProcess:\n  character_dict: ['가', '나']\n".encode(),
+    }
+    monkeypatch.setattr(
+        mod, "KO_V5_FILES", {n: hashlib.sha256(b).hexdigest() for n, b in data.items()}
+    )
+    urls = []
+
+    def fetch(url, dest):
+        urls.append(url)
+        dest.write_bytes(data[url.rsplit("/", 1)[1]])
+
+    target = tmp_path / "models" / "v5"
+    mod.install_ko_v5(target, fetch)
+    assert all(u.startswith("https://huggingface.co/PaddlePaddle/") for u in urls)
+    assert all(mod.KO_V5_COMMIT in u for u in urls)
+    assert (target / mod.KO_V6_KEYS).read_text(encoding="utf-8") == "가\n나\n"
+    assert mod.ko_v5_ready(target)
+    # Chưa tải xong, hoặc nạp hỏng: đọc bằng một model, không báo lỗi.
+    ocr, built = _fake_engine(monkeypatch, tmp_path)
+    ocr._v5.state = "loading"
+    built.clear()
+    assert ocr._second_korean() is None and built == []
+    ocr._v5.state = "ready"
+    assert ocr._second_korean() is None and ocr._v5.state == "failed"
+
+
 def test_korean_games_switch_to_v6_once_downloaded(monkeypatch, tmp_path):
     import threading
     import time

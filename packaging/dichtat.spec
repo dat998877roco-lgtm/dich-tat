@@ -39,6 +39,11 @@ datas += [
     (str(SRC / "dichtat/render/tu_ghep.txt.gz"), "dichtat/render"),
     (str(SRC / "dichtat/render/tu_ghep.NGUON.txt"), "dichtat/render"),
 ]
+# Bảng đếm cụm chữ Hàn, Nhật, Trung, đọc cạnh char_sense.py; tệp NGUON ghi nguồn.
+datas += [
+    (str(SRC / f"dichtat/engines/ocr/{name}"), "dichtat/engines/ocr")
+    for name in ("cum_chu_ko.npz", "cum_chu_ja.npz", "cum_chu_zh.npz", "cum_chu.NGUON.txt")
+]
 # TinyASR đọc lại câu tiếng Hàn, nạp cạnh tinyasr.py; tệp NGUON ghi nguồn và cách dựng.
 binaries += [(str(SRC / "dichtat/engines/stt/tinyasr.dll"), "dichtat/engines/stt")]
 datas += [(str(SRC / "dichtat/engines/stt/tinyasr.NGUON.txt"), "dichtat/engines/stt")]

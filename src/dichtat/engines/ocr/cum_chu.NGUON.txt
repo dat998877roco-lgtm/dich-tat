@@ -1,0 +1,5 @@
+cum_chu_ko.npz, cum_chu_ja.npz, cum_chu_zh.npz: số lần gặp của một chữ, cụm hai chữ và cụm ba chữ trong
+tiếng Hàn, Nhật, Trung, dùng trong char_sense.py và two_readers.py.
+Lập cho Dịch Tất ngày 31/12/2026 bằng tools/make_char_table.py, đếm trên một phần Wikipedia ba tiếng đó
+(bản 20231101, bộ wikimedia/wikipedia trên Hugging Face, CC BY-SA 3.0). Tiếng Trung đổi sang chữ giản
+thể trước khi đếm. Cụm hiếm đã bỏ. Chỉ có số đếm, không có câu nào của Wikipedia.
