@@ -34,6 +34,7 @@ from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate import keep_numbers
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.engines.translate.keep_names import terms, translate_keeping
+from dichtat.engines.translate.zh_sense import fix_chinese
 
 log = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ class HachimiModel:
         hoặc có chữ Kana trả về rỗng."""
         jobs: list[tuple[int, list[str]]] = []
         for i, text in enumerate(texts):
-            flat = _HAN_GAP.sub("", " ".join(text.split()))
+            flat = _flat(text)
             if not _HAS_HAN.search(flat) or _HAS_KANA.search(flat):
                 continue
             flat = flat.translate(_simplified())
@@ -157,6 +158,10 @@ class HachimiModel:
             words = [t for t in result.hypotheses[0] if t not in ("<pad>", "<s>", "</s>")]
             parts[i].append(self._target.decode(words).strip())
         return [_tidy(" ".join(p for p in part if p)) for part in parts]
+
+
+def _flat(text: str) -> str:
+    return _HAN_GAP.sub("", " ".join(text.split()))
 
 
 def _tidy(text: str) -> str:
@@ -215,10 +220,17 @@ class HachimiDraftTranslator:
         if not segments:
             return {}
         names = terms(ctx.glossary, ctx.known_names)
+        model = self.load()
+
+        def translate(texts: Sequence[str]) -> list[str]:
+            # sửa trước khi trả tên riêng về chỗ cũ: tên người dùng đặt không bị đổi
+            simple = [_flat(t).translate(_simplified()) for t in texts]
+            return [fix_chinese(*row) for row in zip(simple, model.translate(texts), strict=True)]
+
         out = translate_keeping(
             [s.text for s in segments],
             names,
-            self.load().translate,
+            translate,
             mask_numbers=keep_numbers.mask_digits,
         )
         return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
