@@ -51,6 +51,8 @@ from dichtat.core.subtitle_roi import SubtitleLocator
 from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.render.erase import erased_patch
+from dichtat.render.room import spare_room, widened
 from dichtat.render.style import (
     SourceInk,
     background_patch,
@@ -589,6 +591,9 @@ class RegionView:
     ink: SourceInk | None = None  # cỡ chữ và mép chữ gốc của nhãn một dòng; None: không đo
 
 
+SAME_TEXT_OVERLAP = 0.3  # phần chung so với khung nhỏ hơn
+
+
 def cover_pad(h: int) -> int:
     """Nới khung che quanh khung OCR: khung OCR ôm sát lõi nét chữ, còn viền, bóng của chữ game
     thò ra ngoài (soi ảnh Master Duel 24/12 thấy lộ 'L', 'O', 'P' cạnh chữ dịch)."""
@@ -703,6 +708,8 @@ class WindowScanner(QObject):
         self._looks: dict[int, tuple] = {}
         self._comic_on = False  # đang dò bong bóng thoại (chế độ truyện tranh)
         self.subtitle_only = False  # chỉ dịch phụ đề (core/subtitle_roi.py)
+        # Câu dịch một dòng được lấn sang chỗ trống cùng khung thoại để chữ không phải co nhỏ.
+        self.use_spare_room = False
         self.game_draft = False  # cả game, video cũng có bản nháp (giao diện đặt trước start())
         self._attempts: dict[tuple[int, int], int] = {}
         # Đoạn nằm trong lô vừa nhận phản hồi hỏng: gửi riêng từng đoạn để tìm đúng đoạn gây lỗi,
@@ -875,12 +882,13 @@ class WindowScanner(QObject):
                 continue
             shown.append((r, text))
         rects = separate_stacked([r.rect for r, _ in shown])
+        taken: list[Rect] = []  # các khung đã nới ra chỗ trống
         for (r, text), rect in zip(shown, rects, strict=True):
             pad = cover_pad(rect.h)
             key = (r.version, rect, origin)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
-                bg, fg, patch, room, ink, kept = cached[1]
+                bg, fg, patch, room, ink, free, kept = cached[1]
             else:
                 local = rect.offset(-origin.x, -origin.y)
                 fill = flat_fill(frame, local, pad) if self._comic_on else None
@@ -893,16 +901,34 @@ class WindowScanner(QObject):
                     room = None if inner is None else inner.offset(origin.x, origin.y)
                 else:
                     bg = border_color(frame, local)
-                    patch = background_patch(frame, local, inflate=pad)
-                fg = text_color(frame, local, bg)
+                    # Khung chồng nhiều lên khung này là cùng một chữ OCR đọc thành hai vùng.
+                    others = [
+                        o.rect.offset(-origin.x, -origin.y)
+                        for o in regions
+                        if o is not r and overlap(o.rect, rect) < SAME_TEXT_OVERLAP
+                    ]
+                    patch = erased_patch(frame, local, r.rows, pad, others)
+                    if patch is None:
+                        patch = background_patch(frame, local, inflate=pad, avoid=others)
+                under = patch if fill is None else None
+                fg = text_color(frame, local, bg, under, pad)
                 # Trong bong bóng thoại chữ dịch được to hết chỗ; nhãn game thì theo cỡ chữ gốc.
                 single = r.rows == 1 and not self._comic_on
                 ink = source_ink(frame, local, r.source_text) if single else None
+                free = spare_room(frame, local, pad) if single and self.use_spare_room else (0, 0)
                 kept = None
             # Truyện tranh: lời thoại căn giữa bong bóng, trừ khi thấy rõ chữ gốc căn kiểu khác.
             # Nhãn thẳng cột với nó vừa biến mất thì giữ kiểu căn đã biết, chữ không dời ngang.
             align = aligns[r.region_id] or kept or (CENTER if self._comic_on else None)
-            keep[r.region_id] = (key, (bg, fg, patch, room, ink, align))
+            keep[r.region_id] = (key, (bg, fg, patch, room, ink, free, align))
+            if any(free):
+                # Hai đoạn cạnh nhau không cùng nới vào một chỗ trống.
+                near = [o.rect for o in regions if o is not r] + taken
+                if (wide := widened(rect, free, near, align)) is not None:
+                    w = wide[0]
+                    taken.append(w)
+                    room = Rect(w.x - pad, w.y - pad, w.w + 2 * pad, w.h + 2 * pad)
+                    align = wide[1]
             out.append(RegionView(r.region_id, rect, text, bg, fg, patch, pad, room, align, ink))
         self._looks = keep
         return drop_overlapping(out)

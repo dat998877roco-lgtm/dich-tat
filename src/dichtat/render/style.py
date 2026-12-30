@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import cv2
@@ -77,46 +78,95 @@ def _median_filter(v: np.ndarray, k: int = 9) -> np.ndarray:
     return np.median(windows, axis=-1)
 
 
+# Mép của khung chữ khác nới thêm chừng này điểm ảnh khi tránh: viền, bóng của nét thò ra ngoài.
+_AVOID_PAD = 2
+# Cạnh chỉ còn chừng này phần không vướng chữ khác thì coi như không có.
+_MIN_CLEAR = 0.1
+
+
+def avoid_mask(shape: tuple[int, int], x: int, y: int, rects: Sequence[Rect]) -> np.ndarray:
+    """Các điểm thuộc `rects` trong mảnh ảnh cỡ `shape` có góc trên trái ở (x, y)."""
+    mask = np.zeros(shape, bool)
+    for r in rects:
+        right, bottom = r.right - x + _AVOID_PAD, r.bottom - y + _AVOID_PAD
+        if right > 0 and bottom > 0:
+            mask[max(0, r.y - y - _AVOID_PAD) : bottom, max(0, r.x - x - _AVOID_PAD) : right] = True
+    return mask
+
+
+def _edge(part: np.ndarray, taken: np.ndarray, axis: int) -> np.ndarray | None:
+    """Màu dọc một cạnh: trung vị của dải viền, bỏ các điểm thuộc chữ khác (`taken`). Đoạn bị chữ
+    khác lấp kín thì nối từ hai bên; gần như cả cạnh bị lấp thì None."""
+    if part.size == 0:
+        return None
+    if not taken.any():
+        return np.median(part, axis=axis)
+    clear = ~taken.all(axis=axis)
+    if clear.mean() < _MIN_CLEAR:
+        return None
+    lanes = np.moveaxis(part, axis, 0)[:, clear]
+    free = ~np.moveaxis(taken, axis, 0)[:, clear]
+    values = np.nanmedian(np.where(free[..., None], lanes, np.nan), axis=0)
+    at, known = np.arange(len(clear)), np.flatnonzero(clear)
+    return np.stack([np.interp(at, known, values[:, c]) for c in range(3)], axis=1).astype(
+        np.float32
+    )
+
+
+def _between(a: np.ndarray, b: np.ndarray, n: int) -> np.ndarray:
+    """Cạnh chuyển đều từ màu `a` sang màu `b`."""
+    t = np.linspace(0.0, 1.0, n, dtype=np.float32)[:, None]
+    return (1 - t) * a + t * b
+
+
 def background_patch(
-    frame: np.ndarray, rect: Rect, ring: int = 4, inflate: int = 3
+    frame: np.ndarray,
+    rect: Rect,
+    ring: int = 4,
+    inflate: int = 3,
+    avoid: Sequence[Rect] = (),
 ) -> np.ndarray | None:
     """Ảnh nền RGB (h, w, 3) uint8 cho vùng rect nới `inflate` px, đã xoá chữ.
 
     Mỗi cột/hàng lấy trung vị dải viền `ring` px ngay ngoài vùng (bên trên, dưới, trái, phải),
     rồi nội suy vào trong. Cạnh nào chạm mép ảnh thì mượn cạnh đối diện. None nếu vùng rỗng.
+
+    avoid: khung các đoạn chữ khác. Dòng nằm sát bên thì dải viền rơi trúng chữ của nó, nét chữ kéo
+    thành vệt sáng trên nền; các điểm đó không được dùng.
     """
     h, w = frame.shape[:2]
     x0, y0 = max(0, rect.x - inflate), max(0, rect.y - inflate)
     x1, y1 = min(w, rect.right + inflate), min(h, rect.bottom + inflate)
     if x1 - x0 < 2 or y1 - y0 < 2:
         return None
-    img = frame[..., 2::-1] if frame.shape[2] >= 3 else frame  # BGR(A) -> RGB
+    # Chỉ đụng tới vùng này và dải viền quanh nó.
+    ax, ay = max(0, x0 - ring), max(0, y0 - ring)
+    img = frame[ay : min(h, y1 + ring), ax : min(w, x1 + ring)]
+    img = img[..., 2::-1] if frame.shape[2] >= 3 else img  # BGR(A) -> RGB
     img = img.astype(np.float32)
+    x0, x1, y0, y1 = x0 - ax, x1 - ax, y0 - ay, y1 - ay
+    taken = avoid_mask(img.shape[:2], ax, ay, avoid)
 
     def band(ys: slice, xs: slice, axis: int) -> np.ndarray | None:
-        part = img[ys, xs]
-        if part.size == 0:
-            return None
-        return np.median(part, axis=axis)
+        return _edge(img[ys, xs], taken[ys, xs], axis)
 
-    top = band(slice(max(0, y0 - ring), y0), slice(x0, x1), 0)
-    bottom = band(slice(y1, min(h, y1 + ring)), slice(x0, x1), 0)
-    left = band(slice(y0, y1), slice(max(0, x0 - ring), x0), 1)
-    right = band(slice(y0, y1), slice(x1, min(w, x1 + ring)), 1)
+    top = band(slice(0, y0), slice(x0, x1), 0)
+    bottom = band(slice(y1, None), slice(x0, x1), 0)
+    left = band(slice(y0, y1), slice(0, x0), 1)
+    right = band(slice(y0, y1), slice(x1, None), 1)
     if top is None and bottom is None and left is None and right is None:
         return None
-    # Cạnh thiếu (vùng chạm mép ảnh): mượn cạnh đối diện; thiếu cả hai thì dùng màu trung bình.
-    sides = [v.mean(axis=0) for v in (top, bottom, left, right) if v is not None]
-    fallback = np.mean(sides, axis=0)
+    # Cạnh thiếu (vùng chạm mép ảnh, vướng chữ khác): mượn cạnh đối diện; thiếu cả hai thì chuyển
+    # đều giữa hai cạnh còn lại.
     top = top if top is not None else bottom
     bottom = bottom if bottom is not None else top
     left = left if left is not None else right
     right = right if right is not None else left
     pw, ph = x1 - x0, y1 - y0
     if top is None:
-        top = bottom = np.tile(fallback, (pw, 1))
+        top = bottom = _between(np.median(left, axis=0), np.median(right, axis=0), pw)
     if left is None:
-        left = right = np.tile(fallback, (ph, 1))
+        left = right = _between(np.median(top, axis=0), np.median(bottom, axis=0), ph)
     # Lọc trung vị dọc từng cạnh trước khi làm mượt: nét chữ thò ra ngoài khung OCR (khung OCR
     # thường sát chữ) không kéo thành vệt tối trên nền.
     top, bottom, left, right = (_smooth(_median_filter(v)) for v in (top, bottom, left, right))
@@ -394,7 +444,13 @@ def contrast_ratio(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def text_color(frame: np.ndarray, rect: Rect, bg: tuple[int, int, int]) -> tuple[int, int, int]:
+def text_color(
+    frame: np.ndarray,
+    rect: Rect,
+    bg: tuple[int, int, int],
+    patch: np.ndarray | None = None,
+    inflate: int = 0,
+) -> tuple[int, int, int]:
     """Màu chữ thật của chữ gốc trong rect (khung hình BGR/BGRA), để bản dịch cùng màu chữ game.
 
     Thử Master Duel 24/12: chữ game vàng chanh, bản dịch trắng nên trông lạc. Lấy trung vị các
@@ -402,18 +458,27 @@ def text_color(frame: np.ndarray, rect: Rect, bg: tuple[int, int, int]) -> tuple
     nền, vùng quá nhỏ, quá ít hoặc quá nhiều điểm khác nền) hoặc màu đo được không đủ tương
     phản với nền thì dùng đen/trắng như trước.
 
+    patch: ảnh nền đã xoá chữ (nới `inflate` px). Có thì so từng điểm với nền ngay dưới nó: chữ nằm
+    trên tranh mà so với một màu nền chung thì mảng tranh khác màu bị nhận nhầm là chữ.
+
     Độ đậm của chữ thì không đo: thử trên chữ dựng sẵn (DejaVu, Liberation, Carlito; thường và
     đậm, 14-48 px), các cách đo nét chồng lấn nhau giữa chữ thường và chữ đậm, dễ đoán sai.
     """
-    fallback = text_color_for(bg)
     h, w = frame.shape[:2]
     x0, y0 = max(0, rect.x), max(0, rect.y)
     x1, y1 = min(w, rect.right), min(h, rect.bottom)
+    ref = np.array([bg[2], bg[1], bg[0]], dtype=np.int16)
+    if patch is not None and x1 - x0 >= 4 and y1 - y0 >= 6:
+        dx, dy = x0 - max(0, rect.x - inflate), y0 - max(0, rect.y - inflate)
+        clean = patch[dy : dy + y1 - y0, dx : dx + x1 - x0, ::-1]
+        if clean.shape[:2] == (y1 - y0, x1 - x0):
+            ref = clean.astype(np.int16)
+            bg = mean_rgb(clean[..., ::-1])
+    fallback = text_color_for(bg)
     if x1 - x0 < 4 or y1 - y0 < 6:
         return fallback
-    patch = frame[y0:y1, x0:x1, :3].astype(np.int16)
-    ref = np.array([bg[2], bg[1], bg[0]], dtype=np.int16)
-    dist = np.abs(patch - ref).sum(axis=2)
+    seen = frame[y0:y1, x0:x1, :3].astype(np.int16)
+    dist = np.abs(seen - ref).sum(axis=2)
     peak = float(np.percentile(dist, 98))
     if peak < 90:
         return fallback
@@ -423,6 +488,28 @@ def text_color(frame: np.ndarray, rect: Rect, bg: tuple[int, int, int]) -> tuple
     core = dist >= max(60.0, 0.8 * peak)
     if int(core.sum()) < 8:
         return fallback
-    b, g, r = np.median(patch[core], axis=0)
+    b, g, r = np.median(seen[core], axis=0)
     fg = (int(r), int(g), int(b))
     return fg if contrast_ratio(fg, bg) >= 2.0 else fallback
+
+
+# Phần nền dưới chữ dịch có độ tương phản với màu chữ thấp hơn mức này thì chữ ở đó khó đọc.
+_FAINT = 2.2
+_FAINT_SHARE = 0.06
+_UNEVEN = 1.5  # nền có chỗ tương phản gấp chừng này lần chỗ khác mới là nền loang lổ
+
+
+def needs_outline(patch: np.ndarray, fg: tuple[int, int, int]) -> bool:
+    """Chữ màu `fg` in thẳng lên nền `patch` (RGB) có chỗ chìm vào nền, cần viền.
+
+    Nền một màu thì không: chữ xám trên nút xám là kiểu của game (nút đang khoá), giữ như vậy."""
+    step = max(1, int((patch.shape[0] * patch.shape[1] / 2000) ** 0.5))
+    c = patch[::step, ::step, :3].astype(np.float32) / 255.0
+    linear = np.where(c <= 0.03928, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    under = linear @ np.array([0.2126, 0.7152, 0.0722], np.float32) + 0.05
+    text = relative_luminance(fg) + 0.05
+    contrast = np.maximum(under, text) / np.minimum(under, text)
+    if float((contrast < _FAINT).mean()) < _FAINT_SHARE:
+        return False
+    low, high = np.percentile(contrast, (5, 95))
+    return bool(high >= _UNEVEN * low)

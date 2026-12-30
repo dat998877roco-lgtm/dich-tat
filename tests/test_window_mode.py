@@ -765,6 +765,35 @@ def test_views_carry_source_size_for_one_line_labels_only():
     assert [v.ink for v in scanner.snapshot()] == [None, None]
 
 
+def test_long_translation_uses_spare_room_only_when_allowed():
+    from dichtat.core.models import TextBlock, Translation
+
+    scanner, _ = make_scanner(Scene(), MockTranslator())
+    frame = np.zeros((400, 600, 4), np.uint8)
+    for x in (*range(24, 116, 8), *range(324, 376, 8)):
+        frame[106:124, x : x + 3, :3] = 230
+    scanner._frame, scanner._origin = frame, Rect(0, 0, 600, 400)
+    lines = [
+        OcrLine("START THE GAME", Rect(20, 100, 100, 30)),
+        OcrLine("Level 5", Rect(320, 100, 60, 30)),
+    ]
+    blocks = [TextBlock((ln,), ln.rect, ln.text) for ln in lines]
+    for region in scanner._tracker.update(blocks).changed:
+        assert scanner._tracker.accept(
+            Translation(region.region_id, region.version, f"[vi] {region.source_text}")
+        )
+    before = {v.text: v for v in scanner.snapshot()}
+    assert all(v.text_rect is None for v in before.values())
+    scanner.use_spare_room = True
+    scanner._looks.clear()
+    after = {v.text: v for v in scanner.snapshot()}
+    label, level = after["[vi] START THE GAME"], after["[vi] Level 5"]
+    assert label.rect == before["[vi] START THE GAME"].rect  # phần che chữ gốc không đổi
+    assert label.text_rect.right > label.rect.right + 30
+    left = level.rect if level.text_rect is None else level.text_rect
+    assert label.text_rect.right <= left.x  # hai đoạn không nới đè lên nhau
+
+
 def test_text_still_appearing_letter_by_letter_waits_for_model():
     """Hội thoại chạy từng chữ: lần đọc sau dài hơn đang chờ xác nhận thì chưa gọi model (kết
     quả cho câu dở dang sẽ bị bỏ, còn phí một lượt). Đọc lệch vài ký tự thì vẫn gọi như thường."""

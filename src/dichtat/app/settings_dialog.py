@@ -161,6 +161,13 @@ class SettingsDialog(QDialog):
             "Tắt nếu không muốn thấy chữ đổi một lần."
         )
         self.game_draft.setChecked(s.game_draft)
+        self.use_spare_room = QCheckBox("Chữ dịch dài được dùng chỗ trống cạnh chữ gốc")
+        self.use_spare_room.setToolTip(
+            "Câu dịch dài hơn chữ gốc thì viết tiếp sang phần nền trơn trong cùng khung thoại, "
+            "nút, menu thay vì co nhỏ. Dừng trước viền khung, hình vẽ và chữ khác. Tắt: chữ dịch "
+            "luôn nằm trong khung chữ gốc."
+        )
+        self.use_spare_room.setChecked(s.use_spare_room)
         self.comic_mode = QCheckBox("Đọc truyện tranh: tách từng bong bóng thoại (web, vùng chọn)")
         self.comic_mode.setToolTip(
             "Dò bong bóng thoại trên trang truyện (manga, manhua, webtoon) rồi đọc chữ theo từng "
@@ -211,6 +218,7 @@ class SettingsDialog(QDialog):
         tr_form.addRow(self.learn_names)
         tr_form.addRow(self.fast_draft)
         tr_form.addRow(self.game_draft)
+        tr_form.addRow(self.use_spare_room)
         tr_form.addRow(self.comic_mode)
         tr_form.addRow(self.subtitle_only)
         tr_form.addRow(self.watch_after_select)
@@ -399,6 +407,7 @@ class SettingsDialog(QDialog):
             learn_names=self.learn_names.isChecked(),
             fast_draft=self.fast_draft.isChecked(),
             game_draft=self.game_draft.isChecked(),
+            use_spare_room=self.use_spare_room.isChecked(),
             comic_mode=self.comic_mode.isChecked(),
             subtitle_only=self.subtitle_only.isChecked(),
             watch_after_select=self.watch_after_select.isChecked(),
