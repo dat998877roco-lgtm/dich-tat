@@ -29,6 +29,9 @@ hiddenimports += ["rapidocr.inference_engine.base"]
 datas += collect_data_files("faster_whisper")
 # Bảng chữ phồn thể sang giản thể cho bản nháp tiếng Trung (HachimiMT), đọc cạnh hachimi_mt.py.
 datas += [(str(SRC / "dichtat/engines/translate/phon_gian.txt"), "dichtat/engines/translate")]
+# TinyASR đọc lại câu tiếng Hàn, nạp cạnh tinyasr.py; tệp NGUON ghi nguồn và cách dựng.
+binaries += [(str(SRC / "dichtat/engines/stt/tinyasr.dll"), "dichtat/engines/stt")]
+datas += [(str(SRC / "dichtat/engines/stt/tinyasr.NGUON.txt"), "dichtat/engines/stt")]
 # Bảng cách đọc tên người Nhật, đọc cạnh names_ja.py; tệp NGUON giữ thông báo bản quyền.
 datas += [
     (str(SRC / "dichtat/context/ten_nhat.tsv.gz"), "dichtat/context"),
