@@ -190,6 +190,7 @@ class Segment:
     text: str
     kind: ContentKind = ContentKind.UNKNOWN
     speaker: Address | None = None  # cách xưng hô của người nói câu này, None = không biết
+    before: tuple[str, str] | None = None  # (câu nói ngay trước, bản dịch): để hiểu câu đáp cụt
 
 
 @dataclass(frozen=True, slots=True)

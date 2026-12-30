@@ -35,6 +35,7 @@ from dichtat.context.numbers import fill_template, make_template, template_key
 from dichtat.context.pairs import fix_pairs
 from dichtat.context.prompt import PROMPT_VERSION
 from dichtat.context.repetition import trim_repetition
+from dichtat.context.short_answer import is_short_reply, short_answer
 from dichtat.context.sound_effects import translate_sfx
 from dichtat.context.stutter import stutter_in_vietnamese, without_stutter
 from dichtat.context.ui_words import ui_word_translation
@@ -200,6 +201,8 @@ class TranslationService:
                 rule = ui_word_translation(norm, ctx.source_lang, ctx.target_lang, ctx.glossary)
                 if rule is None and ctx.target_lang == "vi":  # "gg wp": model nhỏ để nguyên
                     rule = slang_translation(norm, ctx.glossary)
+                if rule is None and ctx.target_lang == "vi" and seg.before is not None:
+                    rule = short_answer(norm, *seg.before)  # "I have.": model dịch "Tôi có."
             if rule is not None:
                 self.stats["rules"] += 1
                 results.append(Translation(seg.region_id, seg.version, rule, from_cache=True))
@@ -470,6 +473,8 @@ class TranslationService:
             translated_by_norm[_same(seg)] = text
             if not cacheable:
                 continue
+            if ctx.recent_lines and is_short_reply(seg.text):
+                continue  # "No, I didn't." đúng với câu trước này, sai với câu trước khác
             key = self._key(seg.text, ctx, seg.speaker)
             self._db.cache_put(key, seg.text, text, self._translator.model_id)
             loose = self._loose_key(seg.text, ctx, seg.speaker)

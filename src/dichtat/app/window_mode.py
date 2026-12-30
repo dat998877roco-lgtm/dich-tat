@@ -31,7 +31,8 @@ from dichtat.app.ocr_worker import recognize_adaptive
 from dichtat.app.trace import WindowTrace
 from dichtat.context.normalize import loose_key, strip_footnotes
 from dichtat.context.profiles import default_profile
-from dichtat.context.recent import RecentPairs
+from dichtat.context.recent import RecentPairs, is_sentence
+from dichtat.context.short_answer import Exchange, is_short_reply
 from dichtat.context.window_topic import TopicWatcher
 from dichtat.core.alignment import CENTER, column_aligns
 from dichtat.core.chunks import CHUNK_CHARS, LONG_TEXT_CHARS, split_chunks
@@ -719,6 +720,7 @@ class WindowScanner(QObject):
         self.ctx: TranslationContext | None = None
         self._topic_no = 0  # số lần đổi nội dung: câu gửi đi trước lúc đổi thì không nhớ nữa
         self.recent = RecentPairs()  # câu thoại vừa dịch, gửi kèm để giữ xưng hô (luồng dịch)
+        self._exchange = Exchange(clock=self._clock)  # câu đáp cụt đáp lại câu nào (luồng dịch)
         # Ghi vết để tìm lỗi trong game thật, chỉ khi đặt DICHTAT_TRACE (xem app/trace.py)
         self.trace_factory: Callable[[], WindowTrace | None] = WindowTrace.from_env
         self.trace: WindowTrace | None = None
@@ -779,6 +781,7 @@ class WindowScanner(QObject):
         self._scroll_starts = []
         self._scroll_dir = 0
         self.recent.clear()
+        self._exchange.clear()
         self.gate.reset()
         with self._lock:
             self._frame, self._origin = None, None
@@ -958,6 +961,7 @@ class WindowScanner(QObject):
                     log.info("Cửa sổ đã sang nội dung khác: bỏ các câu vừa dịch khỏi ngữ cảnh")
                     self._topic_no += 1
                     self.recent.clear()
+                    self._exchange.clear()
                     self.topic_changed.emit()
                 if rect is not None:
                     full = rect != last_rect or t0 - last_full >= self._interval - 0.01
@@ -1227,7 +1231,15 @@ class WindowScanner(QObject):
             ctx = replace(ctx, comic=True)
         # Bộ nhớ dịch tra ngay, không đợi chữ đứng yên: quay lại màn hình đã gặp (đóng mở menu,
         # chuyển qua lại các tab) là bản dịch hiện liền. Chỉ lượt gọi model mới đợi chữ đứng yên.
+        rects = {r.region_id: r.rect for r in self._tracker.regions()}
+        segments = [
+            replace(s, before=self._exchange.before(s.text, rects[s.region_id]))
+            if s.region_id in rects and is_short_reply(s.text)
+            else s
+            for s in segments
+        ]
         cached, misses = service.lookup(segments, ctx)
+        self._note_said(segments, cached, rects)
         accepted = [t for t in cached if self._tracker.accept(t)]
         self.stats["cache_hits"] += len(accepted)
         trace = self.trace
@@ -1326,6 +1338,8 @@ class WindowScanner(QObject):
         for t in results:
             if t.region_id in src and topic_no == self._topic_no:
                 self.recent.add(src[t.region_id], t.text)
+        if topic_no == self._topic_no and chunk is None:
+            self._note_said(batch, results, rects)
         if chunk is not None:
             return self._finish_chunk(chunk, batch, results, t0, misses, idle)
         ok = [t for t in results if self._tracker.accept(t)]
@@ -1342,6 +1356,16 @@ class WindowScanner(QObject):
         if ok:
             self.regions_changed.emit()
         return 0.05 if len(misses) > len(batch) else idle
+
+    def _note_said(
+        self, segments: list[Segment], done: list[Translation], rects: dict[int, Rect]
+    ) -> None:
+        text = {s.region_id: s.text for s in segments}
+        for t in done:
+            if t.region_id in rects and (
+                is_sentence(said := text[t.region_id]) or said[-1] in ".!?"
+            ):
+                self._exchange.note(said, t.text, rects[t.region_id])
 
     # ----- đoạn văn dài dịch dần từng nhóm câu (đọc trang) -----
     def _chunked(self, seg: Segment) -> _Chunked | None:

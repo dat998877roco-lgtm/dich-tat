@@ -72,6 +72,7 @@ LIVE_FILLERS = frozenset("đã vào thì là rằng mà cái những các".split
 # Câu nghe trước câu đang dịch quá chừng này giây thì không gửi kèm làm ngữ cảnh nữa: thường
 # đã sang cảnh khác, video khác, người nói khác (ý tưởng từ TA-LiveSub, MIT).
 CONTEXT_MAX_AGE_S = 45.0
+ANSWER_MAX_S = 12.0  # câu đáp cụt ("I have.") chỉ ghép với câu nghe cách đó không quá chừng này
 # Bộ sửa tên riêng nghe sai của từng tiếng. Tiếng Hàn nghe tên gần như luôn đúng nên không cần.
 NAME_FIXERS: dict[str, Callable[[Iterable[str]], NameFixer]] = {
     "en": HeardNames,
@@ -974,6 +975,10 @@ class VoiceTranslator(QObject):
             if i < first and oldest - heard <= CONTEXT_MAX_AGE_S
         ][-4:]
         ctx = replace(self.ctx, recent_lines=before) if before else self.ctx
+        said = [(i, t) for i, t, heard in recent if i < first and oldest - heard <= ANSWER_MAX_S]
+        if said and said[-1][0] in recent_vi:  # "I have." đáp lại câu vừa nghe
+            line_id, text = said[-1]
+            segments[0] = replace(segments[0], before=(text, recent_vi[line_id]))
         cached, misses = service.lookup(segments, ctx)
         self._remember(cached)
         for t in cached:

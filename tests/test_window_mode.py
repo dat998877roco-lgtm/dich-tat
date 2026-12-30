@@ -1450,3 +1450,43 @@ def test_japanese_comic_bubbles_use_the_box_reader_and_fall_back_to_ocr(qapp):
         assert wait(qapp, lambda: texts(scanner) == {f"[vi] {DIALOG}"})
     finally:
         scanner.stop()
+
+
+class _Asks(MockTranslator):
+    """Bộ dịch giả: câu hỏi có đuôi tiếng Việt, câu khác ra nguyên văn."""
+
+    def translate(self, segments, ctx):
+        out = super().translate(segments, ctx)
+        return {i: "Con ăn chưa?" if "eaten" in t else t for i, t in out.items()}
+
+
+def test_window_scan_pairs_the_reply_with_the_line_it_replaced():
+    from types import SimpleNamespace
+
+    scanner, db = make_scanner([], _Asks())
+    service = TranslationService(_Asks(), db)
+    shown = []
+    scanner._tracker.accept = lambda t: shown.append(t.text) or True
+    scanner._is_current = lambda s: True
+    ctx = TranslationContext(source_lang="en")
+    for version, (text, rect) in enumerate(
+        [
+            ("Have you eaten?", Rect(400, 800, 600, 40)),
+            ("I have.", Rect(400, 800, 90, 40)),
+            ("I have.", Rect(400, 100, 90, 40)),  # chỗ khác trên màn hình: không ghép
+        ],
+        1,
+    ):
+        seg = Segment(1, version, text) if version < 3 else Segment(2, 1, text)
+        region = SimpleNamespace(region_id=seg.region_id, rect=rect)
+        scanner._tracker.regions = lambda region=region: [region]
+        scanner._tracker.get = lambda _id: None
+        scanner._ready_segments = lambda now, s=seg: ([s], {(s.region_id, s.version)}, None)
+        scanner.nearby_labels = lambda batch: []
+        if version == 3:
+            scanner._exchange._said.clear()
+            scanner._exchange.note("Have you eaten?", "Con ăn chưa?", Rect(400, 800, 600, 40))
+        scanner._translate_step(service, ctx, threading.Event())
+    assert shown[0] == "Con ăn chưa?"
+    assert shown[1] == "Rồi."
+    assert shown[2] != "Rồi."
