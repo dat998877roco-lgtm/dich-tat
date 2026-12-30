@@ -21,6 +21,7 @@ import numpy as np
 from dichtat.context.headings import is_chapter_heading
 from dichtat.core.chat_log import ChatLog
 from dichtat.core.columns import dated_rows, grid_cells, same_row, speech_rows
+from dichtat.core.furigana import cover_furigana, reading_between, split_furigana
 from dichtat.core.item_list import split_items
 from dichtat.core.models import OcrLine, Rect, TextBlock
 from dichtat.core.page_layout import LeadingMemory, PageLayout, other_size, text_units
@@ -284,11 +285,14 @@ def _belongs(
     wide: Collection[int] = (),
     starts: Collection[int] = (),
     split: Collection[int] = (),
+    readings: Sequence[tuple[Rect, Rect]] = (),
 ) -> bool:
     prev = block.last.rect
     cur = line.rect
     ref_h = max(1, min(prev.h, cur.h))
     gap = cur.y - prev.bottom
+    if reading := reading_between(prev, cur, readings):
+        gap = min(gap, reading.y - prev.bottom)  # dòng giãn ra để chừa chỗ cho furigana
     if gap < -ref_h:
         return False
     if id(line) in starts:
@@ -314,6 +318,11 @@ def _belongs(
     if overlap > 0:
         return True
     return abs(cur.x - block.rect.x) <= left_tol_ratio * ref_h
+
+
+def _airy(lines: Sequence[OcrLine], readings: Sequence[tuple[Rect, Rect]]) -> bool:
+    pairs = zip(lines, lines[1:], strict=False)
+    return any(reading_between(a.rect, b.rect, readings) for a, b in pairs)
 
 
 def _is_vertical(line: OcrLine) -> bool:
@@ -465,6 +474,9 @@ def group_lines(
         return group_lines(flat, max_gap_ratio, left_tol_ratio, lang, reading, None, look)
 
     tilted, lines = group_tilted(lines, straight)
+    readings: list[tuple[Rect, Rect]] = []
+    if lang in (None, "ja"):
+        lines, readings = split_furigana(lines)
     # Cột chữ dọc gom riêng: gộp theo hàng sẽ nối các cột cạnh nhau từ trái sang (sai thứ tự).
     vertical = [ln for ln in lines if _is_vertical(ln)]
     if vertical:
@@ -486,7 +498,17 @@ def group_lines(
         best_gap: int | None = None
         for block in blocks:
             if _belongs(
-                block, line, max_gap_ratio, left_tol_ratio, page, ink, chat, wide, starts, split
+                block,
+                line,
+                max_gap_ratio,
+                left_tol_ratio,
+                page,
+                ink,
+                chat,
+                wide,
+                starts,
+                split,
+                readings,
             ):
                 gap = line.rect.y - block.last.rect.bottom
                 if best_gap is None or gap < best_gap:
@@ -506,7 +528,7 @@ def group_lines(
         blocks = talk + [
             _OpenBlock(lines=part, rect=reduce(Rect.union, (ln.rect for ln in part)))
             for block in rest
-            for part in split_items(block.lines)
+            for part in split_items(block.lines, _airy(block.lines, readings))
         ]
     for block in blocks:
         block_lang = lang or next((ln.lang for ln in block.lines if ln.lang), None)
@@ -519,6 +541,8 @@ def group_lines(
         result += _group_vertical(vertical, lang)
     if tilted:
         result += tilted
-    if vertical or tilted:
+    if readings:
+        result = cover_furigana(result, readings)
+    if vertical or tilted or readings:
         result.sort(key=lambda b: (b.rect.y, b.rect.x))
     return result

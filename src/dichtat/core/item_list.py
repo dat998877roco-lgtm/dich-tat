@@ -267,13 +267,16 @@ def _bullet_starts(lines: Sequence[OcrLine]) -> list[int]:
     return out
 
 
-def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
-    """Chia một khối đã gom theo hình dạng thành các mục; không phải danh sách thì trả về nguyên."""
+def split_items(lines: Sequence[OcrLine], airy: bool = False) -> list[list[OcrLine]]:
+    """Chia một khối đã gom theo hình dạng thành các mục; không phải danh sách thì trả về nguyên.
+
+    airy: giữa các dòng có furigana, nên dòng giãn rộng không còn là dấu hiệu của danh sách.
+    """
     if starts := _bullet_starts(lines):
         cuts = [*starts, len(lines)]
-        head = [split_items(lines[: starts[0]])] if starts[0] else []
+        head = [split_items(lines[: starts[0]], airy)] if starts[0] else []
         return sum(head, []) + [list(lines[a:b]) for a, b in zip(cuts, cuts[1:], strict=False)]
-    items = _split_list(lines)
+    items = _split_list(lines, airy)
     if len(lines) < 2 or len(items) > 1:
         return items
     room, flush = max(ln.rect.w for ln in lines), _flush(lines)
@@ -285,10 +288,10 @@ def split_items(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
             parts.append([line])
         else:
             parts[-1].append(line)
-    return [item for part in parts for item in _split_list(part)]
+    return [item for part in parts for item in _split_list(part, airy)]
 
 
-def _split_list(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
+def _split_list(lines: Sequence[OcrLine], airy: bool = False) -> list[list[OcrLine]]:
     """Chia khi cả khối là một danh sách: mọi dòng đều là mục riêng."""
     whole = [list(lines)]
     if len(lines) < 2:
@@ -301,7 +304,7 @@ def _split_list(lines: Sequence[OcrLine]) -> list[list[OcrLine]]:
     pairs = list(zip(texts, texts[1:], strict=False))
     size = sorted(ln.rect.w / u for ln, u in zip(lines, units, strict=True))[len(lines) // 2]
     steps = [b.rect.y - a.rect.y for a, b in zip(lines, lines[1:], strict=False)]
-    sparse = min(steps) >= SPARSE_STEP.get(script, SPARSE_STEP_COMMON) * size
+    sparse = not airy and min(steps) >= SPARSE_STEP.get(script, SPARSE_STEP_COMMON) * size
     room = max(ln.rect.w for ln in lines)
     ends = [_END.search(t) is not None for t in texts]
     if all(ends):
