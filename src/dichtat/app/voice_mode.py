@@ -587,6 +587,7 @@ class VoiceTranslator(QObject):
             else 0.0
         )
         limits = getattr(engine, "filter_limits", None)  # mỗi bộ nhận giọng một thang điểm
+        refine = getattr(engine, "refine", None)  # đọc lại câu đã nói xong bằng model tốt hơn
         while not stop.is_set():
             batch = self._next_batch(stop, max_s)
             if not batch:
@@ -605,6 +606,11 @@ class VoiceTranslator(QObject):
             t0 = time.perf_counter()
             try:
                 results = self._spoken.hear(engine, batch)
+                if refine is not None:
+                    results = [
+                        (refine(raw, audio), heard_s)
+                        for (raw, heard_s), audio in zip(results, batch, strict=True)
+                    ]
                 errors = 0
             except SttError as e:
                 errors += 1

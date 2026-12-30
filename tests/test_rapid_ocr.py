@@ -164,6 +164,9 @@ class _Result:
         self.scores = [0.95]
 
 
+NAMES = {"ko-hw": "viết tay", "ko-v6": "v6", "ja-game": "game"}
+
+
 def _fake_engine(monkeypatch, tmp_path, fetch=None):
     """RapidOcr với bộ đọc giả: mỗi model trả tên của nó. Model PP-OCRv6 tiếng Hàn coi như không
     tải được (test riêng ở dưới)."""
@@ -174,11 +177,11 @@ def _fake_engine(monkeypatch, tmp_path, fetch=None):
 
     def engine(self, lang):
         built.append(lang)
-        return lambda image, **kw: _Result({"ko-hw": "viết tay", "ko-v6": "v6"}.get(lang, "thường"))
+        return lambda image, **kw: _Result(NAMES.get(lang, "thường"))
 
     monkeypatch.setattr(mod.RapidOcr, "_engine", engine)
     ocr = mod.RapidOcr("ko", hw_dir=tmp_path / "hw", v6_dir=tmp_path / "v6", fetch=fetch)
-    ocr._v6.state = "failed"
+    ocr._v6.state = ocr._ja_game.state = "failed"
     return ocr, built
 
 
@@ -355,6 +358,74 @@ def test_broken_v6_model_falls_back_for_the_session(monkeypatch, tmp_path):
     img = np.zeros((40, 80, 3), np.uint8)
     assert [ln.text for ln in ocr.recognize(img, "ko")] == ["thường"]
     assert ocr._v6.state == "failed"
+
+
+def _ja_files(monkeypatch):
+    import hashlib
+
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    data = {"rec.onnx": b"model", "dict.txt": "あ\nい\n".encode()}
+    monkeypatch.setattr(
+        mod, "JA_GAME_FILES", {n: hashlib.sha256(b).hexdigest() for n, b in data.items()}
+    )
+    return lambda url, dest: dest.write_bytes(data[url.rsplit("/", 1)[1]])
+
+
+def test_japanese_switches_to_the_game_model_once_downloaded(monkeypatch, tmp_path):
+    import time
+
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    fetch, urls = _ja_files(monkeypatch), []
+    _fake_engine(monkeypatch, tmp_path)
+    folder = tmp_path / "ja"
+    ocr = mod.RapidOcr("ja", fetch=lambda u, d: (urls.append(u), fetch(u, d)), ja_dir=folder)
+    img = np.zeros((40, 80, 3), np.uint8)
+    ocr.recognize(img)
+    for _ in range(100):
+        if ocr._ja_game.state != "loading":
+            break
+        time.sleep(0.02)
+    assert [(ln.text, ln.lang) for ln in ocr.recognize(img)] == [("game", "ja")]
+    assert len(urls) == 2 and all(mod.JA_GAME_COMMIT in u for u in urls)
+    assert [ln.text for ln in ocr.recognize(img, "zh")] == ["thường"]  # tiếng Trung giữ model cũ
+
+
+def test_japanese_reads_with_the_bundled_model_when_the_download_fails(monkeypatch, tmp_path):
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    _fake_engine(monkeypatch, tmp_path)
+    ocr = mod.RapidOcr("ja", ja_dir=tmp_path / "ja")
+    ocr._ja_game._download()  # mạng bị chặn trong test
+    assert ocr._ja_game.state == "failed" and not mod.ja_game_ready(tmp_path / "ja")
+    assert [ln.text for ln in ocr.recognize(np.zeros((40, 80, 3), np.uint8))] == ["thường"]
+
+
+def test_japanese_game_model_gets_its_own_files_and_wider_crops(monkeypatch, tmp_path):
+    import rapidocr
+
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    made = []
+
+    class Engine:
+        def __init__(self, params):
+            made.append(params)
+
+        def crop_text_regions(self, img, boxes):
+            return "gốc"
+
+    monkeypatch.setattr(rapidocr, "RapidOCR", Engine)
+    folder = tmp_path / "ja"
+    folder.mkdir()
+    for name in mod.JA_GAME_FILES:
+        (folder / name).write_bytes(b"x")
+    ocr = mod.RapidOcr("ja", ja_dir=folder)
+    assert list(ocr._engines) == ["ja-game"]  # có sẵn trên máy: không nạp thêm model thường
+    assert made[0]["Rec.model_path"] == str(folder / "rec.onnx")
+    assert made[0]["Rec.rec_keys_path"] == str(folder / "dict.txt")
+    assert ocr._engines["ja-game"].crop_text_regions.__name__ == "crop_wide"
 
 
 def _char_strip(widths_gaps, height=30):

@@ -23,11 +23,13 @@ import tarfile
 import threading
 import urllib.request
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from dichtat.engines.stt.base import FilterLimits, SttError, Transcript
+from dichtat.engines.stt.tinyasr import KoreanReader
 
 log = logging.getLogger(__name__)
 
@@ -180,6 +182,7 @@ class SenseVoiceEngine:
         self._lang_ids: dict[str, int] = {}
         self._mel = _mel_banks()
         self._window = np.hamming(_WIN).astype(np.float32)
+        self._korean = KoreanReader(self._threads)
 
     def is_downloaded(self) -> bool:
         return all((self._dir / name).is_file() for name in FILES)
@@ -298,3 +301,14 @@ class SenseVoiceEngine:
             duration_s=duration,
             language_prob=lang_prob,
         )
+
+    def refine(self, heard: Transcript, audio: np.ndarray) -> Transcript:
+        """Câu đã nói xong: tiếng Hàn thì đọc lại bằng TinyASR (sai ít hơn, nhất là lẫn nhạc).
+        Độ dài lệch hẳn nhau là một bên nghe hụt hay bịa thêm: giữ câu SenseVoice."""
+        if heard.language != "ko" or heard.avg_logprob < SENSEVOICE_LIMITS.drop_below:
+            return heard
+        text = self._korean.read(np.asarray(audio, np.float32).reshape(-1))
+        old, new = (sum(ch.isalnum() for ch in t) for t in (heard.text, text or ""))
+        if not text or not old / 2 <= new <= max(2 * old, old + 8):
+            return heard
+        return replace(heard, text=text)

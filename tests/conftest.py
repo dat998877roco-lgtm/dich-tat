@@ -26,6 +26,17 @@ def _isolated_data_dir(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("DICHTAT_HOME", str(tmp_path_factory.mktemp("dichtat-home")))
 
 
+@pytest.fixture(autouse=True)
+def _no_model_download(monkeypatch):
+    """Test không tải model đọc chữ từ mạng: bộ đọc dùng model sẵn trong gói rapidocr."""
+    import dichtat.engines.ocr.rapid_ocr as mod
+
+    def offline(url, dest):
+        raise OSError("test không dùng mạng")
+
+    monkeypatch.setattr(mod, "_download", offline)
+
+
 @pytest.fixture
 def db():
     return Database(":memory:")

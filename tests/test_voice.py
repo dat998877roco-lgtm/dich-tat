@@ -434,6 +434,27 @@ def test_voice_translates_what_the_speaker_meant(qapp):
         voice.stop()
 
 
+def test_voice_rereads_finished_lines_with_the_better_model(qapp):
+    """Bộ nhận giọng có refine(): câu đã nói xong được đọc lại, mỗi câu đúng đoạn tiếng của nó."""
+    from dataclasses import replace
+
+    from dichtat.core.models import TranslationContext
+
+    class Better(FakeEngine):
+        def refine(self, heard, audio):
+            return replace(heard, text=f"{heard.text} {audio.size}")
+
+    source = FakeSource([np.ones(100, np.float32), np.ones(200, np.float32)])
+    voice, _ = make_voice(source, Better(["Come here.", "Go away."]))
+    heard = []
+    voice.line_heard.connect(lambda i, t: heard.append(t))
+    voice.start("mock", TranslationContext(), None)
+    try:
+        assert wait_for(qapp, lambda: heard == ["Come here. 100", "Go away. 200"])
+    finally:
+        voice.stop()
+
+
 def test_voice_skips_vietnamese_and_reports_errors(qapp):
     from dichtat.core.models import TranslationContext
 

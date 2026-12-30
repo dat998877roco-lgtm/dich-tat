@@ -34,6 +34,14 @@ datas += [
     (str(SRC / "dichtat/render/serif.onnx"), "dichtat/render"),
     (str(SRC / "dichtat/render/serif.NGUON.txt"), "dichtat/render"),
 ]
+# Danh sách từ ghép tiếng Việt để xuống dòng không cắt đôi từ, đọc cạnh tidy_wrap.py.
+datas += [
+    (str(SRC / "dichtat/render/tu_ghep.txt.gz"), "dichtat/render"),
+    (str(SRC / "dichtat/render/tu_ghep.NGUON.txt"), "dichtat/render"),
+]
+# TinyASR đọc lại câu tiếng Hàn, nạp cạnh tinyasr.py; tệp NGUON ghi nguồn và cách dựng.
+binaries += [(str(SRC / "dichtat/engines/stt/tinyasr.dll"), "dichtat/engines/stt")]
+datas += [(str(SRC / "dichtat/engines/stt/tinyasr.NGUON.txt"), "dichtat/engines/stt")]
 # Bảng cách đọc tên người Nhật, đọc cạnh names_ja.py; tệp NGUON giữ thông báo bản quyền.
 datas += [
     (str(SRC / "dichtat/context/ten_nhat.tsv.gz"), "dichtat/context"),

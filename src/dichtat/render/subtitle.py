@@ -26,6 +26,7 @@ from dichtat.render.text_style import (
     make_font,
     outline_color_for,
 )
+from dichtat.render.tidy_wrap import even_width, keep_compounds
 
 POSITIONS = ("bottom", "top")
 _FLAGS_TEXT = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignHCenter)
@@ -205,6 +206,8 @@ class SubtitleWindow(QWidget):
             text = keep_last_words(raw) if is_translation else raw
             px = self.font_px if is_translation else max(12, int(self.font_px * 0.72))
             font = make_font(self.font_family, px, self.bold and is_translation)
+            if is_translation:
+                text = keep_compounds(font, text, width - 32)
             h = QFontMetricsF(font).boundingRect(QRectF(0, 0, width - 32, 1e6), _FLAGS_TEXT, text)
             color = QColor(255, 255, 255) if is_translation else QColor(215, 215, 215)
             laid.append((text, font, color, h.height()))
@@ -340,7 +343,8 @@ class SubtitleWindow(QWidget):
         y += 8
         for text, font, color, h in laid:
             painter.setFont(font)
-            box = QRectF(16, y, width - 32, h)
+            wide = even_width(font, text, width - 32)
+            box = QRectF((width - wide) / 2, y, wide, h)
             if outlined:
                 px = max(1.0, font.pixelSize() / 12)
                 draw_text(painter, box, flags, text, color, outline_color_for(color), px)
