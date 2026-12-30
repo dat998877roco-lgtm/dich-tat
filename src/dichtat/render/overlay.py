@@ -31,6 +31,7 @@ from dichtat.render.text_style import (
     outline_color_for,
     tune_font,
 )
+from dichtat.render.tidy_wrap import even_width, keep_compounds, plain
 
 
 class DisplayMode(StrEnum):
@@ -234,6 +235,9 @@ def _edge_indent(inner: QRectF, text_w: float, inset: float | None = None) -> fl
 
 def _wrap_rect(font: QFont, text: str, inner: QRectF, align: str | None) -> QRectF:
     """Vùng vẽ đoạn tự xuống dòng, lùi vào ở phía chữ gốc thẳng mép."""
+    if align == CENTER:
+        spare = inner.width() - even_width(font, text, inner.width())
+        return inner.adjusted(spare / 2, 0, -spare / 2, 0)
     if align not in (LEFT, RIGHT):
         return inner
     flags = int(Qt.TextFlag.TextWordWrap)
@@ -371,7 +375,7 @@ CONDENSE_GAIN = 1.08
 
 
 def _elided(lay: ReplaceLayout, text: str) -> bool:
-    return lay.text != text
+    return plain(lay.text) != plain(text)
 
 
 def layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) -> ReplaceLayout:
@@ -415,6 +419,7 @@ def _layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) ->
         return ReplaceLayout(font, text, box, where, _SINGLE_FLAGS, True)
     flags = wrap_flags(item.align)
     if wrap_ok:
+        text = keep_compounds(wrap_font, text, inner.width())
         where = _wrap_rect(wrap_font, text, inner, item.align)
         return ReplaceLayout(wrap_font, text, box, where, flags, False)
     # Cỡ nhỏ nhất vẫn không vừa: rút gọn.
@@ -526,6 +531,7 @@ class OverlayWindow(QWidget):
                     self.max_font_px,
                     self.min_font_px,
                 )
+                text = keep_compounds(font, text, item.w - 2 * PADDING)
                 box = place_box(item, needed, self.mode, float(self.height()))
                 text_rect = box.adjusted(PADDING, PADDING, -PADDING, -PADDING)
             painter.setFont(font)

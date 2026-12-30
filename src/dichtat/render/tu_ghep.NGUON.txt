@@ -1,0 +1,5 @@
+tu_ghep.txt.gz: 11.893 từ ghép và tên gọi tiếng Việt, mỗi dòng một từ, dùng trong tidy_wrap.py.
+Lập cho Dịch Tất ngày 31/12/2026: tách từ 2,3 triệu câu của Wikipedia tiếng Việt (bản 20231101, bộ
+wikimedia/wikipedia trên Hugging Face, CC BY-SA 3.0) bằng pyvi 0.1.1 của Viet-Trung Tran (MIT), giữ
+các từ gặp từ 8 lần và ít nhất 80% số lần các âm tiết đó đứng liền nhau là một từ. Chỉ lấy danh sách
+từ, không lấy câu nào của Wikipedia.

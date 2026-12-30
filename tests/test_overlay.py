@@ -85,7 +85,7 @@ def test_layout_replace_stays_inside_original_box(qapp):
     # Nhãn menu dịch ra dài hơn nhiều: co chữ, không nới ngang, không nới xuống
     label = OverlayItem(100, 200, 60, 20, "Nhật ký nhiệm vụ")
     lay = layout_replace(label, label.text, base, 48)
-    assert _inside(label, lay) and lay.text == label.text
+    assert _inside(label, lay) and lay.text.replace("\u00a0", " ") == label.text
     assert REPLACE_MIN_PX <= lay.font.pixelSize() < 16
     # Đoạn nhiều dòng (khung thoại): tự xuống dòng, căn trái, trong khung
     para = OverlayItem(100, 600, 500, 90, "Hãy tìm thanh kiếm bị mất trong hang động phía bắc " * 2)
