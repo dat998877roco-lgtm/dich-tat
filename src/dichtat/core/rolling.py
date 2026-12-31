@@ -212,7 +212,23 @@ class CaptionStream:
         self._clip_votes = 0  # số lần đọc lại cho thấy trình phát che chân chữ dòng dưới
 
     def matches(self, rows: Sequence[str]) -> bool:
-        return self._align([t for row in rows for t in tokens(row)]) is not None
+        found = self._align([t for row in rows for t in tokens(row)])
+        return found is not None or self._moved_up(rows) is not None
+
+    def _moved_up(self, rows: Sequence[str]) -> tuple[int, int, int] | None:
+        """Dòng dưới cùng lần trước chỉ có một, hai từ ("Simon") nay nằm trên một dòng mới: vẫn là
+        lời đó nói tiếp, dù quá ít từ trùng. Dòng đó có thể nhảy lên lúc chưa đọc hết, nên hai từ
+        cuối trùng với hai từ đầu là đủ. Kết quả như của `_align`."""
+        if len(rows) < 2 or not self.words:
+            return None
+        old = [_fold(w) for w in self.words]
+        new = [_fold(w) for row in rows for w in tokens(row)]
+        row = len(old) - self._row
+        for size in range(min(len(old), len(new)), 0, -1):
+            if old[-size:] == new[:size]:
+                whole = size == row == len(tokens(rows[0]))
+                return (len(old) - size, len(old), size) if size > 1 or whole else None
+        return None
 
     def _align(self, new: list[str]) -> tuple[int, int, int] | None:
         """(vị trí của new[0] trong chuỗi, số từ cũ còn đúng, số từ của new đã có); None: không
@@ -240,7 +256,7 @@ class CaptionStream:
             breaks.append(len(new))
         if not new:
             return Step.SAME
-        found = self._align(new)
+        found = self._align(new) or self._moved_up(rows)
         if found is None:
             fresh = not self.words
             self.words, self._ends = new, set(breaks[:-1])

@@ -21,6 +21,7 @@ from typing import Protocol
 import numpy as np
 
 from dichtat.context.ui_words import ui_word_translation
+from dichtat.core.bullets import mark_bullets
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
 from dichtat.core.follow import Look, altered, find_all, take_look, to_gray
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
@@ -760,7 +761,7 @@ class ScreenPipeline:
             if not self.follow_scroll and self.subtitles is None:
                 flat = [ln for ln in found if ln.tilt is None]  # hình phím chỉ dò ở chữ nằm ngang
                 tilted = [ln for ln in found if ln.tilt is not None]
-                found = join_icons(flat, crop, self._read_piece) + tilted
+                found = mark_bullets(join_icons(flat, crop, self._read_piece), crop) + tilted
             for line in found:
                 # Toạ độ OCR tính theo ảnh cắt -> đổi sang toạ độ màn hình.
                 icons = tuple(icon.offset(dx, dy) for icon in line.icons)

@@ -56,6 +56,23 @@ def ink_mask(img: np.ndarray, row_h: float, box: tuple[slice, slice]) -> np.ndar
     return cv2.dilate(mask, _BOX).astype(bool)
 
 
+def _blobs(img: np.ndarray, row_h: float) -> np.ndarray:
+    """Các hình đặc (dấu ●, ■) nhỏ hơn dòng chữ, cả mép mờ."""
+    size = 2 * max(1, round(0.9 * row_h / 2)) + 1
+    padded = cv2.copyMakeBorder(img, size, size, size, size, cv2.BORDER_REPLICATE)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (size, size))
+    out = np.zeros(padded.shape[:2], np.uint8)
+    for op in (cv2.MORPH_TOPHAT, cv2.MORPH_BLACKHAT):
+        found = cv2.morphologyEx(padded, op, kernel).max(axis=2)
+        count, marks, stats, _ = cv2.connectedComponentsWithStats((found > 90).astype(np.uint8))
+        for i in range(1, count):
+            w, h, area = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT], stats[i, 4]
+            round_ = abs(int(w) - int(h)) <= max(1.5, 0.25 * max(w, h)) and area >= 0.65 * w * h
+            if round_ and 0.2 * row_h <= max(w, h) <= row_h:
+                out |= (marks == i).astype(np.uint8)
+    return cv2.dilate(out, _RIM)[size:-size, size:-size].astype(bool)
+
+
 def _glows(img: np.ndarray, kept: np.ndarray, outside: np.ndarray) -> bool:
     """Phần còn lại giữa các nét (`kept`) mang màu của quầng sáng chứ không phải của nền."""
     diffs = []
@@ -122,6 +139,9 @@ def erased_patch(
     row_h = rect.h / rows if rows == 1 else 0.8 * rect.h / rows
     holes = np.zeros(img.shape[:2], bool)
     holes[spot] = ink_mask(img, row_h, box)[spot]
+    # Dấu chấm đầu mục to hơn một nét nên không lọt vào mặt nạ trên: tìm riêng ở lề trái.
+    side = box[0], slice(box[1].start, min(box[1].stop, box[1].start + round(1.2 * row_h)))
+    holes[side] |= _blobs(img[side], row_h)
     holes |= avoid_mask(img.shape[:2], ax, ay, avoid)
     for icon in icons:
         more = max(1, round(_ICON_EDGE * icon.h))

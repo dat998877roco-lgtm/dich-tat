@@ -1,0 +1,74 @@
+"""Dấu đầu mục OCR bỏ sót: tìm trên hình, ghi lại vào chữ, và xoá khỏi nền."""
+
+import cv2
+import numpy as np
+import pytest
+
+from dichtat.core.bullets import keep_mark, mark_bullets
+from dichtat.core.models import OcrLine, Rect
+from dichtat.render.erase import erased_patch
+
+BG, FG = (36, 28, 24), (235, 235, 235)
+FIRST, SECOND = Rect(44, 20, 300, 20), Rect(20, 48, 320, 20)
+
+
+def _frame(mark: str = "round") -> np.ndarray:
+    img = np.full((90, 400, 3), BG, np.uint8)
+    for r in (FIRST, SECOND):
+        for x in range(r.x, r.right - 8, 14):
+            cv2.rectangle(img, (x, r.y + 3), (x + 2, r.bottom - 4), FG, -1)
+    if mark == "round":
+        cv2.circle(img, (27, 30), 6, FG, -1, cv2.LINE_AA)
+    elif mark == "square":
+        cv2.rectangle(img, (21, 24), (32, 35), FG, -1)
+    elif mark == "ring":
+        cv2.circle(img, (27, 30), 6, FG, 2, cv2.LINE_AA)
+    elif mark == "two":
+        cv2.circle(img, (24, 30), 3, FG, -1)
+        cv2.circle(img, (34, 30), 3, FG, -1)
+    return img
+
+
+def _lines(first: str = "Destroy all monsters") -> list[OcrLine]:
+    return [OcrLine(first, FIRST), OcrLine("your opponent controls.", SECOND)]
+
+
+@pytest.mark.parametrize(("mark", "sign"), [("round", "●"), ("square", "■")])
+def test_missed_bullet_is_put_back(mark, sign):
+    first, second = mark_bullets(_lines(), _frame(mark))
+    assert first.text == f"{sign} Destroy all monsters"
+    assert first.rect.x <= 22 and first.rect.right == FIRST.right
+    assert second == _lines()[1]
+
+
+@pytest.mark.parametrize("mark", ["none", "ring", "two"])
+def test_other_shapes_are_left_alone(mark):
+    assert mark_bullets(_lines(), _frame(mark)) == _lines()
+
+
+def test_bullet_already_read_is_not_doubled():
+    assert mark_bullets(_lines("●Destroy all"), _frame()) == _lines("●Destroy all")
+
+
+def test_line_without_a_neighbour_is_left_alone():
+    assert mark_bullets(_lines()[:1], _frame()) == _lines()[:1]
+
+
+def test_bullet_is_erased_under_the_translation():
+    box = FIRST.union(SECOND)
+    patch = erased_patch(_frame(), box, 2, 3)
+    assert np.abs(patch.astype(int) - BG[::-1]).sum(axis=2).max() < 60
+
+
+@pytest.mark.parametrize(
+    ("source", "raw", "shown"),
+    [
+        ("● Destroy all monsters.", "Tiêu diệt tất cả quái vật.", "● Tiêu diệt tất cả quái vật."),
+        ("■Fixed a crash.", "■ Đã sửa lỗi treo.", "■ Đã sửa lỗi treo."),
+        ("Destroy all monsters.", "Tiêu diệt tất cả quái vật.", "Tiêu diệt tất cả quái vật."),
+        ("●", "", ""),
+        ("", "", ""),
+    ],
+)
+def test_bullet_dropped_by_the_model_comes_back(source, raw, shown):
+    assert keep_mark(source, raw) == shown

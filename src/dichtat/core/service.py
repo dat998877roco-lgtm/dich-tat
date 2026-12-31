@@ -40,6 +40,7 @@ from dichtat.context.short_answer import is_short_reply, short_answer
 from dichtat.context.sound_effects import translate_sfx
 from dichtat.context.stutter import stutter_in_vietnamese, without_stutter
 from dichtat.context.ui_words import ui_word_translation
+from dichtat.core.bullets import keep_mark
 from dichtat.core.models import Address, Segment, Translation, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.storage.db import Database
@@ -61,7 +62,7 @@ def _display(source: str, raw: str) -> str | None:
     text = fix_sentence_case(source, fix_vi_spelling(text))
     if not text and sum(ch.isalpha() for ch in source) >= 2:
         return None
-    return text
+    return keep_mark(source, text)
 
 
 def _same(seg: Segment) -> str:

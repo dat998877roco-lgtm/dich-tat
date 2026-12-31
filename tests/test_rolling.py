@@ -617,3 +617,30 @@ def test_misread_word_in_the_bottom_row_waits_even_when_the_row_looks_whole():
     stream.feed(["they have only very uh sparse trees and", "some"], 0.6)
     later = [u.text for t in (0.7, 1.2, 1.8, 2.5) if (u := stream.unit(t)) is not None]
     assert later and not any(" ry " in t for t in later)
+
+
+def test_a_one_word_row_that_moves_up_keeps_the_waiting_words():
+    """Laptop 31/12: hàng dưới mới có "Simon" thì nhảy lên, "thank you Thank You" bị bỏ mất."""
+    stream = CaptionStream()
+    seen = []
+    for t, rows in enumerate(
+        [
+            ["rest of the rest of the day from", "Professor Martin thank"],
+            ["rest of the rest of the day from", "Professor Martin thank you Thank"],
+            ["Professor Martin thank you Thank You", "Simon"],
+            ["Simon", "right"],
+            ["Simon", "right so I am going to"],
+            ["right so I am going to talk about", "the early history of Islam"],
+        ]
+    ):
+        assert stream.feed(rows, float(t)) is not Step.OTHER
+        # Lần thứ ba máy đọc xong mà chưa kịp lấy câu ra.
+        unit = None if t == 2 else stream.unit(float(t))
+        seen += [unit.text] if unit else []
+    assert any("thank you Thank You Simon" in text for text in seen)
+
+
+def test_an_unrelated_caption_still_starts_a_new_one():
+    stream = CaptionStream()
+    stream.feed(["we walked along the river", "until night"], 0.0)
+    assert stream.feed(["the price of gold", "rose again today"], 1.0) is Step.OTHER
