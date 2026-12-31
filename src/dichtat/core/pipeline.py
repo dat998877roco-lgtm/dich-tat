@@ -148,6 +148,8 @@ PIECES_KEPT = 64  # số mẩu chữ cạnh hình phím nhớ lại
 
 # Chữ trong game dời chưa quá chừng này điểm ảnh, hoặc chừng này lần chiều cao khung, thì khung đứng
 # yên: nút đung đưa, phồng nhẹ không làm bản dịch rung theo. Bằng mức của tracker lúc đọc lại.
+EDGE_NEAR = 2  # mép vùng quét cách mép chữ chừng này thì coi là cắt sát chữ
+EDGE_ROOM = 8  # khi đó chừa thêm chừng này bên cạnh chữ
 STILL_PX = 4
 STILL_RATIO = 0.15
 
@@ -217,6 +219,23 @@ class ComicDetector(Protocol):
     def detect(self, image: np.ndarray) -> list[ComicBox]: ...
 
 
+def _room_beside(area: Rect, known: Sequence[Rect]) -> Rect:
+    """`area` nới thêm một chút sang trái, phải khi mép của nó nằm sát mép một vùng chữ.
+
+    Laptop 31/12, Master Duel: Windows OCR mất chữ đầu khi ảnh cắt sát mép chữ ("Main Deck" thành
+    "ain Deck", "Discover" thành ")iSCOver"), chừa 8 px thì đọc đúng. Không nới lên xuống và không
+    chạm vùng chữ khác: hàng bên cạnh bị cắt nửa thì đọc sai theo (nới mọi phía, mọi vùng đo tệ
+    hơn)."""
+    inside = [r for r in known if area.intersection(r) is not None]
+    others = [r for r in known if r not in inside and r.y < area.bottom and r.bottom > area.y]
+    left, right = area.x, area.right
+    if any(r.x - left <= EDGE_NEAR for r in inside):
+        left = max([left - EDGE_ROOM, *(r.right for r in others if r.right <= area.x)])
+    if any(right - r.right <= EDGE_NEAR for r in inside):
+        right = min([right + EDGE_ROOM, *(r.x for r in others if r.x >= area.right)])
+    return Rect(left, area.y, right - left, area.h)
+
+
 class ScreenPipeline:
     def __init__(
         self,
@@ -284,7 +303,6 @@ class ScreenPipeline:
         self.rolling = RollingCaptions()
         self._rolling_id: int | None = None
         self._pieces: dict[tuple, list[OcrLine]] = {}  # chữ cạnh các hình phím đã đọc
-        self._whole: list[tuple[Rect, Rect]] = []  # (khung đã bỏ hình phím, khung lúc vừa đọc)
         self._recent_gone: list[tuple[float, Rect, str]] = []  # (lúc xoá, khung, bản dịch)
 
     def reset(self) -> list[int]:
@@ -299,7 +317,6 @@ class ScreenPipeline:
         self._force = []
         self._under_cover = []
         self._recent_gone = []
-        self._whole = []
         self._looks.clear()
         self._recheck.clear()
         self.followed = []
@@ -734,14 +751,12 @@ class ScreenPipeline:
         areas = self._expand_to_known_regions(areas, origin, w, h)
 
         lines: list[OcrLine] = []
-        read: list[Rect] = []  # khung các dòng lúc vừa đọc, chưa bỏ hình phím
         for area in areas:
             crop = frame[area.y : area.bottom, area.x : area.right]
             if crop.size == 0:
                 continue
             found = self._ocr.recognize(crop, self._ocr_lang)
             dx, dy = origin.x + area.x, origin.y + area.y
-            read += [ln.rect.offset(dx, dy) for ln in found]
             if not self.follow_scroll and self.subtitles is None:
                 flat = [ln for ln in found if ln.tilt is None]  # hình phím chỉ dò ở chữ nằm ngang
                 tilted = [ln for ln in found if ln.tilt is not None]
@@ -757,7 +772,6 @@ class ScreenPipeline:
         hidden_gone += over
         if not self.follow_scroll and subs is None:
             lines = self._without_keys(lines, frame, origin)
-            self._remember_whole(lines, read, screen)
         lines = [ln for ln in lines if worth_tracking(ln.text, self._ocr_lang)]
         lines = self._drop_faded(lines, frame, origin)
         if subs is not None:
@@ -798,29 +812,6 @@ class ScreenPipeline:
             areas,
             {"diff": (t1 - t0) * 1000, "ocr": (t2 - t1) * 1000, "track": (t3 - t2) * 1000},
         )
-
-    def _remember_whole(
-        self, lines: Sequence[OcrLine], read: Sequence[Rect], areas: Sequence[Rect]
-    ) -> None:
-        """Nhớ khung lúc vừa đọc của các dòng đã cắt bớt hình phím.
-
-        Laptop 31/12, Master Duel: "• Main Deck" bỏ dấu chấm thì khung bắt đầu sau chữ M 1 px, lần
-        quét sau cắt ảnh theo khung đó nên đọc ra "ain Deck"."""
-        self._whole = [
-            (cut, whole)
-            for cut, whole in self._whole
-            if not any(cut.intersection(area) for area in areas)
-        ]
-        same = set(read)
-        for line in lines:
-            if line.rect in same:
-                continue
-            whole = line.rect
-            for rect in read:
-                if rect.intersection(line.rect) is not None:
-                    whole = whole.union(rect)
-            if whole != line.rect:
-                self._whole.append((line.rect, whole))
 
     def _read_piece(self, crop: np.ndarray) -> list[OcrLine]:
         """Đọc mẩu chữ cạnh một hình phím. Màn hình đứng yên thì mẩu y như lần trước: dùng lại."""
@@ -1077,19 +1068,14 @@ class ScreenPipeline:
 
         Tránh OCR nửa câu khi chỉ một phần hộp thoại thay đổi.
         """
-        known = []
-        for region in self.tracker.regions():
-            rect = region.rect
-            for cut, whole in self._whole:  # dòng đã bỏ hình phím: đọc lại cả khung lúc đầu
-                if cut.intersection(region.rect) is not None:
-                    rect = rect.union(whole)
-            known.append(rect.offset(-origin.x, -origin.y))
+        known = [r.rect.offset(-origin.x, -origin.y) for r in self.tracker.regions()]
         out: list[Rect] = []
         for area in areas:
             grown = area
             for rect in known:
                 if grown.intersection(rect) is not None:
                     grown = grown.union(rect)
+            grown = _room_beside(grown, known)
             x0, y0 = max(0, grown.x), max(0, grown.y)
             x1, y1 = min(w, grown.right), min(h, grown.bottom)
             if x1 > x0 and y1 > y0:

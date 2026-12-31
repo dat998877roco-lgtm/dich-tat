@@ -1,7 +1,7 @@
 import numpy as np
 
 from dichtat.core.models import Rect, TranslationContext
-from dichtat.core.pipeline import ScreenPipeline
+from dichtat.core.pipeline import ScreenPipeline, _room_beside
 from dichtat.core.service import TranslationService
 from dichtat.engines.translate.mock import MockTranslator
 from tests.conftest import FakeOcr, blank, paint
@@ -397,3 +397,16 @@ def test_half_covered_line_is_read_whole_after_the_cover_leaves(db):
     ocr.frame, ocr.lines = again, [("The whole line", rect)]
     res = pipe.scan(again, ORIGIN)
     assert [s.text for s in res.segments] == ["The whole line"]
+
+
+def test_scan_area_leaves_room_beside_text_it_would_cut_against():
+    """Laptop 31/12: ảnh cắt sát mép chữ thì Windows OCR mất chữ đầu ("Main Deck" -> "ain Deck")."""
+    label = Rect(605, 258, 104, 19)
+    assert _room_beside(Rect(605, 256, 107, 144), [label]) == Rect(597, 256, 115, 144)
+    # Mép đã xa chữ thì để nguyên; không nới lên xuống.
+    assert _room_beside(Rect(560, 258, 200, 19), [label]) == Rect(560, 258, 200, 19)
+    # Không lấn sang chữ của vùng bên cạnh cùng hàng, hàng khác thì không cản.
+    left = Rect(500, 258, 101, 19)
+    below = Rect(500, 300, 104, 19)
+    assert _room_beside(label, [label, left, below]) == Rect(601, 258, 116, 19)
+    assert _room_beside(Rect(10, 10, 50, 20), []) == Rect(10, 10, 50, 20)

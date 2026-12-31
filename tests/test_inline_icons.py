@@ -284,37 +284,3 @@ def test_bullet_row_counts_as_latin():
     assert _is_latin("• Discovery")
     assert _is_latin("Yu—Gi—Oh! TCG")
     assert not _is_latin("アイテム • 回復")
-
-
-def test_a_line_that_lost_its_icon_is_read_again_in_full(monkeypatch) -> None:  # noqa: ANN001
-    """Laptop 31/12: "• Main Deck" bỏ dấu chấm, lần quét sau cắt mất chữ M ("ain Deck")."""
-    whole, cut = Rect(200, 47, 160, 28), Rect(223, 47, 137, 28)
-    crops: list[tuple[int, int]] = []
-
-    class Ocr:
-        name = "giả"
-
-        def recognize(self, image: np.ndarray, lang: str | None = None) -> list[OcrLine]:  # noqa: ARG002
-            crops.append(image.shape[:2])
-            if image.shape[1] == 640:
-                return [OcrLine("• Main Deck", whole)]
-            return [OcrLine("• Main Deck", Rect(0, 0, whole.w, whole.h))]
-
-    def without_bullet(lines, _frame, _read):  # noqa: ANN001, ANN202
-        return [OcrLine("Main Deck", Rect(ln.rect.x + 23, ln.rect.y, 137, 28)) for ln in lines]
-
-    monkeypatch.setattr("dichtat.core.pipeline.join_icons", without_bullet)
-    pipeline = ScreenPipeline(Ocr(), ocr_lang="en")
-    at = Rect(0, 0, 640, 120)
-    pipeline.scan(_frame(None), at)
-    (region,) = pipeline.tracker.regions()
-    assert (region.source_text, region.rect) == ("Main Deck", cut)
-
-    inside = Rect(240, 50, 10, 10)
-    (area,) = pipeline._expand_to_known_regions([inside], at, 640, 120)
-    assert area == whole
-    far = Rect(500, 0, 10, 10)
-    assert pipeline._expand_to_known_regions([far], at, 640, 120) == [far]
-
-    pipeline.reset()
-    assert pipeline._whole == []
