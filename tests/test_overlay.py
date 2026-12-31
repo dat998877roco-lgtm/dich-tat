@@ -451,3 +451,20 @@ def test_rounded_box_leaves_the_corner_pixel_clear(qapp):
     p.end()
     assert QColor.fromRgba(img.pixel(0, 0)).alpha() < 128
     assert QColor.fromRgba(img.pixel(50, 20)).alpha() == 255
+
+
+def test_blend_background_is_drawn_with_rounded_corners(qapp):
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from dichtat.render.overlay import draw_image_rounded
+
+    src = QImage(100, 40, QImage.Format.Format_ARGB32)
+    src.fill(QColor(200, 30, 30))
+    img = QImage(100, 40, QImage.Format.Format_ARGB32)
+    img.fill(0)
+    p = QPainter(img)
+    draw_image_rounded(p, QRectF(0, 0, 100, 40), src)
+    p.end()
+    assert QColor.fromRgba(img.pixel(0, 0)).alpha() < 128
+    assert QColor.fromRgba(img.pixel(50, 20)).alpha() == 255
