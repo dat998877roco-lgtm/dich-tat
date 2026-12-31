@@ -402,6 +402,13 @@ def _group_vertical(lines: Sequence[OcrLine], lang: str | None) -> list[TextBloc
     return out
 
 
+def part_of(block: TextBlock, start: int, end: int) -> TextBlock:
+    """Khối chỉ gồm các dòng `start` tới trước `end` của `block`."""
+    lines = block.lines[start:end]
+    text = join_lines([ln.text for ln in lines], block.lang)
+    return TextBlock(lines, reduce(Rect.union, (ln.rect for ln in lines)), text, block.lang)
+
+
 def _button_rows(rows: Sequence[OcrLine]) -> set[int]:
     """Id các dòng là một hàng nút nằm gọn dưới một dòng dài: "Back        Next" dưới lời hướng
     dẫn. Nút bên trái thẳng lề với đoạn văn nên trông như dòng cuối của đoạn."""

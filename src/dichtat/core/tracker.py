@@ -29,6 +29,7 @@ from enum import Enum
 
 from dichtat.context.normalize import loose_key, normalize_text, number_marks
 from dichtat.core.alignment import lines_align, row_count, row_rects
+from dichtat.core.bullets import SOLID_MARKS
 from dichtat.core.models import Rect, TextBlock, TextRegion, Translation
 
 
@@ -52,6 +53,8 @@ class TrackerUpdate:
 
 # Hai chữ giống nhau từ mức này trở lên (so khóa lỏng) là "đổi chút ít": chờ xác nhận.
 MINOR_CHANGE_RATIO = 0.7
+ROW_ALIKE = 0.6  # ảnh cả vùng vẫn y cũ nên hàng đọc lại được lệch nhiều hơn thường
+LOST_ROWS = 0.8  # khối còn không quá chừng này phần chữ của vùng thì coi là sót hàng
 MINOR_LINE_KEY = 8  # dòng ngắn hơn (khóa lỏng) không xét riêng: OCR lệch một chữ là đổi nửa dòng
 
 
@@ -134,14 +137,39 @@ def is_minor_change(old: str, new: str, new_lines: Sequence[str] = ()) -> bool:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= MINOR_CHANGE_RATIO
 
 
-def fuzzy_contains(small: str, big: str) -> bool:
+def _half_inside(rect: Rect, box: Rect) -> bool:
+    common = rect.intersection(box)
+    return common is not None and 2 * common.area >= rect.area
+
+
+def _joined_items(region: TextRegion, pieces: Sequence[TextBlock]) -> bool:
+    """Vùng là lời dẫn dính với mục "● ..." (lần quét đầu chỉ thấy một dấu), giờ đọc rời ra được."""
+    own = region.source_text.lstrip()
+    return len(pieces) > 1 and any(
+        b.text[:1] in SOLID_MARKS and own[:1] != b.text[:1] and b.text[:1] in own for b in pieces
+    )
+
+
+def _lost_rows(region: TextRegion, block: TextBlock, blocks: Sequence[TextBlock]) -> bool:
+    """Khối chỉ là vài hàng của vùng nhiều hàng: phần còn lại OCR lần này không đọc được.
+
+    Khối khác cũng nằm trong vùng thì phần còn lại vẫn đọc được: vùng đang gộp nhầm, để tách ra."""
+    if region.rows < 2 or not block.lines or row_count(block.lines) >= region.rows:
+        return False
+    if any(b is not block and _half_inside(b.rect, region.rect) for b in blocks):
+        return False
+    own, key = loose_key(region.source_text), loose_key(block.text)
+    return 2 <= len(key) <= LOST_ROWS * len(own) and fuzzy_contains(key, own, ROW_ALIKE)
+
+
+def fuzzy_contains(small: str, big: str, share: float = 0.8) -> bool:
     """Khóa lỏng `small` nằm trong `big`, cho phép OCR đọc lệch vài ký tự."""
     if not small:
         return True
     if small in big:
         return True
     sm = difflib.SequenceMatcher(None, small, big, autojunk=False)
-    return sum(b.size for b in sm.get_matching_blocks()) >= 0.8 * len(small)
+    return sum(b.size for b in sm.get_matching_blocks()) >= share * len(small)
 
 
 def similar_long(a: str, b: str) -> bool:
@@ -322,6 +350,14 @@ class RegionTracker:
                         continue
                     unplaced.append(block)
                     continue
+                if presence is not None and _lost_rows(region, block, blocks):
+                    if presence(region) is Presence.SAME:
+                        # OCR lần này sót hàng, ảnh cả vùng vẫn y cũ: giữ vùng.
+                        region.missed_frames = 0
+                        region.pending_text, region.pending_count = None, 0
+                        region.fresh = region.sliding = False
+                        matched.add(region.region_id)
+                        continue
                 paired.append((region, block, region.rect))
                 tight = region.sliding
                 region.fresh = region.sliding = False
@@ -355,7 +391,9 @@ class RegionTracker:
                 # dòng mô tả gộp một vùng, một dòng đổi thì bản dịch cũ của cả đoạn nằm lại 4,5 s
                 # cạnh bản dịch dòng mới). Bỏ vùng cũ; các mảnh còn đúng thành vùng mới.
                 region = self._regions.get(rid)
-                if region is None or not self._holds_other_text(region, blocks, pieces):
+                if region is None or not (
+                    _joined_items(region, pieces) or self._holds_other_text(region, blocks, pieces)
+                ):
                     continue
                 del self._regions[rid]
                 removed_now.append(rid)

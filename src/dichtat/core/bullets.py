@@ -14,7 +14,8 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from dichtat.core.models import OcrLine, Rect
+from dichtat.core.grouping import part_of
+from dichtat.core.models import OcrLine, Rect, TextBlock
 
 _NEAR, _FAR = 0.45, 2.4  # dòng lùi vào so với dấu từ chừng này lần chiều cao dòng
 _SMALL, _BIG = 0.2, 0.85  # cỡ dấu so với chiều cao dòng
@@ -22,7 +23,8 @@ _BIG_READ = 0.95  # dấu OCR đã đọc thành ký tự khác: khung dòng ôm
 _SQUARE = 0.93  # hình lấp kín khung từ mức này là ô vuông
 _SOLID = 0.7  # hình tròn lấp 0,785 khung của nó
 _KEPT = frozenset("•●○◦■□▪")  # model làm rơi thì gắn lại
-_SOLID_MARKS = ("●", "■", "•", "▪")
+_SAME_EDGE, _SAME_LIST = 0.5, 10.0  # mục cùng danh sách: lệch lề, cách nhau tối đa (lần dòng)
+SOLID_MARKS = ("●", "■", "•", "▪")
 _MISREAD = tuple("'\u2018\u2019`\u00b4\"\u201c\u201d\u00b0")  # OCR đọc dấu ● thành
 _MARKS = frozenset("•●○◦■□▪▶►◆◇★☆※☑・·*-–—－")
 
@@ -100,9 +102,38 @@ def mark_bullets(lines: Sequence[OcrLine], frame: np.ndarray) -> list[OcrLine]:
     return out
 
 
+def split_known_items(
+    blocks: Sequence[TextBlock], known: Sequence[tuple[Rect, str]]
+) -> list[TextBlock]:
+    """Tách mục "● ..." dính vào đoạn trên khi chỗ đó đã biết là danh sách.
+
+    Đọc cả bảng thì hai dấu cho biết đây là danh sách; đọc lại một phần chỉ gặp một dấu nên khối bị
+    gộp, vùng lúc tách lúc dính (laptop 31/12, mô tả lá bài). `known`: khung và chữ các vùng đang
+    theo dõi. Có vùng mở đầu bằng dấu, thẳng lề với dòng này, thì một dấu là đủ."""
+    marks = [rect for rect, text in known if text.lstrip()[:1] in SOLID_MARKS]
+    if not marks:
+        return list(blocks)
+
+    def opens(line: OcrLine) -> bool:
+        r = line.rect
+        return line.text.lstrip()[:1] in SOLID_MARKS and any(
+            abs(m.x - r.x) <= _SAME_EDGE * r.h and abs(m.y - r.y) <= _SAME_LIST * r.h for m in marks
+        )
+
+    out: list[TextBlock] = []
+    for block in blocks:
+        lines = block.lines
+        cuts = [0, *(i for i in range(1, len(lines)) if opens(lines[i])), len(lines)]
+        if len(cuts) == 2 or block.tilt is not None or block.read:
+            out.append(block)
+            continue
+        out += [part_of(block, a, b) for a, b in zip(cuts, cuts[1:], strict=False)]
+    return out
+
+
 def has_mark(text: str) -> bool:
     """Chữ có dấu đầu mục vẽ thành hình đặc trên màn hình."""
-    return any(sign in text for sign in _SOLID_MARKS)
+    return any(sign in text for sign in SOLID_MARKS)
 
 
 def keep_mark(source: str, translated: str) -> str:
