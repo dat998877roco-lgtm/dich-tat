@@ -49,3 +49,12 @@ def test_model_that_keeps_looping_is_cut_in_the_end():
     out = m._leave_loop([1], [NO] * 9)
     assert find_loop(out) is None
     assert len(out) < 12
+
+
+def test_notes_added_by_the_model_are_dropped():
+    from dichtat.engines.translate.firefox_mt import drop_notes
+
+    assert drop_notes("昭和生まれ", "Category: Born in Showa") == "Born in Showa"
+    assert drop_notes("Videodrome", "Videodrome (bằng tiếng Anh)") == "Videodrome"
+    assert drop_notes("Category: Food", "Thể loại: Đồ ăn") == "Thể loại: Đồ ăn"
+    assert drop_notes("Hi (in English)", "Chào (bằng tiếng Anh)") == "Chào (bằng tiếng Anh)"

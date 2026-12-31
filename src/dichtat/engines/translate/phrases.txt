@@ -1,5 +1,6 @@
 # Câu nói quen đứng một mình trong một câu -> tiếng Việt. Bảng tự soạn, tránh xưng hô cụ thể.
-# Nhiều cách viết cách nhau bằng dấu "/". Có "?" ở cuối thì chỉ khớp khi câu là câu hỏi.
+# Nhiều cách viết cách nhau bằng dấu "/". Có "?" ở cuối thì chỉ khớp khi câu là câu hỏi,
+# có "!" ở cuối thì chỉ khớp khi câu có dấu chấm hay chấm than ("Copy" trơn là nút Chép).
 [ja]
 お先に失礼します / お先に失礼いたします = Tôi xin phép về trước
 お疲れ様でした / お疲れさまでした / お疲れ様です / お疲れさまです / お疲れ様 / お疲れさま / お疲れ = Vất vả rồi
@@ -226,3 +227,85 @@ have it your way = Muốn sao cũng được
 serves you right / you had it coming / you asked for it = Đáng đời
 fat chance / not a chance = Đừng hòng
 drop dead = Chết đi
+# Lời gọi khi bắn súng, đánh trận, bộ đàm (game và phim). Ollama cũng dùng phần này: Gemma dịch
+# "Frag out!" thành "Bắn!", "Hold your fire." thành "Giữ hỏa lực!".
+[en-gọi]
+team wipe / team wiped / squad wipe / squad wiped / full squad wipe = Diệt sạch cả đội
+one down = Hạ một tên
+two down = Hạ hai tên
+three down = Hạ ba tên
+one down two to go = Hạ một, còn hai
+one down one to go = Hạ một, còn một
+two down one to go = Hạ hai, còn một
+target down / tango down / hostile down / enemy down = Đã hạ mục tiêu
+man down / we have a man down / we got a man down / officer down = Có người trúng đạn
+reloading / i'm reloading = Đang thay đạn
+i'm empty = Hết đạn rồi
+cover me / cover me i'm reloading = Yểm trợ tôi
+covering fire / suppressing fire = Bắn yểm trợ
+fall back / fall back fall back / everyone fall back / everybody fall back = Rút lui
+enemy spotted / enemies spotted = Phát hiện địch
+hostiles / hostiles ahead = Có địch
+on your six / behind you / look behind you / on your 6 = Phía sau kìa
+watch your six / check your six / watch your 6 = Coi chừng phía sau
+watch your back = Coi chừng phía sau
+watch my back / watch my six = Canh phía sau cho tôi
+flank left = Đánh vòng bên trái
+flank right = Đánh vòng bên phải
+flash out / flashbang out = Ném lựu đạn choáng
+flashbang = Lựu đạn choáng
+smoke out = Ném bom khói
+frag out = Ném lựu đạn
+hold your fire / hold fire = Đừng bắn
+cease fire / cease fire cease fire = Ngừng bắn
+open fire = Khai hỏa
+fire at will / weapons free = Bắn tự do
+room clear = Phòng trống
+clear! = An toàn
+all clear / we're all clear = An toàn rồi
+roger! / roger that / copy! / copy that / solid copy / copy all / copy that sir / roger that sir = Đã rõ
+do you copy? = Nghe rõ không
+affirmative! = Đúng vậy
+moving in = Đang tiến vào
+move out = Xuất phát
+regroup! / regroup on me = Tập hợp lại
+stack up! = Áp sát vào
+breaching = Phá cửa
+breach and clear = Phá cửa, dọn sạch
+eyes on target / i have eyes on target / i've got eyes on target / target in sight = Đã thấy mục tiêu
+target acquired = Đã khóa mục tiêu
+heads up = Chú ý
+nice shot / great shot / hell of a shot = Bắn đẹp lắm
+friendly fire = Bắn nhầm quân ta
+take him out = Hạ hắn đi
+take them out / take 'em out = Hạ bọn chúng đi
+light him up = Bắn hắn đi
+light 'em up / light them up = Bắn bọn chúng đi
+last man standing = Người trụ lại cuối cùng
+incoming! = Tới kìa
+take cover / get to cover / find cover = Nấp đi
+need backup / i need backup / requesting backup / we need backup = Cần chi viện
+we've got company / we got company / we have company = Có kẻ tới kìa
+hold the line = Giữ vững đội hình
+hold your position / hold position / hold your positions = Giữ nguyên vị trí
+stay sharp / stay frosty / look alive = Tập trung vào
+lock and load = Lên đạn, sẵn sàng
+at ease = Nghỉ
+i'm pinned down / we're pinned down = Bị hỏa lực ghìm rồi
+shields down / shield's down / his shield's down = Khiên vỡ rồi
+one tap / one tapped him = Một phát chết luôn
+third party incoming / we're getting third partied = Có đội khác nhảy vào
+zone is closing / the zone is closing / zone's closing = Vòng bo đang thu
+i have plates / i got plates / i've got plates = Tôi có giáp
+he's one shot / she's one shot / they're one shot / he's one hp = Còn một phát nữa là chết
+knocked one / i knocked one / downed one / i downed one = Hạ gục một tên
+cracked him / cracked one / i cracked him = Vỡ giáp hắn rồi
+res me / rez me / revive me = Cứu tôi dậy với
+need heals / i need heals / need healing / i need healing = Cần hồi máu
+contact front / contact ahead = Có địch phía trước
+contact left = Có địch bên trái
+contact right = Có địch bên phải
+contact rear / contact behind = Có địch phía sau
+bomb planted / bomb has been planted / the bomb has been planted = Bom đã được đặt
+bomb defused / bomb has been defused / the bomb has been defused = Đã gỡ bom
+breach the door = Phá cửa đi

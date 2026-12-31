@@ -398,3 +398,23 @@ def test_app_passes_thread_setting_to_ollama():
         assert (
             "num_thread" not in build_translator("ollama", Settings(ollama_threads=auto))._options
         )
+
+
+def test_radio_calls_do_not_reach_the_model(ollama):
+    ollama.reply = (200, chat_reply([{"id": 1, "text": "Hắn ở đâu?"}]), 0.0)
+    t = OllamaTranslator("m", ollama.url)
+    segs = [Segment(0, 1, "Frag out!"), Segment(1, 1, "Where is he?")]
+    ctx = TranslationContext(source_lang="en")
+    assert t.translate(segs, ctx) == {0: "Ném lựu đạn!", 1: "Hắn ở đâu?"}
+    assert "Frag out" not in json.dumps(ollama.requests[-1][1])
+    asked = len(ollama.requests)
+    assert t.translate(segs[:1], ctx) == {0: "Ném lựu đạn!"}
+    assert len(ollama.requests) == asked
+
+
+def test_era_years_are_written_as_western_years(ollama):
+    ollama.reply = (200, chat_reply([{"id": 0, "text": "Tôi sinh năm 1985."}]), 0.0)
+    t = OllamaTranslator("m", ollama.url)
+    t.translate([Segment(0, 1, "昭和60年に生まれました。")], CTX)
+    sent = json.dumps(ollama.requests[-1][1], ensure_ascii=False)
+    assert "1985年" in sent and "昭和" not in sent

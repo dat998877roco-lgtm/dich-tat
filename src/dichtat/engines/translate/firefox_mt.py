@@ -38,6 +38,7 @@ from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate import game_sense, keep_numbers
 from dichtat.engines.translate.base import TranslationError
+from dichtat.engines.translate.dates import plain_years, western_years
 from dichtat.engines.translate.idioms_cjk import plain_source
 from dichtat.engines.translate.idioms_en import plain_english
 from dichtat.engines.translate.keep_names import terms, translate_keeping
@@ -259,6 +260,10 @@ def _read_shortlist(path: Path, vocab: int) -> tuple[int, np.ndarray, np.ndarray
     return int(first), offsets, lists
 
 
+_ADDED_HEAD = re.compile(r"^(?:Category|Thể loại|Danh mục): (?=\S)")
+_ADDED_TAIL = re.compile(r"(?<=\S) \(bằng tiếng \w+\)")
+
+
 def find_loop(ids: Sequence[int]) -> tuple[int, int] | None:
     """Chỗ một cụm từ lặp liền nhau từ LOOP_MIN lần: (vị trí đầu, độ dài cụm)."""
     n = len(ids)
@@ -269,6 +274,16 @@ def find_loop(ids: Sequence[int]) -> tuple[int, int] | None:
             if run >= (LOOP_MIN - 1) * size:
                 return i - run - size + 1, size
     return None
+
+
+def drop_notes(source: str, out: str) -> str:
+    """Bỏ chữ model tự thêm vào nhãn ngắn, nhặt từ dữ liệu web: "Category: ...", "... (bằng tiếng
+    Anh)". Câu gốc cũng có dấu hai chấm, dấu ngoặc thì để nguyên."""
+    if ":" not in source and "：" not in source:
+        out = _ADDED_HEAD.sub("", out)
+    if "(" not in source:
+        out = _ADDED_TAIL.sub("", out)
+    return out
 
 
 def match_case(source: str, out: str) -> str:
@@ -693,8 +708,12 @@ class FirefoxDraftTranslator:
         sources: Sequence[str] | None = None
         if pivot is not None:  # Trung/Nhật/Hàn: sang tiếng Anh trước
             sources = texts
-            clear = [plain_source(t, self._source) for t in texts]
-            texts = pivot.translate([game_sense.clear_source(t, self._source) for t in clear])
+            clear = [plain_source(western_years(t, self._source), self._source) for t in texts]
+            english = pivot.translate([game_sense.clear_source(t, self._source) for t in clear])
+            texts = [
+                drop_notes(source, plain_years(text, source))
+                for text, source in zip(english, clear, strict=True)
+            ]
         texts = [
             plain_english(game_sense.clear_english(t, src))
             for t, src in zip(texts, sources or [""] * len(texts), strict=True)
@@ -705,5 +724,5 @@ class FirefoxDraftTranslator:
         for i, text in zip(
             keep, model.translate([texts[i] for i in keep]) if keep else [], strict=True
         ):
-            out[i] = text
+            out[i] = drop_notes(texts[i], text)
         return game_sense.fix_all(texts, out, sources)
