@@ -53,6 +53,7 @@ SENSEVOICE_LIMITS = FilterLimits(
     suspect_no_speech=0.3,
     suspect_logprob=-0.35,
     min_letters=2,
+    sure_replies=True,
 )
 
 _N_FFT, _WIN, _HOP, _MELS = 512, 400, 160, 80

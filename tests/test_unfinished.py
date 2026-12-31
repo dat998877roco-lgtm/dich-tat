@@ -173,7 +173,7 @@ def test_dropped_audio_breaks_the_chain(voice):
     voice._max_pending_audio = 1
     voice._push_audio(np.zeros(16000, np.float32), None)
     voice._push_audio(np.zeros(16000, np.float32), 0.0)
-    assert [gap for *_, gap in voice._audio] == [None]
+    assert [gap for _, _, gap, _ in voice._audio] == [None]
 
 
 def test_whole_sentence_the_model_skips_is_translated_piece_by_piece(voice):
