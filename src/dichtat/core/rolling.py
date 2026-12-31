@@ -64,6 +64,7 @@ _CJK = "\u3005\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
 _CJK_PUNCT = "\u3001\u3002\uff01\uff1f\uff0c"
 _TOKEN = re.compile(f"[{_CJK}{_CJK_PUNCT}]|[^\\s{_CJK}{_CJK_PUNCT}]+")
 _IS_CJK = re.compile(f"[{_CJK}{_CJK_PUNCT}]")
+_KANJI = re.compile("[\u30a1-\u30fa\u3400-\u9fff]")  # chữ Hán, katakana
 _SENTENCE_END = re.compile(r"(?:[.!?\u2026]+[\"'\u201d\u2019)\]]*|[\u3002\uff01\uff1f])$")
 _CLAUSE_END = re.compile(r"[,;:\u3001\uff0c]$")
 _NOT_WORD = re.compile(r"[\W_]+")
@@ -483,6 +484,8 @@ class CaptionStream:
                     and MAX_UNIT * PAUSE_FROM <= _weight(words[start : i + 1]) <= MAX_UNIT
                 ]
                 fits = pauses or fits
+                if not pauses and (seam := self._seam(start, stable)):
+                    return seam, False
             if fits:
                 return max(fits), False
             # Không lùi về trước phần đã hiện: lùi thì không bao giờ chốt được câu, phụ đề đứng im.
@@ -494,6 +497,19 @@ class CaptionStream:
         # được đọc lại thì từ cụt được sửa ngay trong câu này (vết YouTube 25/12: 'non-eurooean').
         cut_off = self._soft is not None and stable > self._soft
         return stable, not quiet or cut_off
+
+    def _seam(self, start: int, stable: int) -> int:
+        """Tiếng Nhật không viết rời từ: ngắt ở chỗ kana sang chữ Hán hay katakana, thường là đầu
+        cụm từ mới, thay vì ở cuối dòng ("習慣的パターン | を表現"). 0: không có chỗ nào."""
+        words, best = self._marked, 0
+        for i in range(max(start + 1, self._sent), stable):
+            size = _weight(words[start:i])
+            if size > MAX_UNIT:
+                break
+            kana = "\u3041" <= words[i - 1][-1] <= "\u3096"
+            if kana and _KANJI.match(words[i]) and size >= MAX_UNIT * PAUSE_FROM:
+                best = i
+        return best
 
     def _trim(self) -> None:
         drop = self._start - MEMORY_WORDS

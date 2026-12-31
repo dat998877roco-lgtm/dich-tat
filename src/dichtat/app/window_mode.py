@@ -49,6 +49,7 @@ from dichtat.core.models import (
 from dichtat.core.pipeline import ComicDetector, ScreenPipeline
 from dichtat.core.rolling import Punctuate
 from dichtat.core.service import TranslationService
+from dichtat.core.spoken_ends import SPOKEN_ENDS
 from dichtat.core.spot_language import ScreenLanguage
 from dichtat.core.subtitle_roi import SubtitleLocator
 from dichtat.core.tilt import shared, straight_rect, straighten
@@ -1195,9 +1196,9 @@ class WindowScanner(QObject):
                 ocr_lang=lang or None,
                 follow_scroll=self.follow_scroll,
             )
-            if self.caption_marks is not None and (lang or "en") == "en":
-                pipeline.rolling.punctuate = self.caption_marks
-                pipeline.rolling.reset()
+            english = self.caption_marks if (lang or "en") == "en" else None
+            pipeline.rolling.punctuate = SPOKEN_ENDS.get(lang or "", english)
+            pipeline.rolling.reset()
             if self.subtitle_only:
                 pipeline.subtitles = SubtitleLocator()
                 pipeline.clock = self._clock
