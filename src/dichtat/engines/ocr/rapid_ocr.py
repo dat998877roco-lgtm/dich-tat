@@ -47,6 +47,7 @@ import numpy as np
 from dichtat.core.models import OcrLine, Rect
 from dichtat.core.tilt import box_tilt
 from dichtat.engines.ocr.char_sense import plain_reading, use_char_sense
+from dichtat.engines.ocr.inner_dash import DASHES, dashes_between, restore_dashes
 from dichtat.engines.ocr.line_ends import cover_ends
 from dichtat.engines.ocr.look_alike import fix_look_alikes
 from dichtat.engines.ocr.pixel_text import soften_pixels
@@ -666,6 +667,8 @@ class RapidOcr:
             limit = np.array([bgr.shape[1], bgr.shape[0]], dtype=np.float32)
             boxes = cover_ends(bgr, np.minimum(np.asarray(boxes, dtype=np.float32), limit))
         wide = widen_ends(boxes, bgr.shape[1], YI_MARGIN) if engine in WIDEN_LANGS else boxes
+        if code in DASHES:
+            txts = self._with_dashes(bgr, boxes, txts, scores, engine, DASHES[code])
         lines: list[OcrLine] = []
         for i, (box, text, score) in enumerate(zip(boxes, txts, scores, strict=False)):
             text = str(text)
@@ -686,6 +689,30 @@ class RapidOcr:
         # Thứ tự đọc: trên xuống, trái sang
         lines.sort(key=lambda ln: (ln.rect.y, ln.rect.x))
         return lines
+
+    def _with_dashes(  # noqa: ANN202
+        self,
+        bgr: np.ndarray,
+        boxes,
+        txts,
+        scores,
+        engine: str,
+        dash: str,  # noqa: ANN001
+    ) -> list[str]:
+        """Chữ từng dòng, có lại dấu —— mà mô hình bỏ sót (inner_dash.py)."""
+
+        def read(crops: list[np.ndarray]) -> list[str]:
+            result = self._engine(engine).recognize_txt(crops)
+            return [clean_cjk_spaces(str(t)) for t in result.txts or ()]
+
+        out = [
+            restore_dashes(bgr, box, clean_cjk_spaces(str(text)).strip(), dash, read)
+            if float(score) >= self._min_score
+            else ""
+            for box, text, score in zip(boxes, txts, scores, strict=False)
+        ]
+        dashes_between(bgr, list(boxes)[: len(out)], out, dash)
+        return out
 
     def close(self) -> None:
         with self._lock:
