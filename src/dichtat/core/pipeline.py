@@ -21,7 +21,7 @@ from typing import Protocol
 import numpy as np
 
 from dichtat.context.ui_words import ui_word_translation
-from dichtat.core.bullets import mark_bullets
+from dichtat.core.bullets import mark_bullets, split_known_items
 from dichtat.core.comic import BoxReader, ComicBox, read_comic
 from dichtat.core.follow import Look, altered, find_all, take_look, to_gray
 from dichtat.core.frame_diff import changed_regions, merge_overlapping
@@ -795,6 +795,9 @@ class ScreenPipeline:
             leading=self._leading,
             ink=ink,
         )
+        if not self.follow_scroll:
+            known = [(r.rect, r.source_text) for r in self.tracker.regions() if not r.rolling]
+            blocks = split_known_items(blocks, known)
         blocks = [number_icons(b) for b in blocks]
         if hidden:
             blocks = self._keep_visible(blocks, origin, hidden)
