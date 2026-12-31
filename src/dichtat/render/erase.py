@@ -58,9 +58,9 @@ def ink_mask(img: np.ndarray, row_h: float, box: tuple[slice, slice]) -> np.ndar
     return cv2.dilate(mask, _BOX).astype(bool)
 
 
-def _blobs(img: np.ndarray, row_h: float) -> np.ndarray:
+def _blobs(img: np.ndarray, row_h: float, wide: bool) -> np.ndarray:
     """Các hình đặc (dấu ●, ■) nhỏ hơn dòng chữ, cả mép mờ."""
-    size = 2 * max(1, round(1.2 * row_h / 2)) + 1
+    size = 2 * max(1, round((1.2 if wide else 0.9) * row_h / 2)) + 1
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)  # nhanh gấp ba so với xét từng kênh màu
     padded = cv2.copyMakeBorder(gray, size, size, size, size, cv2.BORDER_REPLICATE)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (size, size))
@@ -71,7 +71,7 @@ def _blobs(img: np.ndarray, row_h: float) -> np.ndarray:
         for i in range(1, count):
             w, h, area = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT], stats[i, 4]
             round_ = abs(int(w) - int(h)) <= max(1.5, 0.25 * max(w, h)) and area >= 0.65 * w * h
-            if round_ and 0.2 * row_h <= max(w, h) <= _BIG_MARK * row_h:
+            if round_ and 0.2 * row_h <= max(w, h) <= (_BIG_MARK if wide else 1.0) * row_h:
                 out |= (marks == i).astype(np.uint8)
     return cv2.dilate(out, _RIM)[size:-size, size:-size].astype(bool)
 
@@ -152,7 +152,11 @@ def erased_patch(
             slice(0, img.shape[0]),
             slice(max(0, left - _MARK_ROOM), min(box[1].stop, left + round(1.6 * row_h))),
         )
-        holes[side] |= _blobs(img[side], row_h)
+        holes[side] |= _blobs(img[side], row_h, True)
+    else:
+        # Chữ đọc ra chưa thành dấu đầu mục (vd "'Destroy") vẫn có thể có chấm: tìm hẹp như cũ.
+        side = box[0], slice(box[1].start, min(box[1].stop, box[1].start + round(1.2 * row_h)))
+        holes[side] |= _blobs(img[side], row_h, False)
     holes |= avoid_mask(img.shape[:2], ax, ay, avoid)
     for icon in icons:
         more = max(1, round(_ICON_EDGE * icon.h))
