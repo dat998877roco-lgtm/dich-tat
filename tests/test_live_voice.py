@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -10,8 +11,10 @@ import pytest
 from dichtat.app import voice_mode
 from dichtat.context.live_text import LiveText
 from dichtat.core.models import TranslationContext
+from dichtat.engines.audio import vad as voice_vad
 from dichtat.engines.audio.vad import WINDOW, UtteranceSegmenter
 from dichtat.engines.stt.base import Transcript
+from dichtat.engines.stt.sensevoice import _sentence_ends
 from dichtat.render.subtitle import SubtitleBoard
 from tests.test_voice import Drafter, make_voice
 
@@ -216,3 +219,75 @@ def test_live_draft_that_only_swaps_filler_words_is_not_shown(live):
         "chuyển đến thành phố năm ngoái, nhưng",
         "chuyển đến thành phố năm ngoái, nhưng vẫn về nhà",
     ]
+
+
+class _Levels:
+    def __init__(self, probs):
+        self.probs = iter(probs)
+
+    def __call__(self, frame):
+        return next(self.probs)
+
+    def reset(self):
+        pass
+
+
+def _talking(probs):
+    seg = UtteranceSegmenter(vad=_Levels(probs))
+    seg.feed(np.ones(WINDOW * len(probs), np.float32))
+    return seg
+
+
+def test_open_utterance_is_cut_at_the_pause_beside_a_sentence_mark():
+    # 4 s nói liền, hụt tiếng ở khung 70 (2,24 s).
+    seg = _talking([0.9] * 70 + [0.1] * 3 + [0.9] * 52)
+    done = seg.cut_at(2.2)
+    assert done is not None and done.size == WINDOW * 73 and seg.gaps == [None]
+    assert seg.active and seg.seconds == pytest.approx(52 * WINDOW / 16000)
+    rest = seg.flush()
+    assert rest is not None and rest.size == WINDOW * 52
+    assert seg.gaps[-1] == voice_vad.PAUSE_S
+
+
+def test_no_cut_in_the_middle_of_a_word():
+    seg = _talking([0.9] * 125)
+    assert seg.cut_at(2.2) is None and seg.seconds == pytest.approx(125 * WINDOW / 16000)
+    assert _talking([0.9] * 70 + [0.1] + [0.9] * 54).cut_at(3.5) is None  # chỗ hụt ở xa dấu
+    assert UtteranceSegmenter(vad=_Levels([])).cut_at(2.0) is None  # không có câu nào đang nói
+
+
+class _Marked(_Hearing):
+    def __init__(self, ends):
+        super().__init__(["It is done. And then we"])
+        self.ends = ends
+
+    def transcribe(self, audio, language=None):
+        return replace(super().transcribe(audio, language), sentence_ends=self.ends)
+
+
+@pytest.mark.parametrize(("ends", "cut"), [((2.2,), 1), ((0.8,), 0), ((3.9,), 0), ((), 0)])
+def test_sentence_mark_in_the_live_hearing_ends_the_sentence(live, ends, cut):
+    voice, _ = live
+    seg = _talking([0.9] * 70 + [0.1] * 3 + [0.9] * 52)
+    voice._offer_live(seg)
+    voice._hear_live(_Marked(ends), None)
+    voice._cut_sentence(seg)
+    assert voice.stats["sentence_cuts"] == len(voice._audio) == cut
+    voice._cut_sentence(seg)  # chỉ cắt một lần cho một dấu
+    assert len(voice._audio) == cut
+
+
+def test_mark_from_an_earlier_sentence_is_ignored(live):
+    voice, _ = live
+    seg = _talking([0.9] * 70 + [0.1] * 3 + [0.9] * 52)
+    voice._offer_live(seg)
+    voice._hear_live(_Marked((2.2,)), None)
+    voice._push_audio(np.ones(16000, np.float32))  # câu đó đã xong theo đường thường
+    voice._cut_sentence(seg)
+    assert voice.stats["sentence_cuts"] == 0 and len(voice._audio) == 1
+
+
+def test_sentence_ends_skip_numbers_and_the_last_mark():
+    pieces = ["\u2581Pi", "\u2581is", "\u25813", ".", "1", "4", ".", "\u2581Yes", "。", "好", "."]
+    at = np.arange(len(pieces)) * 0.5
+    assert _sentence_ends(pieces, at) == (3.0, 4.0)

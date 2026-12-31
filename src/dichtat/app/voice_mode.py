@@ -64,6 +64,10 @@ DRAFT_WAITING = 8  # câu chờ dịch nháp nhiều hơn chừng này (đang t�
 # nghe thử không quá một phần ba thời gian; chậm quá LIVE_MAX_S một lượt (Whisper trên CPU) thì
 # thôi, vì câu trọn sẽ phải đợi lượt nghe thử xong.
 LIVE_STEP_S = 1.0
+# Nghe thử thấy dấu hết câu thì chốt câu ngay ở đó: câu dài từ SENTENCE_MIN_S, và sau dấu đã nghe
+# thêm SENTENCE_REST_S (dấu ở sát cuối là do máy tự đặt).
+SENTENCE_MIN_S = 2.0
+SENTENCE_REST_S = 0.6
 LIVE_LOAD = 3.0
 LIVE_MAX_S = 0.8
 # Bản nháp câu đang nói dở chỉ khác bản đang hiện ở các từ đệm này thì giữ bản đang hiện: laptop
@@ -178,6 +182,7 @@ class VoiceTranslator(QObject):
         self.live_on = True  # dịch dần câu đang nói; chỉ chạy khi có bản nháp
         self._live_audio: tuple[int, np.ndarray] | None = None  # (số của câu, phần đã nói)
         self._live_draft: tuple[int, str, str | None] | None = None  # (số của câu, chữ, tiếng)
+        self._sentence_end: tuple[int, float] | None = None  # (số của câu, giây hết một câu)
         self._utterance = 0  # số của câu đang nói, tăng khi bộ cắt câu trả ra một câu
         self._live_at = 0.0  # lượt nghe thử gần nhất: câu đã dài bấy nhiêu giây
         self._live_text = (0, LiveText())
@@ -230,6 +235,7 @@ class VoiceTranslator(QObject):
             "drafts": 0,
             "live_heard": 0,
             "live_drafts": 0,
+            "sentence_cuts": 0,
             "names_fixed": 0,
         }
 
@@ -421,6 +427,7 @@ class VoiceTranslator(QObject):
                 shorts = getattr(segmenter, "shorts", None) or [False] * len(done)
                 for utt, quiet, short in zip(done, gaps, shorts, strict=True):
                     self._push_audio(utt, quiet, short)
+                self._cut_sentence(segmenter)
                 self._offer_live(segmenter)
                 if reopen is None or getattr(segmenter, "active", False):
                     continue
@@ -475,6 +482,19 @@ class VoiceTranslator(QObject):
                 self._live_audio = (self._utterance, audio)
                 self._audio_cv.notify()
 
+    def _cut_sentence(self, segmenter: UtteranceSegmenter) -> None:
+        """Người nói liền mạch vừa xong một câu: chốt câu đó, không đợi khoảng lặng hay trần 8 s
+        (ý tưởng của bilingual-subtitle-app và kumosub, MIT, viết lại)."""
+        found, self._sentence_end = self._sentence_end, None
+        if found is None or found[0] != self._utterance:
+            return
+        done = segmenter.cut_at(found[1])
+        if done is None:
+            return
+        self.stats["sentence_cuts"] += 1
+        for quiet, short in zip(segmenter.gaps, segmenter.shorts, strict=True):
+            self._push_audio(done, quiet, short)
+
     def _hear_live(self, engine: SttEngine, limits: object) -> None:
         """Nghe thử câu đang nói, phần nào đã chắc thì chuyển cho luồng dịch nháp."""
         with self._audio_cv:
@@ -493,6 +513,10 @@ class VoiceTranslator(QObject):
         tr = clean_transcript(raw, limits)
         if tr is None or tr.language == "vi":
             return
+        length = audio.size / SAMPLE_RATE
+        ends = [s for s in tr.sentence_ends if SENTENCE_MIN_S <= s <= length - SENTENCE_REST_S]
+        if ends:
+            self._sentence_end = (number, ends[-1])
         if self._live_text[0] != number:
             self._live_text = (number, LiveText())
         text = self._live_text[1].feed(self._as_meant(tr.text, tr.language), tr.language)

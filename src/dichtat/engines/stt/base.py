@@ -29,6 +29,8 @@ class Transcript:
     avg_logprob: float = 0.0
     duration_s: float = 0.0
     language_prob: float = 0.0  # độ chắc của ngôn ngữ tự nhận (1.0 khi đã chỉ định)
+    # Giây thứ mấy có dấu hết câu mà sau đó còn chữ. Trống: bộ nhận giọng không cho biết.
+    sentence_ends: tuple[float, ...] = ()
 
 
 class SttEngine(Protocol):

@@ -114,6 +114,12 @@ def default_vad(denoise: Path | None = None) -> FrameVad:
     return vad
 
 
+# Cắt theo dấu hết câu của bản nghe thử: tìm chỗ lặng quanh dấu, vì dấu hiện ra sớm hay muộn hơn
+# chỗ ngừng thật một chút.
+END_BEFORE_S, END_AFTER_S = 0.25, 0.35
+PAUSE_S = 0.2  # khoảng lặng ghi cho câu sau chỗ cắt đó: ngắn, nhưng không phải cắt ép giữa lời
+
+
 class UtteranceSegmenter:
     """Gom khung có tiếng nói thành câu.
 
@@ -199,6 +205,24 @@ class UtteranceSegmenter:
         """Câu đang nói đã dài bao nhiêu giây."""
         return len(self._frames) * WINDOW / SAMPLE_RATE if self._active else 0.0
 
+    def cut_at(self, second: float) -> np.ndarray | None:
+        """Cắt câu đang nói ở chỗ lặng quanh giây `second` (bản nghe thử thấy hết một câu ở đó),
+        phần sau thành đầu câu kế tiếp. None khi quanh đó không có chỗ lặng: cắt thì đứt từ."""
+        per_s = SAMPLE_RATE / WINDOW
+        start = max(1, int((second - END_BEFORE_S) * per_s))
+        stop = min(len(self._frames) - 1, int((second + END_AFTER_S) * per_s))
+        if not self._active or start >= stop:
+            return None
+        best = min(range(start, stop), key=self._loudness)
+        if self._probs[best] >= self._off:
+            return None
+        self.gaps, self.shorts = [], []
+        return self._cut(best, PAUSE_S)
+
+    def _loudness(self, i: int) -> tuple[float, float, int]:
+        # Hòa nhau thì lấy khung muộn nhất: tiếng đều thì cắt ở cuối như trước.
+        return round(self._probs[i], 2), round(float(np.mean(np.abs(self._frames[i]))), 4), -i
+
     def feed(self, audio: np.ndarray) -> list[np.ndarray]:
         """Đưa thêm âm thanh 16 kHz mono float32; trả về các câu vừa hoàn chỉnh."""
         self.gaps, self.shorts = [], []
@@ -264,15 +288,10 @@ class UtteranceSegmenter:
         phần sau chỗ cắt giữ lại làm đầu câu kế tiếp."""
         n = len(self._frames)
         start = n - self._cut_frames
-        best = min(
-            range(start, n),
-            # Hòa nhau thì lấy khung muộn nhất: tiếng đều thì cắt ở cuối như trước.
-            key=lambda i: (
-                round(self._probs[i], 2),
-                round(float(np.mean(np.abs(self._frames[i]))), 4),
-                -i,
-            ),
-        )
+        return self._cut(min(range(start, n), key=self._loudness), 0.0)
+
+    def _cut(self, best: int, gap: float) -> np.ndarray | None:
+        """Trả về phần tới hết khung `best`; phần sau là câu đang nói, cách phần trước `gap`."""
         head_frames, head_probs = self._frames[: best + 1], self._probs[: best + 1]
         tail_frames, tail_probs = self._frames[best + 1 :], self._probs[best + 1 :]
         self._frames, self._probs = head_frames, head_probs
@@ -280,7 +299,7 @@ class UtteranceSegmenter:
         done = self._finish()
         if tail_frames:
             self._active = True
-            self._gap = None if done is None else 0.0
+            self._gap = None if done is None else gap
             self._frames, self._probs = tail_frames, tail_probs
             self._speech_frames = sum(1 for p in tail_probs if p >= self._off)
             silence = 0

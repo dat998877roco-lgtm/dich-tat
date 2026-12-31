@@ -66,6 +66,7 @@ NOISE_WORDS = 2
 
 _N_FFT, _WIN, _HOP, _MELS = 512, 400, 160, 80
 _CHUNK = 1 << 20
+_END, _WIDE_END = (".", "!", "?"), ("。", "！", "？")
 
 
 def models_dir() -> Path:
@@ -98,6 +99,15 @@ def _mel_banks() -> np.ndarray:
     up = (bins - left) / (center - left)
     down = (right - bins) / (right - center)
     return np.maximum(0.0, np.minimum(up, down)).astype(np.float32)
+
+
+def _sentence_ends(pieces: list[str], at: np.ndarray) -> tuple[float, ...]:
+    """Thời điểm các dấu hết câu còn chữ theo sau. "3.5", "U.S.A" không phải hết câu."""
+    ends = []
+    for piece, after, second in zip(pieces, pieces[1:], at, strict=False):
+        if piece[-1:] in _WIDE_END or (piece[-1:] in _END and after[:1] == "\u2581"):
+            ends.append(float(second))
+    return tuple(ends)
 
 
 def _download(url: str, dest: Path, progress: Callable[[int, int], None] | None) -> None:
@@ -284,7 +294,8 @@ class SenseVoiceEngine:
         tags = [self._tokens.get(int(i), "").strip("<|>") for i in ids[:4]]
         body, rows = ids[4:], logits[4:]
         keep = np.flatnonzero((body != 0) & (body != np.concatenate([[-1], body[:-1]])))
-        text = "".join(self._tokens.get(int(i), "") for i in body[keep])
+        pieces = [self._tokens.get(int(i), "") for i in body[keep]]
+        text = "".join(pieces)
         text = text.replace("\u2581", " ").strip()
         logprob = 0.0
         if keep.size:
@@ -308,6 +319,7 @@ class SenseVoiceEngine:
             avg_logprob=logprob,
             duration_s=duration,
             language_prob=lang_prob,
+            sentence_ends=_sentence_ends(pieces, keep * self._lfr_n * _HOP / SAMPLE_RATE),
         )
 
     def refine(self, heard: Transcript, audio: np.ndarray) -> Transcript:
