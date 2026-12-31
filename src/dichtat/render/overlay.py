@@ -49,6 +49,7 @@ from dichtat.render.text_style import (
     tune_font,
 )
 from dichtat.render.tidy_wrap import even_width, keep_compounds, plain
+from dichtat.render.tint_text import TextTint, draw_tinted, moved_tints
 from dichtat.render.weight import BOLD_SCORE
 
 TALL_BOX = 56.0  # khung từ hai hàng chữ trở lên
@@ -211,6 +212,8 @@ class OverlayItem:
     # Hình phím vẽ vào các chỗ chừa sẵn trong `text`, theo thứ tự (place_icons)
     icons: tuple[np.ndarray, ...] = field(default=(), compare=False, repr=False)
     serif: float | None = None  # chữ gốc: dương là có chân (render/serif.py); None: chưa đo
+    # Cụm từ khác màu trong `text`: (đầu, cuối, màu), như chữ gốc (render/word_colors.py)
+    tints: tuple[TextTint, ...] = ()
     # Các hàng chữ gốc đã nới đệm (trái, trên, phải, dưới, so với góc khung): khung nền ôm theo.
     rows: tuple[Box, ...] = ()
     # Chữ gốc nghiêng: khung (x, y, w, h) và nền là của chữ đã xoay cho nằm ngang, vẽ thì xoay
@@ -799,6 +802,7 @@ class OverlayWindow(QWidget):
                 text_rect = box.adjusted(PADDING, PADDING, -PADDING, -PADDING)
             painter.setFont(font)
             inner = text_rect
+            tints = moved_tints(item.text, item.tints, text) if item.tints else ()
             if outlined:
                 # Không nền: chữ trắng viền đen đọc được trên mọi cảnh, không che hình game.
                 fg = QColor(255, 255, 255)
@@ -830,14 +834,14 @@ class OverlayWindow(QWidget):
                 fg = QColor(*item.fg)
                 edge = outline_color_for(fg) if self._edged[idx] else None
                 px = max(1.0, font.pixelSize() / 16) if edge is not None else 0.0
-                draw_text(painter, inner, item_flags, text, fg, edge, px)
+                draw_tinted(painter, inner, item_flags, text, fg, tints, edge, px)
             else:
                 boxes = hug_boxes(item, lay) if self.mode is DisplayMode.REPLACE else ()
                 if boxes:
                     draw_hugged(painter, QRectF(item.x, item.y, item.w, item.h), boxes, bg)
                 else:
                     fill_rounded(painter, box, bg)
-                draw_text(painter, inner, item_flags, text, QColor(*item.fg))
+                draw_tinted(painter, inner, item_flags, text, QColor(*item.fg), tints)
             draw_icons(painter, item.icons, text, font, inner, item_flags)
             painter.restore()
         painter.end()

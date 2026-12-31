@@ -52,6 +52,7 @@ from dichtat.core.spot_language import ScreenLanguage
 from dichtat.core.subtitle_roi import SubtitleLocator
 from dichtat.core.tilt import shared, straight_rect, straighten
 from dichtat.core.tracker import RegionTracker, overlap
+from dichtat.core.word_links import Links, matching_spans
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.render.erase import erased_patch
@@ -64,11 +65,14 @@ from dichtat.render.style import (
     border_color,
     bubble_patch,
     bubble_room,
+    contrast_ratio,
     flat_fill,
     source_ink,
     text_color,
 )
+from dichtat.render.tint_text import TextTint
 from dichtat.render.weight import bold_score
+from dichtat.render.word_colors import Tint, coloured_words
 from dichtat.storage.db import Database
 
 log = logging.getLogger("dichtat.window")
@@ -638,6 +642,7 @@ class RegionView:
     weight: float | None = None  # chữ gốc: 0 như chữ thường, 1 như chữ đậm
     serif: float | None = None  # chữ gốc: dương là có chân (render/serif.py); None: không đo
     rows: tuple[Rect, ...] = ()  # khung từng hàng chữ gốc trên màn hình; rỗng: che cả khung
+    tints: tuple[TextTint, ...] = ()  # cụm từ khác màu trong `text`, như chữ gốc
     tilt: Tilt | None = None  # chữ nghiêng: bg_patch là ảnh nền đã xoay cho chữ nằm ngang
 
 
@@ -772,6 +777,8 @@ class WindowScanner(QObject):
         self._settle: dict[int, tuple[int, float]] = {}
         # màu nền, màu chữ, ảnh nền đã lấy cho từng vùng (chỉ luồng giao diện dùng)
         self._looks: dict[int, tuple] = {}
+        self._tint_spots: dict[int, tuple] = {}  # chỗ các cụm từ có màu trong bản dịch từng vùng
+        self._links: Links | None = None  # bộ dịch nháp cho biết từ dịch ứng với từ gốc nào
         # dải nền của hộp phụ đề chạy chữ: (khoá, dải, màu chữ)
         self._plate: tuple[tuple, Plate | None, tuple[int, int, int] | None] | None = None
         self._comic_on = False  # đang dò bong bóng thoại (chế độ truyện tranh)
@@ -849,6 +856,7 @@ class WindowScanner(QObject):
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._tracker.clear()
+        self._links = None
         self._last_covered = []
         self._drafting = False
         self._last_scroll_t = self._followed_t = -math.inf
@@ -967,7 +975,7 @@ class WindowScanner(QObject):
             key = (r.version, rect, origin, r.icons, tilt)
             cached = self._looks.get(r.region_id)
             if cached is not None and cached[0] == key:
-                bg, fg, patch, room, ink, free, weight, serif, kept = cached[1]
+                bg, fg, patch, room, ink, free, weight, serif, kept, colours = cached[1]
             else:
                 local, look = rect.offset(-origin.x, -origin.y), frame
                 turned = straighten(frame, local, tilt, pad + LOOK_MARGIN) if tilt else None
@@ -1015,10 +1023,18 @@ class WindowScanner(QObject):
                 if not self._comic_on and not r.icons:
                     serif = serif_score(seen, local, r.source_text, r.rows)
                 kept = None
+                colours = None
+                if not self._comic_on and not r.icons and tilt is None:
+                    colours = self._word_colours(r, rect, look, local, patch, pad, bg)
+                if colours is not None:
+                    fg = colours[0]
             # Truyện tranh: lời thoại căn giữa bong bóng, trừ khi thấy rõ chữ gốc căn kiểu khác.
             # Nhãn thẳng cột với nó vừa biến mất thì giữ kiểu căn đã biết, chữ không dời ngang.
             align = aligns[r.region_id] or kept or (CENTER if self._comic_on else None)
-            keep[r.region_id] = (key, (bg, fg, patch, room, ink, free, weight, serif, align))
+            keep[r.region_id] = (
+                key,
+                (bg, fg, patch, room, ink, free, weight, serif, align, colours),
+            )
             if any(free):
                 # Hai đoạn cạnh nhau không cùng nới vào một chỗ trống.
                 near = [o.rect for o in regions if o is not r] + taken
@@ -1043,12 +1059,61 @@ class WindowScanner(QObject):
                     icons=pictures,
                     weight=weight,
                     serif=serif,
+                    tints=self._tints(r, text, colours[1]) if colours is not None else (),
                     rows=_rows_on_screen(r, rect) if room is None and tilt is None else (),
                     tilt=tilt,
                 )
             )
         self._looks = keep
+        self._tint_spots = {k: v for k, v in self._tint_spots.items() if k in keep}
         return drop_overlapping(out)
+
+    def _word_colours(
+        self,
+        region: TextRegion,
+        rect: Rect,
+        frame: np.ndarray,
+        local: Rect,
+        patch: np.ndarray,
+        pad: int,
+        bg: tuple[int, int, int],
+    ) -> tuple[tuple[int, int, int], tuple[Tint, ...]] | None:
+        """Màu chung và các cụm từ khác màu của chữ gốc; None: cả câu một màu hoặc không chắc."""
+        if rect != region.rect or (region.rows > 1 and not region.row_rects):
+            return None
+        rows = [r.offset(local.x, local.y) for r in region.row_rects] or [local]
+        corner = (max(0, local.x - pad), max(0, local.y - pad))
+        found = coloured_words(frame, rows, region.source_text, patch, corner)
+        if found is None or contrast_ratio(found[0], bg) < 2.0:
+            return None
+        return found
+
+    def _tints(
+        self, region: TextRegion, text: str, colours: tuple[Tint, ...]
+    ) -> tuple[TextTint, ...]:
+        """Chỗ của các cụm từ khác màu trong bản dịch `text`."""
+        if region.needs_translation:
+            return ()  # đang hiện bản dịch của chữ cũ
+        links = self._links
+        key = (region.version, text, links is not None)
+        known = self._tint_spots.get(region.region_id)
+        if known is None or known[0] != key:
+            spans = [(t.start, t.end) for t in colours]
+            try:
+                spots = matching_spans(region.source_text, spans, text, links)
+            except Exception:  # noqa: BLE001 - lỗi model nháp: vẽ một màu như trước
+                log.exception("Không tìm được chỗ các cụm từ có màu")
+                spots = [None] * len(spans)
+            known = (
+                key,
+                tuple(
+                    (*spot, t.color)
+                    for spot, t in zip(spots, colours, strict=True)
+                    if spot is not None
+                ),
+            )
+            self._tint_spots[region.region_id] = known
+        return known[1]
 
     def _caption_view(
         self,
@@ -1794,6 +1859,7 @@ class WindowScanner(QObject):
             return
         service = TranslationService(drafter, self._db_factory(), batch_size=DRAFT_GROUP)
         warm_up(drafter, ctx, lang)
+        self._links = getattr(drafter, "links", None)
         busy = False
         while not stop.wait(0.0 if busy else DRAFT_POLL_S):
             job = self.draft_pick()

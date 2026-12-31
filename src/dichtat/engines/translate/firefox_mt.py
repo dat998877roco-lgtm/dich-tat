@@ -562,6 +562,19 @@ class MarianModel:
         """Số mảnh mà bộ tách từ cắt `word` thành: ít mảnh là từ model quen."""
         return len(self._sp.encode(word))
 
+    def links(self, source: Sequence[str], target: Sequence[str]) -> np.ndarray | None:
+        """Từ nào của bản dịch `target` ứng với từ nào của câu gốc `source`: bảng (đích, nguồn).
+        None khi không chạy được bằng onnxruntime hoặc câu quá dài."""
+        if self._fast is None:
+            return None
+        src, dst = ([self._sp.encode(w) for w in side] for side in (source, target))
+        if not all(src) or not all(dst) or max(sum(map(len, src)), sum(map(len, dst))) > 255:
+            return None
+        table = self._fast.links([i for w in src for i in w], [i for w in dst for i in w])
+        table = np.add.reduceat(table, np.cumsum([0, *map(len, src[:-1])]), axis=1)
+        table = np.add.reduceat(table, np.cumsum([0, *map(len, dst[:-1])]), axis=0)
+        return table / np.maximum(table.sum(axis=1, keepdims=True), 1e-6)
+
     def translate(self, texts: Sequence[str], batch_size: int = 16) -> list[str]:
         """Dịch từng đoạn. Đoạn nhiều câu được tách câu rồi ghép lại."""
         jobs: list[tuple[int, list[int]]] = []
@@ -709,6 +722,12 @@ class FirefoxDraftTranslator:
         if self._source == "en":
             out = [shout_back(s.text, t) for s, t in zip(segments, out, strict=True)]
         return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
+
+    def links(self, source: Sequence[str], target: Sequence[str]) -> np.ndarray | None:
+        """Như MarianModel.links, chỉ khi model Anh-Việt đã nạp sẵn: luồng vẽ gọi, không chờ tải."""
+        if self._source != "en" or self._model is None:
+            return None
+        return self._model.links(source, target)
 
     def _pieces(self, word: str) -> int:
         return self.load().pieces(word)

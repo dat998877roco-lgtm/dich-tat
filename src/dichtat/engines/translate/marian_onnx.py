@@ -235,11 +235,17 @@ class OnnxMarian:
         v = self._split(g, self._linear(g, x, p + "_Wv", p + "_bv"))
         return g.op("Transpose", k, perm=[0, 1, 3, 2]), v
 
-    def _attend(self, g: _Graph, x: str, p: str, keys: tuple[str, str]) -> str:
+    def _attend(
+        self, g: _Graph, x: str, p: str, keys: tuple[str, str], looks: list[str] | None = None
+    ) -> str:
+        """looks: nhận thêm tên bảng trọng số chú ý (lô, đầu, hàng, từ nguồn)."""
         q = self._split(g, self._linear(g, x, p + "_Wq", p + "_bq"))
         scale = g.number(float(np.sqrt(self._heads / self._dim)))
         scores = g.op("Add", g.op("Mul", g.op("MatMul", q, keys[0]), scale), "mask")
-        y = g.op("MatMul", g.op("Softmax", scores, axis=-1), keys[1])
+        share = g.op("Softmax", scores, axis=-1)
+        if looks is not None:
+            looks.append(share)
+        y = g.op("MatMul", share, keys[1])
         y = g.op("Reshape", g.op("Transpose", y, perm=[0, 2, 1, 3]), g.ints(0, 0, self._dim))
         y = g.op("Add", self._linear(g, y, p + "_Wo", p + "_bo"), x)
         return self._norm(g, y, p + "_Wo_ln")
@@ -294,16 +300,19 @@ class OnnxMarian:
         # Một bước giải mã
         b = _Graph(g)
         x = b.op("Add", "y", b.op("Gather", "position", b.op("Reshape", "step", b.ints(1))))
-        cells = []
+        cells, looks = [], []
         for i in layers:
             p = f"decoder_l{i}"
             gate = b.op("Sigmoid", self._linear(b, x, p + "_rnn_Wf", p + "_rnn_bf"))
             new = b.op("Mul", b.op("Sub", b.number(1.0), gate), self._linear(b, x, p + "_rnn_W"))
             cells.append(b.op("Add", b.op("Mul", gate, f"cell{i}"), new))
             x = self._norm(b, b.op("Add", b.op("Relu", cells[-1]), x), p + "_rnn_ffn_ln")
-            x = self._attend(b, x, p + "_context", memory[i - 1])
+            x = self._attend(b, x, p + "_context", memory[i - 1], looks)
             x = self._ffn(b, x, p + "_ffn")
         state = b.op("Squeeze", x, b.ints(1))
+        # Đầu chú ý thứ nhất của lớp cuối: từ đang viết ứng với từ nguồn nào (xem `links`).
+        link = b.op("Gather", looks[-1], b.const("zero64", np.int64(0)), axis=1)
+        link = b.op("Squeeze", link, b.ints(1))
         best = b.op("ArgMax", b.op("Add", b.op("MatMul", state, out_t), out_b), axis=1, keepdims=0)
         forced = b.op("Gather", "prefix", "step", axis=0)
         free = b.op("Less", forced, b.const("zero64", np.int64(0)))
@@ -319,20 +328,20 @@ class OnnxMarian:
             + states,
             [(going, _BOOL, 0), (y, _FLOAT, 3), (done, _BOOL, 1)]
             + [(c, _FLOAT, 3) for c in cells]
-            + [(token, _INT64, 1), (state, _FLOAT, 2)],
+            + [(token, _INT64, 1), (state, _FLOAT, 2), (link, _FLOAT, 2)],
         )
         g.nodes(
             "Loop",
             ["steps", g.const("true", np.bool_(True)), zero]
             + [g.op("Expand", g.const("false", np.bool_(False)), rows)]
             + [zero] * self._dec,
-            ["last_y", "last_done", *(f"last{i}" for i in layers), "tokens", "states"],
+            ["last_y", "last_done", *(f"last{i}" for i in layers), "tokens", "states", "links"],
             body=body,
         )
         return g.model(
             [("ids", _INT64, 2), ("mask", _FLOAT, 4), ("words", _INT64, 1)]
             + [("prefix", _INT64, 2), ("steps", _INT64, 0)],
-            [("tokens", _INT64, 2), ("states", _FLOAT, 3)],
+            [("tokens", _INT64, 2), ("states", _FLOAT, 3), ("links", _FLOAT, 3)],
         )
 
     def _picker(self, target: Weight, bias: np.ndarray) -> bytes:
@@ -373,7 +382,9 @@ class OnnxMarian:
         if words is None:
             words = np.arange(self.vocab)
         feed = {"ids": ids, "mask": mask, "words": words.astype(np.int64), "prefix": prefix}
-        tokens, states = self._run.run(None, {**feed, "steps": np.array(steps, np.int64)})
+        tokens, states = self._run.run(
+            ["tokens", "states"], {**feed, "steps": np.array(steps, np.int64)}
+        )
         out, kept, ended = [], [], []
         for i in range(len(batch)):
             stop = np.flatnonzero(tokens[:, i] == self._eos)
@@ -382,3 +393,17 @@ class OnnxMarian:
             kept.append(states[: n + bool(stop.size), i])
             ended.append(bool(stop.size))
         return out, kept, ended
+
+    def links(self, source: list[int], target: list[int]) -> np.ndarray:
+        """Mỗi mẩu của bản dịch có sẵn `target` ứng với mẩu nguồn nào: bảng (đích, nguồn), mỗi hàng
+        cộng lại gần bằng 1. Model đọc lại bản dịch đó chứ không tự dịch."""
+        ids = np.array([[*source, self._eos]], np.int64)
+        forced = np.array([*target, self._eos], np.int64)[:, None]
+        feed = {
+            "ids": ids,
+            "mask": np.zeros((1, 1, 1, ids.shape[1]), np.float32),
+            "words": np.array([self._eos], np.int64),
+            "prefix": forced,
+            "steps": np.array(len(forced), np.int64),
+        }
+        return self._run.run(["links"], feed)[0][:-1, 0, :-1]

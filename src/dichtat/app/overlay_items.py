@@ -115,6 +115,7 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
                 text=text,
                 icons=icons,
                 rows=rows,
+                tints=() if icons else getattr(r, "tints", ()),
                 bg=r.bg,
                 fg=r.fg,
                 bg_image=getattr(r, "bg_patch", None),
