@@ -32,6 +32,10 @@ def test_english_idiom_keeps_tense_and_case(text, plain):
         "The kids play ball in the park.",
         "She broke her leg yesterday.",
         "Press E to open the door.",
+        "Accept this small man's toast.",
+        "But I have a heart... full of love.",
+        "Her heart is glowing before you cut it out.",
+        "Capote wrote In Cold Blood.",
         "",
     ],
 )
@@ -113,3 +117,14 @@ def test_tables_ship_with_the_app():
     for module in (idioms_en, idioms_cjk, phrases):
         assert module._TABLE.is_file()
         assert module._TABLE.name in spec
+
+
+def test_main_local_model_gets_plain_source_but_not_the_draft_only_rules():
+    assert plain_source("足を引っ張るな。", "ja", draft=False) == "邪魔をするな。"
+    assert plain_source("濡れ衣だ。", "ja") != "濡れ衣だ。"
+    assert plain_source("濡れ衣だ。", "ja", draft=False) == "濡れ衣だ。"
+
+
+def test_korean_not_my_business_keeps_its_meaning():
+    # "상관없는 일이 아니야" (hai lần phủ định) từng làm câu này ra nghĩa ngược lại.
+    assert plain_source("그건 내 알 바 아니야.", "ko") == "그건 내가 상관할 일이 아니야."
