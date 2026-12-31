@@ -34,6 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
+from dichtat.context.calling import as_child, from_child
 from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate import game_sense, keep_numbers
@@ -716,7 +717,17 @@ class FirefoxDraftTranslator:
         return translate_with_phrases(texts, self._source, self._translate_rest)
 
     def _translate_rest(self, texts: Sequence[str]) -> list[str]:
-        """Dịch bằng model, sau khi câu nói quen đã lấy từ bảng (phrases.py)."""
+        """Dịch bằng model, sau khi câu nói quen đã lấy từ bảng (phrases.py). Câu Nhật, Hàn gọi
+        anh, chị, chú... dịch thêm một lần như lời con nói với bố rồi đổi vai (calling.py)."""
+        child = {}
+        if self._source in ("ja", "ko"):
+            child = {i: said for i, t in enumerate(texts) if (said := as_child(t)) is not None}
+        out = self._translate_model([*texts, *child.values()])
+        for i, said in zip(child, out[len(texts) :], strict=True):
+            out[i] = from_child(texts[i], said) or out[i]
+        return out[: len(texts)]
+
+    def _translate_model(self, texts: Sequence[str]) -> list[str]:
         pivot = self.load_pivot()
         sources: Sequence[str] | None = None
         if pivot is not None:  # Trung/Nhật/Hàn: sang tiếng Anh trước

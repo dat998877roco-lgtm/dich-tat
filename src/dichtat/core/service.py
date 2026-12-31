@@ -20,6 +20,7 @@ from dataclasses import replace
 
 from dichtat.context.address import enforce
 from dichtat.context.cache_key import make_cache_key
+from dichtat.context.calling import fix_called
 from dichtat.context.chat_slang import slang_translation
 from dichtat.context.headings import heading_translation
 from dichtat.context.names_ja import find_ja_names
@@ -467,7 +468,7 @@ class TranslationService:
                 if seg.speaker is not None:
                     text = enforce(text, seg.speaker)
                 elif not ctx.address:  # hồ sơ game đã ghi cách xưng hô thì theo hồ sơ
-                    text = fix_pairs(seg.text, text)
+                    text = fix_called(seg.text, fix_pairs(seg.text, text))
                 text = stutter_in_vietnamese(seg.text, text)
             done.add(seg.region_id)
             translated_by_norm[_same(seg)] = text
