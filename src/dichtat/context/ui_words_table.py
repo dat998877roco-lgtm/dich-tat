@@ -137,7 +137,7 @@ bang hội | guild | ギルド | 길드 | 公会; 公會; 工會
 kẻ địch | enemy; enemies | 敵; てき | 적 | 敌人; 敵人
 trùm | - | - | - | 首领; 首領
 chiến thắng | victory; you win; you won | 勝利 | 승리 | 胜利; 勝利
-thất bại | defeat; defeated; mission failed | 敗北; 失敗 | 패배; 실패 | 失败; 失敗; 战败
+thất bại | defeat; defeated; mission failed; heist failed | 敗北; 失敗 | 패배; 실패 | 失败; 失敗; 战败
 kết thúc trò chơi | game over | ゲームオーバー | 게임 오버 | 游戏结束; 遊戲結束
 hồi sinh | respawn; revive | 復活; 復活する; 蘇生 | 부활; 부활하기 | 复活; 復活; 重生
 điểm | score | スコア; 得点 | 점수; 스코어 | 得分; 分数; 分數
@@ -214,7 +214,7 @@ thưởng hằng ngày | daily bonus; daily reward; daily rewards | デイリー
 thưởng qua màn lần đầu | first clear reward; first clear rewards | 初回クリア報酬 | 최초 클리어 보상 | 首通奖励; 首通獎勵
 thưởng qua màn | clear reward; clear rewards | クリア報酬 | 클리어 보상 | 通关奖励; 通關獎勵
 qua màn | stage clear | ステージクリア | 스테이지 클리어 | 通关; 通關
-hoàn thành nhiệm vụ | mission complete; quest complete; mission accomplished | ミッションクリア; クエストクリア; ミッション完了 | 임무 완료; 퀘스트 완료; 미션 완료 | 任务完成; 任務完成
+hoàn thành nhiệm vụ | mission complete; mission completed; mission passed; heist passed; quest complete; mission accomplished | ミッションクリア; クエストクリア; ミッション完了 | 임무 완료; 퀘스트 완료; 미션 완료 | 任务完成; 任務完成
 thẻ mùa giải | season pass; battle pass | シーズンパス; バトルパス | 시즌 패스; 배틀 패스; 배틀패스 | 战令; 戰令
 # đội hình, nuôi nhân vật
 đội hình | party setup | 編成; パーティ編成; パーティー編成; チーム編成 | 편성; 파티 편성; 팀 편성 | 阵容; 陣容; 编队设置
@@ -475,4 +475,7 @@ cây kỹ năng | talent tree | - | 스킬트리 | 天赋树
 kỹ năng bị động | - | 常時発動スキル | - | -
 chiêu cuối | - | - | - | 終極技能
 sinh vật triệu hồi | summoned creature | 召喚獣 | 소환수 | 召唤兽; 召喚獸; 召唤物
+phòng đã đầy | session full; lobby full; server full | - | - | -
+đã gửi lời mời | invite sent; invitation sent | - | - | -
+lưu thành công | save successful; saving successful | - | - | -
 """

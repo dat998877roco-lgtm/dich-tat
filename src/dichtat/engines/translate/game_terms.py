@@ -55,6 +55,23 @@ _CLEARED = (
 
 # Câu tiếng Anh -> câu dễ dịch hơn; cột ba: câu có chữ này thì để nguyên.
 ENGLISH: list[tuple[str, str, str]] = [
+    # Mệnh lệnh nhiệm vụ trong game hành động (vòng 103). Ý lấy từ bảng câu của
+    # agesdnd/gta5-online-tr (MIT); mã và chữ Việt viết riêng.
+    (
+        r"\blose (?:the (?:cops?|police|law|feds|heat(?=\W*$))|(?:your|the) wanted level)\b",
+        "escape from the police",
+        "",
+    ),
+    (r"^scope out(?= (?:the|a|an|their) )", "scout", ""),
+    (
+        r"(?<=\binfiltrate the )compound\b|(?<=\bescape the )compound\b|"
+        r"(?<=\benter the )compound\b|(?<=\bleave the )compound\b|"
+        r"(?<=\bscout the )compound\b|(?<=\bsearch the )compound\b",
+        "facility",
+        r"\b(?:chemical|word|sentence|eye|interest|fracture)\b",
+    ),
+    (r"^loot (?:the|their) (?:bodies|corpses)\b", "search the bodies", ""),
+    (r"^mount(?= (?:your|the) horse\b)", "get on", ""),
     (r"\bcleared" + _CLEARED, "completed", ""),
     (r"\b(?:clear|beat)" + _CLEARED, "complete", ""),
     (r"\bcleared the game\b", "completed the game", ""),
@@ -78,6 +95,28 @@ ENGLISH: list[tuple[str, str, str]] = [
 
 # Câu tiếng Anh, chữ Việt sai, chữ đúng, câu có chữ này thì để nguyên.
 VIETNAMESE: list[tuple[str, str, str, str]] = [
+    (
+        r"\b(?:other|more|all|online|nearby|enemy|new|[0-9]+) players\b|"
+        r"\bplayers? (?:online|joined|left|connected|found|ready|limit|count|name)\b",
+        "cầu thủ",
+        "người chơi",
+        r"\b(?:football|soccer|basketball|baseball|tennis|hockey|rugby|coach|stadium|league|team"
+        r"|goals?|match|sports?)\b",
+    ),
+    (
+        r"^(?:wait|waiting) for (?:your|the) crew\b",
+        "phi hành đoàn|thủy thủ đoàn",
+        "đội",
+        r"\b(?:ship|boat|plane|board)\b",
+    ),
+    (r"\bbounty targets?\b", "tiền thưởng", "truy nã", ""),
+    (r"^(?:hack|use|find) the keypad\b", "bàn phím", "bảng số", ""),
+    (
+        r"\b(?:team )?lives left\b",
+        "cuộc sống bên trái|cuộc sống(?: đội)? còn lại",
+        "mạng còn lại",
+        "",
+    ),
     (
         r"\bevasion\b",
         "trốn thuế|(?:sự )?(?:trốn tránh|lẩn tránh|lảng tránh|trốn chạy)",
