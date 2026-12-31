@@ -1,0 +1,6 @@
+ten_rieng_en.txt: từ tiếng Anh hay gặp luôn viết hoa giữa câu (tên người, nước, ngày tháng, hãng), để không đổi về chữ thường.
+
+Chọn từ tu_thuong_en.txt (wordfreq 3.1.1 của Robyn Speer, https://github.com/rspeer/wordfreq): giữ
+những từ mà câu mẫu Tatoeba (https://tatoeba.org, CC BY 2.0) và OPUS viết hoa giữa câu ít nhất 80%
+số lần, bỏ bớt từ game hay dùng theo nghĩa thường (god, knight, phoenix, walker), thêm vài tên hãng và
+tên thần thoại. Tệp theo giấy phép CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/

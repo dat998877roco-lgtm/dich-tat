@@ -418,3 +418,17 @@ def test_era_years_are_written_as_western_years(ollama):
     t.translate([Segment(0, 1, "昭和60年に生まれました。")], CTX)
     sent = json.dumps(ollama.requests[-1][1], ensure_ascii=False)
     assert "1985年" in sent and "昭和" not in sent
+
+
+def test_all_caps_line_is_sent_in_normal_case_and_shown_in_capitals(ollama):
+    ollama.reply = (
+        200,
+        chat_reply([{"id": 0, "text": "Hắn đã bẫy chúng ta!"}, {"id": 1, "text": "Trò chơi mới"}]),
+        0.0,
+    )
+    t = OllamaTranslator("m", ollama.url)
+    segs = [Segment(0, 1, "HE'S TRAPPED US!"), Segment(1, 1, "New Game")]
+    out = t.translate(segs, TranslationContext(source_lang="en"))
+    sent = json.dumps(ollama.requests[-1][1], ensure_ascii=False)
+    assert "He's trapped us!" in sent and "New Game" in sent
+    assert out == {0: "HẮN ĐÃ BẪY CHÚNG TA!", 1: "Trò chơi mới"}
