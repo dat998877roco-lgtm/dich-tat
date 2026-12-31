@@ -22,6 +22,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
 from dichtat.core.alignment import CENTER, LEFT, RIGHT
+from dichtat.render.compact import shorter
 from dichtat.render.text_style import (
     DEFAULT_FONT,
     STYLE_BOX,
@@ -323,6 +324,9 @@ def layout_replace_all(
         layout_replace(it, it.text, base, _size_cap(it, max_px)) if it.text else None
         for it in items
     ]
+    for i, lay in enumerate(lays):
+        if lay is not None and (tight := _shorter_layout(items[i], lay, base, max_px)):
+            items[i], lays[i] = tight
     singles = [i for i, lay in enumerate(lays) if lay is not None and lay.single]
 
     def same_column(a: OverlayItem, b: OverlayItem) -> bool:
@@ -376,6 +380,28 @@ CONDENSE_GAIN = 1.08
 
 def _elided(lay: ReplaceLayout, text: str) -> bool:
     return plain(lay.text) != plain(text)
+
+
+# Chữ dịch nhỏ hơn mức này so với chữ gốc thì thử cách nói ngắn hơn (render/compact.py).
+SMALL_TEXT = 0.85
+
+
+def _shorter_layout(
+    item: OverlayItem, lay: ReplaceLayout, base: QFont, max_px: float
+) -> tuple[OverlayItem, ReplaceLayout] | None:
+    """Bố cục với câu rút gọn cùng nghĩa, chỉ khi nhờ đó chữ to hơn rõ hoặc khỏi bị cắt "…"."""
+    cut = _elided(lay, item.text)
+    before = lay.font.pixelSize()
+    if not cut and (not item.src_px or before >= SMALL_TEXT * item.src_px):
+        return None
+    text = shorter(item.text)
+    if text == item.text:
+        return None
+    new = layout_replace(item, text, base, _size_cap(item, max_px))
+    after = new.font.pixelSize()
+    if (cut and not _elided(new, text)) or after >= max(before + 1, before * CONDENSE_GAIN):
+        return replace(item, text=text), new
+    return None
 
 
 def layout_replace(item: OverlayItem, text: str, base: QFont, max_px: float) -> ReplaceLayout:
