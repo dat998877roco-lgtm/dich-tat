@@ -16,7 +16,7 @@ import logging
 import re
 import shutil
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import numpy as np
@@ -54,14 +54,20 @@ def is_downloaded(folder: Path) -> bool:
     return all((folder / name).is_file() for name in FILES)
 
 
-def install_model(folder: Path, fetch: Callable[[str, Path], None] = _download) -> None:
+def install_model(
+    folder: Path,
+    fetch: Callable[[str, Path], None] = _download,
+    files: Mapping[str, str] | None = None,
+    url: str | None = None,
+) -> None:
     """Tải từng tệp, kiểm mã rồi mới đặt vào `folder`. OSError nếu tải hỏng."""
+    files, url = files or FILES, url or URL
     work = folder.with_name(folder.name + ".tai-ve")
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     try:
-        for name, digest in FILES.items():
-            fetch(URL + name, work / name)
+        for name, digest in files.items():
+            fetch(url + name, work / name)
             with (work / name).open("rb") as f:
                 if hashlib.file_digest(f, "sha256").hexdigest() != digest:
                     raise OSError(f"tệp {name} sai mã kiểm tra")

@@ -47,6 +47,7 @@ from dichtat.core.models import (
     TranslationContext,
 )
 from dichtat.core.pipeline import ComicDetector, ScreenPipeline
+from dichtat.core.rolling import Punctuate
 from dichtat.core.service import TranslationService
 from dichtat.core.spot_language import ScreenLanguage
 from dichtat.core.subtitle_roi import SubtitleLocator
@@ -785,6 +786,7 @@ class WindowScanner(QObject):
         self.subtitle_only = False  # chỉ dịch phụ đề (core/subtitle_roi.py)
         # Câu dịch một dòng được lấn sang chỗ trống cùng khung thoại để chữ không phải co nhỏ.
         self.use_spare_room = False
+        self.caption_marks: Punctuate | None = None  # thêm dấu câu cho phụ đề tiếng Anh
         self.game_draft = False  # cả game, video cũng có bản nháp (giao diện đặt trước start())
         self._attempts: dict[tuple[int, int], int] = {}
         # Đoạn nằm trong lô vừa nhận phản hồi hỏng: gửi riêng từng đoạn để tìm đúng đoạn gây lỗi,
@@ -1187,6 +1189,9 @@ class WindowScanner(QObject):
                 ocr_lang=lang or None,
                 follow_scroll=self.follow_scroll,
             )
+            if self.caption_marks is not None and (lang or "en") == "en":
+                pipeline.rolling.punctuate = self.caption_marks
+                pipeline.rolling.reset()
             if self.subtitle_only:
                 pipeline.subtitles = SubtitleLocator()
                 pipeline.clock = self._clock

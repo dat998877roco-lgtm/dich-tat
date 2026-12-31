@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -26,6 +26,10 @@ QUIET_S = 0.8  # không có từ mới trong chừng này giây: phần đang c�
 HOLD_S = 1.0  # câu đã trọn được hiện ít nhất chừng này giây trước khi sang câu sau
 MIN_UNIT = 4.0  # câu ngắn hơn chừng này từ thì gộp với câu sau
 MAX_UNIT = 16.0  # lời không có dấu câu: dài tới chừng này từ thì ngắt ở cuối dòng
+MARK_AHEAD = 2  # dấu câu tự thêm chỉ tin khi sau nó đã có chừng này từ
+OWN_MARKS = 40  # cứ chừng này từ có một dấu hết câu: phụ đề đã có dấu sẵn
+PAUSE_FROM = 0.4  # câu quá dài: ngắt ở dấu phẩy từ chừng này phần của MAX_UNIT
+MARK_BEFORE = 12  # cho model dấu câu xem thêm chừng này từ đứng trước câu đang hiện
 CJK_WEIGHT = 0.45  # một chữ Hán, kana tính bằng chừng này từ
 MEMORY_WORDS = 80  # số từ cuối dùng để so khớp với lần đọc mới
 MATCH_SHARE = 0.3  # lần đọc mới phải trùng ít nhất chừng này phần với chuỗi từ đã có
@@ -195,11 +199,19 @@ class Unit:
     partial: bool  # câu còn đang nói tiếp
 
 
+# (các từ) -> dấu nên có sau mỗi từ, hoặc None khi chưa dùng được.
+Punctuate = Callable[[Sequence[str]], list[str] | None]
+
+
 class CaptionStream:
     """Nối các lần đọc hộp phụ đề thành một chuỗi từ và chọn phần cần dịch lúc này."""
 
-    def __init__(self) -> None:
+    def __init__(self, punctuate: Punctuate | None = None) -> None:
         self.words: list[str] = []
+        self._punctuate = punctuate
+        self._marked: list[str] = []  # `words` kèm dấu câu tự thêm
+        self._fixed: list[tuple[str, str]] = []  # (từ, dấu đã đặt sau nó) từ đầu `words`
+        self._auto = False  # `_marked` có dấu tự thêm
         self._ends: set[int] = set()  # số từ tính tới cuối mỗi dòng đã đầy
         self._start = 0  # từ đầu tiên của câu đang hiện
         self._sent = 0  # đã đưa ra tới từ này
@@ -328,12 +340,49 @@ class CaptionStream:
         """Còn từ chưa đưa ra (phải đọc lại hộp phụ đề dù ảnh không đổi)."""
         return self._sent < len(self.words) or self._sent_partial
 
+    def _add_marks(self, quiet: bool) -> None:
+        """Lời không có dấu câu thì thêm dấu, từ đó cắt câu như lời có dấu."""
+        self._marked, self._auto = self.words, False
+        base = max(0, self._start - MARK_BEFORE)
+        words = self.words[base:]
+        if self._punctuate is None:
+            return
+        ends = sum(_SENTENCE_END.search(w) is not None for w in self.words[:-1])
+        if ends * OWN_MARKS >= len(self.words):
+            return  # lời có dấu sẵn; lẻ tẻ một "Dr." thì chưa tính là có
+        marks = self._punctuate(words)
+        if marks is None:
+            return
+        sure = len(words) if quiet else len(words) - MARK_AHEAD
+        self._auto = True
+        # Dấu đã đặt thì giữ: model đổi ý khi có thêm từ, mà câu theo dấu cũ đã hiện rồi.
+        fixed = self._fixed
+        new: list[tuple[str, str]] = []
+        for i, word in enumerate(self.words):
+            if i < len(fixed) and _fold(fixed[i][0]) == _fold(word):
+                new.append((word, fixed[i][1]))
+            elif i < base:
+                new.append((word, ""))
+            elif i - base < sure:
+                new.append((word, marks[i - base] if word[-1:].isalnum() else ""))
+            else:
+                break
+        self._fixed = new
+        self._marked = [w + m for w, m in new] + self.words[len(new) :]
+
+    def _text(self) -> str:
+        text = join_tokens(self._marked[self._start : self._sent])
+        before = self._marked[self._start - 1] if self._start else "."
+        opens = self._auto and _SENTENCE_END.search(before) is not None
+        return text[:1].upper() + text[1:] if opens else text
+
     def unit(self, now: float) -> Unit | None:
         """Phần lời mới cần dịch, None nếu chưa có gì mới."""
-        words = self.words
-        if not words:
+        if not self.words:
             return None
         quiet = now - self._last_new >= QUIET_S
+        self._add_marks(quiet)
+        words = self._marked
         stable = self._stable_end(quiet)
         if self._sent > self._start and not self._sent_partial and stable > self._sent:
             rest = words[self._sent : stable]
@@ -355,27 +404,28 @@ class CaptionStream:
             end, partial = self._cut(stable, quiet)
         if end <= self._start or (end == self._sent and partial == self._sent_partial):
             return self._resend()
-        if end < self._sent:
-            return self._resend()
+        if end < self._sent and (partial or not self._auto):
+            return self._resend()  # còn dấu tự thêm có thể tới sau khi vài từ câu sau đã hiện
         if partial and _weight(words[self._sent : end]) < PART_MIN:
             return self._resend()
         same_text = end == self._sent
         self._sent, self._sent_partial, self._dirty = end, partial, False
         if not same_text:
             self._sent_at = now
+        unit = Unit(self._text(), partial)
         self._trim()
-        return Unit(join_tokens(words[self._start : self._sent]), partial)
+        return unit
 
     def _resend(self) -> Unit | None:
         """Phần câu đang hiện vừa được sửa từ (đọc lại ở dòng trên): đưa ra lại để dịch lại."""
         if not self._dirty or self._sent <= self._start:
             return None
         self._dirty = False
-        return Unit(join_tokens(self.words[self._start : self._sent]), self._sent_partial)
+        return Unit(self._text(), self._sent_partial)
 
     def _closes(self, end: int) -> bool:
         """Câu kết thúc ở từ thứ `end` là hết hẳn, từ sau thuộc câu khác."""
-        unit = self.words[self._start : end]
+        unit = self._marked[self._start : end]
         return bool(unit) and (
             (_SENTENCE_END.search(unit[-1]) is not None and _weight(unit) >= MIN_UNIT)
             or _weight(unit) >= MAX_UNIT * 0.6
@@ -387,7 +437,7 @@ class CaptionStream:
         if quiet:
             return len(self.words)
         # Dòng dưới bị che chân chữ: chữ của nó chưa tính là yên, đợi nó nhảy lên được đọc lại.
-        words = self.words if self._soft is None else self.words[: self._soft]
+        words = self._marked if self._soft is None else self._marked[: self._soft]
         if not words:
             return 0
         if _SENTENCE_END.search(words[-1]):
@@ -414,7 +464,7 @@ class CaptionStream:
 
     def _cut(self, stable: int, quiet: bool) -> tuple[int, bool]:
         """(cuối phần hiện, câu còn dở) trong khoảng từ đầu câu tới `stable`."""
-        words, start = self.words, self._start
+        words, start = self._marked, self._start
         for i in range(start, stable):
             if _SENTENCE_END.search(words[i]) and _weight(words[start : i + 1]) >= MIN_UNIT:
                 return i + 1, False
@@ -425,6 +475,14 @@ class CaptionStream:
                 if max(start + 1, self._sent) <= e <= stable
                 and MAX_UNIT * 0.6 <= _weight(words[start:e]) <= MAX_UNIT
             ]
+            if self._auto:  # câu dài: ngắt ở dấu phẩy, không ngắt giữa cụm từ
+                pauses = [
+                    i + 1
+                    for i in range(max(start, self._sent - 1), stable)
+                    if _CLAUSE_END.search(words[i])
+                    and MAX_UNIT * PAUSE_FROM <= _weight(words[start : i + 1]) <= MAX_UNIT
+                ]
+                fits = pauses or fits
             if fits:
                 return max(fits), False
             # Không lùi về trước phần đã hiện: lùi thì không bao giờ chốt được câu, phụ đề đứng im.
@@ -440,7 +498,7 @@ class CaptionStream:
     def _trim(self) -> None:
         drop = self._start - MEMORY_WORDS
         if drop > 0:
-            del self.words[:drop]
+            del self.words[:drop], self._fixed[:drop]
             self._start -= drop
             self._sent -= drop
             self._ends = {e - drop for e in self._ends if e > drop}
@@ -461,13 +519,14 @@ class RollingCaptions:
     """Nhận ra phụ đề chạy chữ trong các dòng OCR của cửa sổ và theo dõi nó. Toạ độ màn hình."""
 
     def __init__(self) -> None:
+        self.punctuate: Punctuate | None = None  # giao diện đặt, chỉ cho tiếng Anh
         self.reset()
 
     def reset(self) -> None:
         self.area: Rect | None = None
         self.shown = False  # đang có phụ đề trên màn hình
         self._height = 0
-        self._stream = CaptionStream()
+        self._stream = CaptionStream(self.punctuate)
         self._seen_at = float("-inf")
         self._misses = 0
         self._resets = 0
@@ -527,7 +586,7 @@ class RollingCaptions:
         other = any(ln.rect.intersection(self.area) is not None for ln in lines)
         if self._misses < GONE_MISSES and not other:
             return CaptionScan(list(lines), self.area)
-        self.shown, self._misses, self._stream = False, 0, CaptionStream()
+        self.shown, self._misses, self._stream = False, 0, CaptionStream(self.punctuate)
         return CaptionScan(list(lines), gone=True)
 
     def _fits(self, line: OcrLine) -> bool:

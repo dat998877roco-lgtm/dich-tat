@@ -87,6 +87,7 @@ from dichtat.engines.audio.speaker import SpeakerId
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.ocr.spotter import LanguageSpotter
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.engines.translate.sentence_marks import EnglishMarks
 from dichtat.platform.hotkey import GlobalHotkeys, format_hotkey, hotkey_label
 from dichtat.render.overlay import DisplayMode, OverlayItem, OverlayWindow
 from dichtat.render.screens import (
@@ -368,6 +369,8 @@ class SnipController(QObject):
             spotter_factory=lambda: self._spotter,
         )
         ws = self.window_scanner
+        if draft_factory is None:  # bản thật; model chỉ tải khi gặp phụ đề tiếng Anh chạy chữ
+            ws.caption_marks = EnglishMarks()
         ws.regions_changed.connect(self._render_window)
         ws.active_changed.connect(self._on_window_active)
         ws.notice.connect(self._on_window_notice)
