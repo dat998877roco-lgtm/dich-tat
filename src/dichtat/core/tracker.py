@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import difflib
 import math
+import re
 import threading
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
+from dichtat.context.heard_names import common_words
 from dichtat.context.normalize import loose_key, normalize_text, number_marks
 from dichtat.core.alignment import lines_align, row_count, row_rects
 from dichtat.core.bullets import SOLID_MARKS
@@ -55,6 +57,9 @@ class TrackerUpdate:
 MINOR_CHANGE_RATIO = 0.7
 ROW_ALIKE = 0.6  # ảnh cả vùng vẫn y cũ nên hàng đọc lại được lệch nhiều hơn thường
 LOST_ROWS = 0.8  # khối còn không quá chừng này phần chữ của vùng thì coi là sót hàng
+CLEAR_MIN = 3  # vùng có từ chừng này từ tiếng Anh thật thì mới so lần đọc nào hỏng hơn
+WORSE_SEEN = 4  # lần đọc hỏng hơn mà lặp lại y hệt chừng này lần liền thì tin nó
+_WORD, _NUMBER = re.compile(r"[a-z]{2,}"), re.compile(r"\d+")
 MINOR_LINE_KEY = 8  # dòng ngắn hơn (khóa lỏng) không xét riêng: OCR lệch một chữ là đổi nửa dòng
 
 
@@ -140,6 +145,32 @@ def is_minor_change(old: str, new: str, new_lines: Sequence[str] = ()) -> bool:
 def _half_inside(rect: Rect, box: Rect) -> bool:
     common = rect.intersection(box)
     return common is not None and 2 * common.area >= rect.area
+
+
+def _clear_words(text: str) -> int:
+    common = common_words()
+    return sum(1 for w in _WORD.findall(text.lower()) if w in common)
+
+
+def _worse_reading(region: TextRegion, block: TextBlock) -> bool:
+    """Lần đọc này là chữ của vùng nhưng hỏng hơn: ít từ tiếng Anh thật hơn ("If you control no
+    face-up cards" thành "if you cont roi no cal"). Đọc ra y hệt nhiều lần liền thì tin là chữ đã
+    đổi; đọc hỏng thì mỗi lần một khác. Con số khác đi thì không xét: chỉ số vừa đổi."""
+    old, new = region.source_text, block.text
+    clear = _clear_words(old)
+    if clear < CLEAR_MIN or _clear_words(new) >= clear or same_reading(old, new):
+        return False
+    if not set(_NUMBER.findall(new)) <= set(_NUMBER.findall(old)):
+        return False
+    a, b = loose_key(old), loose_key(new)
+    matcher = difflib.SequenceMatcher(None, b, a, autojunk=False)
+    if not b or sum(m.size for m in matcher.get_matching_blocks()) < ROW_ALIKE * len(b):
+        return False
+    if known_key(region.worse_text or "") == known_key(new):
+        region.worse_count += 1
+    else:
+        region.worse_text, region.worse_count = new, 1
+    return region.worse_count < WORSE_SEEN
 
 
 def _joined_items(region: TextRegion, pieces: Sequence[TextBlock]) -> bool:
@@ -358,6 +389,16 @@ class RegionTracker:
                         region.fresh = region.sliding = False
                         matched.add(region.region_id)
                         continue
+                if (
+                    presence is not None
+                    and _worse_reading(region, block)
+                    and presence(region) is Presence.SAME
+                ):
+                    # Ảnh vẫn y cũ mà chữ đọc ra hỏng hơn: giữ chữ và khung của lần đọc tốt.
+                    region.missed_frames = 0
+                    region.fresh = region.sliding = False
+                    matched.add(region.region_id)
+                    continue
                 paired.append((region, block, region.rect))
                 tight = region.sliding
                 region.fresh = region.sliding = False

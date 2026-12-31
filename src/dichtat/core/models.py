@@ -147,6 +147,9 @@ class TextRegion:
     # lần quét sau mới tính là chữ đổi. Lưu chữ đang chờ và số lần đã thấy liên tiếp.
     pending_text: str | None = None
     pending_count: int = 0
+    # Lần đọc hỏng hơn chữ đang có (ảnh vẫn y cũ) và số lần liền đọc ra y như vậy.
+    worse_text: str | None = None
+    worse_count: int = 0
     # Khung của khối mang pending_text (đoạn văn đang lộ dần thì lớn hơn khung cũ): lần đọc xác
     # nhận phải đọc cả khung này, không chỉ khung cũ.
     pending_rect: Rect | None = None

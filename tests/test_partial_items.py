@@ -78,3 +78,36 @@ def test_region_joined_by_mistake_is_split_when_both_parts_are_read():
     assert sorted(r.source_text for r in t.regions()) == sorted(
         [HEAD.text, f"{ITEM.text} {MORE.text}"]
     )
+
+
+GOOD = "If you control no face-up cards: Activate these effects"
+BROKEN = "if you cont roi no face-up caw: Activate these effects"
+
+
+def test_broken_reading_does_not_replace_the_good_one_while_the_picture_is_the_same():
+    t = RegionTracker()
+    region = t.update([_block(OcrLine(GOOD, HEAD.rect))]).changed[0]
+    for i in range(6):  # đọc hỏng, mỗi lần một khác
+        broken = BROKEN if i % 2 else BROKEN.replace("cont roi", "contr ol")
+        t.update([_block(OcrLine(broken, HEAD.rect))], None, _seen(Presence.SAME))
+    assert region.source_text == GOOD
+
+
+@pytest.mark.parametrize(
+    ("new", "presence"),
+    [(BROKEN, Presence.CHANGED), (GOOD.replace("no face-up", "2 face-up"), Presence.SAME)],
+)
+def test_new_text_is_believed_when_picture_or_number_changed(new, presence):
+    t = RegionTracker()
+    region = t.update([_block(OcrLine(GOOD, HEAD.rect))]).changed[0]
+    for _ in range(3):
+        t.update([_block(OcrLine(new, HEAD.rect))], None, _seen(presence))
+    assert region.source_text == new
+
+
+def test_reading_repeated_many_times_wins_in_the_end():
+    t = RegionTracker()
+    region = t.update([_block(OcrLine(GOOD, HEAD.rect))]).changed[0]
+    for _ in range(8):
+        t.update([_block(OcrLine(BROKEN, HEAD.rect))], None, _seen(Presence.SAME))
+    assert region.source_text == BROKEN
