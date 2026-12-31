@@ -119,3 +119,13 @@ def test_digits_inside_garbage_do_not_count_as_a_new_number(junk):
     region = t.update([_block(OcrLine(GOOD, HEAD.rect))]).changed[0]
     t.update([_block(OcrLine(BROKEN + junk, HEAD.rect))], None, _seen(Presence.SAME))
     assert region.source_text == GOOD
+
+
+def test_first_row_of_an_item_is_not_left_inside_the_whole_item():
+    head = OcrLine("● Destroy all Attack Position", Rect(51, 447, 268, 20))
+    tail = OcrLine("monsiefS youf opponeni", Rect(51, 472, 320, 20))
+    whole = OcrLine("monsters your opponent controls.", tail.rect)
+    t = RegionTracker()
+    t.update([_block(head), _block(tail)])
+    t.update([_block(head, whole)], None, _seen(Presence.SAME))
+    assert [r.source_text for r in t.regions()] == [_block(head, whole).text]

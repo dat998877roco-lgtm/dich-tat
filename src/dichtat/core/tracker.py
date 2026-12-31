@@ -543,7 +543,10 @@ class RegionTracker:
             if inter is None or inter.area < ABSORB_INSIDE * r.rect.area:
                 continue
             own = loose_key(r.source_text)
-            if region.needs_translation and r.display_text is None:
+            # Hàng đầu của chính mục "● ..." này thì bỏ luôn: không có lần quét nào nữa để gộp sau,
+            # hai bản dịch sẽ nằm đè nhau (laptop 31/12, mô tả lá bài, khoảng 4 s).
+            same_item = r.source_text[:1] in SOLID_MARKS and r.source_text[:1] == block.text[:1]
+            if region.needs_translation and r.display_text is None and not same_item:
                 continue  # cả hai chưa có gì để hiện: bản dịch của dòng này có thể đang về
             if 2 <= len(own) < len(key) and holds_text(key, own):
                 # Mẩu cùng hàng là nửa từ OCR đọc vỡ ('Mi' + 'Ions' của 'Missions', laptop 25/12):
