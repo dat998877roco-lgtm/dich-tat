@@ -59,7 +59,10 @@ ROW_ALIKE = 0.6  # ảnh cả vùng vẫn y cũ nên hàng đọc lại được
 LOST_ROWS = 0.8  # khối còn không quá chừng này phần chữ của vùng thì coi là sót hàng
 CLEAR_MIN = 3  # vùng có từ chừng này từ tiếng Anh thật thì mới so lần đọc nào hỏng hơn
 WORSE_SEEN = 4  # lần đọc hỏng hơn mà lặp lại y hệt chừng này lần liền thì tin nó
-_WORD, _NUMBER = re.compile(r"[a-z]{2,}"), re.compile(r"\d+")
+_WORD = re.compile(r"[a-z]{2,}")
+# Con số đứng riêng. Chữ số nằm trong chữ rác ("Dest±'0y") hay mở đầu bằng 0 ("01315") là OCR đọc
+# hỏng, không phải chỉ số vừa đổi.
+_NUMBER = re.compile(r"(?<!\w)(?:0|[1-9]\d*)(?!\w)")
 MINOR_LINE_KEY = 8  # dòng ngắn hơn (khóa lỏng) không xét riêng: OCR lệch một chữ là đổi nửa dòng
 
 

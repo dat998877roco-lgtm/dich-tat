@@ -111,3 +111,11 @@ def test_reading_repeated_many_times_wins_in_the_end():
     for _ in range(8):
         t.update([_block(OcrLine(BROKEN, HEAD.rect))], None, _seen(Presence.SAME))
     assert region.source_text == BROKEN
+
+
+@pytest.mark.parametrize("junk", [" cont±'0y", " corn 01315."])
+def test_digits_inside_garbage_do_not_count_as_a_new_number(junk):
+    t = RegionTracker()
+    region = t.update([_block(OcrLine(GOOD, HEAD.rect))]).changed[0]
+    t.update([_block(OcrLine(BROKEN + junk, HEAD.rect))], None, _seen(Presence.SAME))
+    assert region.source_text == GOOD
