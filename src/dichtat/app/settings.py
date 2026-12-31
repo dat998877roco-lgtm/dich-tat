@@ -27,6 +27,9 @@ class Settings:
     hotkey_window: str = "Ctrl+Alt+G"  # bật/tắt dịch cả cửa sổ game đang mở
     hotkey_voice: str = "Ctrl+Alt+V"  # bật/tắt dịch giọng nói (tiếng máy đang phát)
     hotkey_clipboard: str = "Ctrl+Alt+C"  # bật/tắt dịch chữ được chép (công cụ móc chữ)
+    # Cổng dịch nội bộ cho mod XUnity.AutoTranslator (app/xunity_server.py), chỉ nghe trên máy.
+    xunity_server: bool = False
+    xunity_port: int = 17860
     show_overlay: bool = True
     overlay_mode: str = "replace"  # "replace" (che chữ gốc) | "bilingual" (dưới chữ gốc)
     overlay_opacity_pct: int = 92  # độ đậm của nền bản dịch

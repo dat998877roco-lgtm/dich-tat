@@ -65,6 +65,11 @@ class TrayIcon(QObject):
         self.clip_action.setCheckable(True)
         self.clip_action.triggered.connect(controller.set_clipboard)
         controller.clip_toggled.connect(self._sync(self.clip_action))
+        self.xunity_action = QAction("Cổng dịch cho XUnity (mod trong game)", menu)
+        self.xunity_action.setCheckable(True)
+        self.xunity_action.setChecked(controller.xunity_mode)
+        self.xunity_action.triggered.connect(controller.set_xunity)
+        controller.xunity_toggled.connect(self._sync(self.xunity_action))
         self.overlay_action = QAction("Hiện bản dịch đè lên chữ", menu)
         self.overlay_action.setCheckable(True)
         self.overlay_action.setChecked(controller.settings.show_overlay)
@@ -85,6 +90,7 @@ class TrayIcon(QObject):
             self.window_action,
             self.voice_action,
             self.clip_action,
+            self.xunity_action,
             self.overlay_action,
         ):
             menu.addAction(a)

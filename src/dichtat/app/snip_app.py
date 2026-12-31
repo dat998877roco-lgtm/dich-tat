@@ -70,6 +70,7 @@ from dichtat.app.window_mode import (
     WindowScanner,
     warm_up,
 )
+from dichtat.app.xunity_server import XUnityServer
 from dichtat.config import data_dir
 from dichtat.context.profiles import (
     DEFAULT_PROFILE_NAME,
@@ -82,6 +83,7 @@ from dichtat.context.profiles import (
 )
 from dichtat.context.window_topic import CHECK_S, TopicWatcher
 from dichtat.core.models import Rect, TranslationContext
+from dichtat.core.service import TranslationService
 from dichtat.core.spot_language import AUTO
 from dichtat.core.word_links import Links
 from dichtat.engines.audio.speaker import SpeakerId
@@ -293,6 +295,7 @@ class SnipController(QObject):
     window_toggled = Signal(bool)
     voice_toggled = Signal(bool)
     clip_toggled = Signal(bool)
+    xunity_toggled = Signal(bool)
     _ocr_requested = Signal(int, object, str)
 
     def __init__(
@@ -443,6 +446,12 @@ class SnipController(QObject):
         self.clip_watcher.skipped.connect(self.status.emit)
         self._clip_on = False
 
+        self._tr_factory = tr_factory
+        self._xunity: XUnityServer | None = None
+        self._xunity_ctx: TranslationContext | None = None
+        if settings.xunity_server:
+            self._start_xunity()
+
         self.result = ResultWindow(
             pinned=settings.pin_result,
             translator=settings.translator,
@@ -564,6 +573,8 @@ class SnipController(QObject):
             self.voice.set_context(self._voice_context())
         if self._clip_on:
             self.clip.set_context(self.profile_context(None))
+        if self._xunity is not None:
+            self._xunity_ctx = self.profile_context(None)
 
     def _restart_window(self) -> None:
         if self._region_on and self._region is not None:
@@ -671,6 +682,9 @@ class SnipController(QObject):
         if self._clip_on and tr_changed:
             self.stop_clipboard()
             self.start_clipboard()
+        if self._xunity is not None and tr_changed:
+            self._stop_xunity()
+            self._start_xunity()
         ctx_fields = ("learn_names", "hint_from_title")
         if not tr_changed and any(getattr(old, f) != getattr(new, f) for f in ctx_fields):
             self.profiles_changed()  # các chế độ đang chạy dùng ngữ cảnh mới
@@ -678,6 +692,9 @@ class SnipController(QObject):
 
     def reset_translators(self) -> None:
         """Sau khi nhập key mới hoặc đổi model."""
+        if self._xunity is not None:
+            self._stop_xunity()
+            self._start_xunity()
         self._translations.reset()
         self._translations.warmup(self.settings.translator)
 
@@ -1303,6 +1320,46 @@ class SnipController(QObject):
         self.status.emit(reason or "Đã tắt dịch clipboard")
         self.clip_toggled.emit(False)
 
+    # ----- cổng dịch cho XUnity -----
+    @property
+    def xunity_mode(self) -> bool:
+        return self._xunity is not None
+
+    def set_xunity(self, on: bool) -> None:
+        if on == (self._xunity is not None):
+            return
+        self.settings.xunity_server = on
+        if on:
+            self._start_xunity()
+        else:
+            self._stop_xunity()
+            self.status.emit("Đã tắt cổng dịch cho XUnity")
+        self._persist()
+        self.xunity_toggled.emit(self.xunity_mode)
+
+    def _start_xunity(self) -> None:
+        name = self.settings.translator
+        self._xunity_ctx = self.profile_context(None)
+        server = XUnityServer(
+            lambda: TranslationService(self._tr_factory(name), self._db_factory(), batch_size=1),
+            lambda: self._xunity_ctx,
+            self.settings.xunity_port,
+        )
+        try:
+            server.start()
+        except (OSError, OverflowError) as e:  # cổng bận, hoặc số cổng sai trong settings.json
+            log.warning("Không mở được cổng dịch cho XUnity: %s", e)
+            self.settings.xunity_server = False
+            self.status.emit(f"Không mở được cổng {self.settings.xunity_port} cho XUnity")
+            return
+        self._xunity = server
+        self.status.emit(f"XUnity gửi chữ tới http://127.0.0.1:{server.port}/translate")
+
+    def _stop_xunity(self) -> None:
+        if self._xunity is not None:
+            self._xunity.stop()
+            self._xunity = None
+
     def toggle_clipboard(self) -> None:
         if self._clip_on:
             self.stop_clipboard()
@@ -1426,6 +1483,7 @@ class SnipController(QObject):
         self.voice.stop(join_s=0.5)
         self.clip_watcher.stop()
         self.clip.stop(join_s=0.5)
+        self._stop_xunity()
         self.subtitles.close()
         self._region_on = False
         self.selector.cancel()
