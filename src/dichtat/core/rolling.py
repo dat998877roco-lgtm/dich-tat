@@ -372,10 +372,14 @@ class CaptionStream:
         self._marked = [w + m for w, m in new] + self.words[len(new) :]
 
     def _text(self) -> str:
-        text = join_tokens(self._marked[self._start : self._sent])
-        before = self._marked[self._start - 1] if self._start else "."
-        opens = self._auto and _SENTENCE_END.search(before) is not None
-        return text[:1].upper() + text[1:] if opens else text
+        words = self._marked[self._start : self._sent]
+        if self._auto:
+            before = self._marked[self._start - 1] if self._start else "."
+            for i, word in enumerate(words):
+                if _SENTENCE_END.search(before):
+                    words[i] = word[:1].upper() + word[1:]
+                before = word
+        return join_tokens(words)
 
     def unit(self, now: float) -> Unit | None:
         """Phần lời mới cần dịch, None nếu chưa có gì mới."""

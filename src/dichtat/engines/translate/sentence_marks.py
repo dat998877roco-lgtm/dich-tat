@@ -32,6 +32,20 @@ FILES = {
     "bpe.vocab": "e118b7ad88c54db562517df49e1cffd4836d166c34fb190fd311d7f34eb238f5",
 }
 MARKS = ("", ",", ".", "?")
+# Hết câu chỉ khi model tin quá mức này. Lấy dấu điểm cao nhất như bản gốc thì 36% chỗ hết câu
+# là sai, mức 0,5 còn 30%, số chỗ tìm được gần như cũ (bài nói tst2013, chỉ thấy trước hai từ).
+END_SURE = 0.5
+# Từ không đứng cuối câu; trợ động từ trước đại từ cũng vậy ("how many students have | we got").
+_OPEN = frozenset(
+    "the a an my your his their our its and or but because if than very of from into every each "
+    "these those which whose when while although uh um i'm you're we're they're it's that's "
+    "there's i've we've".split()
+)
+_AUX = frozenset(
+    "am is are was were do does did have has had can could will would shall should may might "
+    "must".split()
+)
+_PRONOUN = frozenset("i you he she it we they".split())
 _BOS, _EOS = 1, 2
 _MAX_WORDS = 100  # model học với đoạn dài nhất 200 mẩu từ
 _LONGEST = 24  # mẩu từ dài nhất đáng thử
@@ -42,6 +56,11 @@ def model_dir() -> Path:
     from dichtat.engines.stt.sensevoice import models_dir
 
     return models_dir() / "edge-punct-casing-en"
+
+
+def _goes_on(word: str, after: Sequence[str]) -> bool:
+    word = word.replace("\u2019", "'")
+    return word in _OPEN or (word in _AUX and bool(after) and after[0] in _PRONOUN)
 
 
 class SentenceMarks:
@@ -103,7 +122,17 @@ class SentenceMarks:
                 "label_lens": np.array([len(words) + 2], np.int32),
             },
         )
-        return [MARKS[int(k)] for k in logits[: len(words)].argmax(axis=1)]
+        odds = np.exp(logits[: len(words)] - logits[: len(words)].max(axis=1, keepdims=True))
+        odds /= odds.sum(axis=1, keepdims=True)
+        out = []
+        for i, row in enumerate(odds):
+            after = words[i + 1 : i + 2]
+            if row[2] + row[3] > END_SURE and not _goes_on(words[i], after):
+                out.append(MARKS[2 + int(row[3] > row[2])])
+            else:
+                pause = row[1] > row[0] and not (words[i] in _AUX and _goes_on(words[i], after))
+                out.append(MARKS[int(pause)])
+        return out
 
 
 class EnglishMarks:

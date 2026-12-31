@@ -112,3 +112,25 @@ def test_install_checks_every_file(tmp_path):
     with pytest.raises(OSError):
         install_model(tmp_path / "bad", fetch, sentence_marks.FILES, sentence_marks.URL)
     assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.parametrize(
+    ("word", "after", "goes_on"),
+    [
+        ("are", ["we"], True),
+        ("are", ["so"], False),
+        ("are", [], False),
+        ("the", ["we"], True),
+        ("I\u2019m".lower(), [], True),
+        ("river", ["we"], False),
+    ],
+)
+def test_words_that_cannot_end_a_sentence(word, after, goes_on):
+    assert sentence_marks._goes_on(word, after) is goes_on
+
+
+def test_a_sentence_inside_the_unit_starts_with_a_capital():
+    stream = CaptionStream(lambda ws: ["." if w == "right" else "" for w in ws])
+    stream.feed(["right well then we walked along", "the river until"], 0.0)
+    unit = stream.unit(5.0)
+    assert unit is not None and unit.text.startswith("Right. Well then we")
