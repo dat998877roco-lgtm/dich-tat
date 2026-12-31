@@ -138,6 +138,29 @@ class _Chunked:
         return None
 
 
+# Câu để bộ dịch nhanh chạy thử một lượt lúc bật quét.
+_WARM_UP = {
+    "en": "Hello, how are you today?",
+    "ja": "こんにちは、お元気ですか。",
+    "ko": "안녕하세요, 잘 지내세요?",
+    "zh": "你好，你今天怎么样？",
+}
+
+
+def _warm_up(drafter: Translator, ctx: TranslationContext, lang: str) -> None:
+    """Nạp model và các bảng từ ngay khi bật quét, trong lúc màn hình còn đang được đọc lần đầu.
+    Lượt nháp đầu tốn thêm chừng ấy: laptop 31/12 mất 4,8 s, phụ đề đang chạy mất mấy từ. Chưa tải
+    model thì thôi, lượt nháp thật sẽ tải."""
+    ready = getattr(drafter, "is_downloaded", None)
+    text = _WARM_UP.get(lang.split("-")[0].lower())
+    if text is None or ready is None or not ready():
+        return
+    try:
+        drafter.translate([Segment(0, 0, text)], ctx)
+    except Exception:  # noqa: BLE001 - lượt nháp thật sẽ báo lỗi
+        log.warning("Không chạy thử được bộ dịch nhanh", exc_info=True)
+
+
 def take_batch(segments: list[Segment], max_segments: int, max_chars: int) -> list[Segment]:
     """Lấy các đoạn đầu danh sách cho một lượt dịch: tối đa max_segments đoạn và max_chars ký tự,
     luôn ít nhất một đoạn (đoạn dài hơn max_chars vẫn phải được dịch)."""
@@ -1396,6 +1419,11 @@ class WindowScanner(QObject):
                 batch = take_batch(plain, min(self._batch_max, READING_BATCH), chars)
         else:
             batch = current[: self._batch_max]
+        if current and self.gate.min_interval_s < CAPTION_SPARSE_S and self._is_caption(current[0]):
+            # Câu phụ đề đang nói đi một mình, về cho kịp. Laptop 31/12, YouTube: đi chung lô với
+            # 9-10 dòng thanh bên, dịch xong thì lời đã qua, 4 lượt chỉ 1 lượt kịp hiện. Gemini
+            # (4 giây một lượt) thì vẫn gửi chung để khỏi phí lượt.
+            batch, chunk = current[:1], None
         if chunk is None and len(batch) > 1:
             solo = [s for s in batch if (s.region_id, s.version) in self._solo]
             if solo:
@@ -1696,6 +1724,7 @@ class WindowScanner(QObject):
         if drafter is None:
             return
         service = TranslationService(drafter, self._db_factory(), batch_size=DRAFT_GROUP)
+        _warm_up(drafter, ctx, lang)
         busy = False
         while not stop.wait(0.0 if busy else DRAFT_POLL_S):
             job = self.draft_pick()

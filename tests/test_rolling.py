@@ -222,6 +222,58 @@ def test_half_sentences_wait_when_model_calls_are_rare():
     assert scanner._ready_segments(10.0)[1] == {(region.region_id, 2)}
 
 
+class _Counting:
+    model_id = "đếm"
+
+    def __init__(self) -> None:
+        self.sent: list[list[str]] = []
+
+    def translate(self, segments, ctx) -> dict[int, str]:  # noqa: ANN001, ARG002
+        self.sent.append([s.text for s in segments])
+        return {s.region_id: "bản dịch " + s.text for s in segments}
+
+
+def _page_with_caption(gate: float):  # noqa: ANN202
+    from dichtat.app.window_mode import WindowScanner
+    from dichtat.core.service import TranslationService
+    from dichtat.storage.db import Database
+
+    scanner = WindowScanner(
+        lambda _: None, lambda _: None, lambda: None, min_call_s=gate, clock=lambda: 100.0
+    )
+    side = [
+        TextBlock((), Rect(1100, 60 + 60 * i, 400, 24), f"Recommended video number {word}")
+        for i, word in enumerate(("one", "two", "three", "four", "five", "six"))
+    ]
+    scanner._tracker.update(side)
+    scanner._tracker.roll(None, Rect(X, Y, 500, 74), "They left years ago.", False)
+    model = _Counting()
+    return scanner, TranslationService(model, Database(":memory:"), batch_size=40), model
+
+
+def test_caption_goes_alone_and_side_text_follows():
+    import threading
+
+    from dichtat.context.profiles import default_profile
+
+    scanner, service, model = _page_with_caption(0.0)
+    ctx, stop = default_profile().context("en"), threading.Event()
+    scanner._translate_step(service, ctx, stop)
+    assert model.sent == [["They left years ago."]]
+    scanner._translate_step(service, ctx, stop)
+    assert len(model.sent[1]) == 6
+
+
+def test_rare_model_calls_still_carry_side_text_with_the_caption():
+    import threading
+
+    from dichtat.context.profiles import default_profile
+
+    scanner, service, model = _page_with_caption(4.0)
+    scanner._translate_step(service, default_profile().context("en"), threading.Event())
+    assert len(model.sent[0]) == 7 and model.sent[0][0] == "They left years ago."
+
+
 def test_answer_written_out_on_a_page_is_not_a_caption():
     """Trang web viết dần câu trả lời rồi tự cuộn: dòng cuối cũng dài từng từ và nhảy lên, nhưng
     nằm dưới cả đoạn dài."""
@@ -389,8 +441,21 @@ def test_one_word_replaced_by_other_text_is_not_a_growth():
     everywhere = [Rect(0, 0, 1600, 900)]
     for k, text in enumerate(("Loading", "Settings saved", "Settings saved to disk")):
         caps.scan([top, bottom(text)], everywhere, k * 0.5)
-    rose = [OcrLine("Settings saved to disk now", Rect(X, Y, 16 * 26, H)), bottom("Done")]
+    rose = [OcrLine("Settings saved to disk", Rect(X, Y, 16 * 22, H)), bottom("Done")]
     assert not caps.scan(rose, everywhere, 1.5).started
+
+
+def test_caption_is_found_when_the_screen_is_read_rarely():
+    """Laptop 31/12, YouTube: máy đang bận, 1,5-2 giây mới đọc một lần. Dòng vừa dài thêm vừa nhảy
+    lên giữa hai lần đọc; trước đó phụ đề chỉ được nhận ra sau 17 giây."""
+    caps = RollingCaptions()
+    everywhere = [Rect(0, 0, 1600, 900)]
+    speech = SPEECH + " " + SPEECH
+    started = [
+        caps.scan(lines(rows_at(speech, 1 + int(2.5 * t))), everywhere, t).started
+        for t in (k * 1.8 for k in range(11))
+    ]
+    assert any(started[:7])
 
 
 def test_caption_box_keeps_the_translation_shown_just_before_it_was_recognised():
@@ -426,3 +491,28 @@ def test_caption_box_keeps_the_translation_shown_just_before_it_was_recognised()
     assert pipe.rolling.area is not None
     boxes = [r for r in pipe.tracker.regions() if r.rolling]
     assert len(boxes) == 1 and boxes[0].display_text == "Hôm nay tôi muốn"
+
+
+def test_fast_translator_is_warmed_up_before_the_first_line():
+    from dichtat.app.window_mode import _warm_up
+    from dichtat.context.profiles import default_profile
+
+    class Drafter(_Counting):
+        have = True
+
+        def is_downloaded(self) -> bool:
+            return self.have
+
+    ctx = default_profile().context("ja")
+    ready, missing = Drafter(), Drafter()
+    missing.have = False
+    _warm_up(ready, ctx, "ja")
+    _warm_up(missing, ctx, "ja")
+    _warm_up(_Counting(), ctx, "ja")  # bộ dịch không có model tải về
+    assert len(ready.sent) == 1 and missing.sent == []
+
+    class Broken(Drafter):
+        def translate(self, segments, ctx):  # noqa: ANN001, ANN201, ARG002
+            raise RuntimeError("hỏng")
+
+    _warm_up(Broken(), ctx, "en")  # không làm hỏng luồng nháp

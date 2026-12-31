@@ -42,7 +42,7 @@ CLIP_VOTES = 2
 REREAD_SAME = 0.6  # lần đọc lại ở dòng trên giống lần đọc cũ từ mức này thì thay
 _DESCENDERS = frozenset("gjpqy")
 
-DETECT_S = 8.0  # hai lần dài thêm và một lần nhảy dòng phải thấy trong khoảng này
+DETECT_S = 10.0  # hai lần dài thêm và một lần nhảy dòng phải thấy trong khoảng này
 DETECT_GROWTHS = 2
 ROW_MEMORY_S = 4.0
 FORGET_S = 90.0  # không thấy phụ đề lâu hơn chừng này thì quên chỗ của nó
@@ -513,6 +513,11 @@ class RollingCaptions:
                         abs(r.y - old.rect.y) <= 0.35 * h and abs(r.x - old.rect.x) <= 0.6 * h
                         for _, r in self._growths
                     )
+                    # Vừa nhảy lên vừa dài thêm: máy quét thưa (1,5-2 s một lần) ít khi thấy dòng
+                    # dài thêm tại chỗ. Danh sách nhặt đồ, khung chat đẩy dòng lên nguyên vẹn.
+                    if size > was and ln.rect.w > old.rect.w + 0.5 * h:
+                        self._growths.append((now, old.rect))
+                        grown += 1
                     if grown >= DETECT_GROWTHS:
                         hit = (ln, old)
         self._rows = [
