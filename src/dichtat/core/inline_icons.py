@@ -41,6 +41,14 @@ _TALL = 0.7  # hình cao ít nhất chừng này lần khung dòng OCR trả v�
 _NEAR = 1.0  # hình cách chữ kế bên tối đa chừng này lần chiều cao dòng thì thuộc câu đó
 _LABEL_UNITS = 7.0  # "[E] Mở cửa": hình đứng đầu một nhãn ngắn thì để nguyên trên màn hình
 _KEPT = 0.5  # đọc lại mà mất quá nửa chữ thì bỏ, dùng bản đọc cũ
+# Chữ Hàn, Nhật, Trung: dòng không có chữ này được coi là chữ Latin (cả khi có "•", "—").
+_CJK = re.compile(r"[\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f]")
+
+
+def _is_latin(text: str) -> bool:
+    return _CJK.search(text) is None
+
+
 _PARTICLE = re.compile(r"^(?:[をでとにはがも、，,.。]|[를을로와과은는이가]|으로)")
 _GOES_ON = re.compile(rf"{_PARTICLE.pattern}|[a-z]")  # chữ sau hình nối tiếp một câu
 # Chữ đọc được bên trong hình phím; dài hơn, hay là chữ Hán, Hàn từ hai chữ, thì đó là một nút.
@@ -212,7 +220,7 @@ def join_icons(lines: Sequence[OcrLine], frame: np.ndarray, read: Read) -> list[
         area = row[0].rect
         for line in row[1:]:
             area = area.union(line.rect)
-        latin = all(line.text.isascii() for line in row)
+        latin = all(_is_latin(line.text) for line in row)
         icons = [i for i in find_icons(frame, area, latin) if not _is_button(i, row)]
         out += _join_row(row, icons, frame, read) if icons else row
     return out
@@ -283,7 +291,7 @@ def _cut(
     whole = r.w / max(1, r.w - sum(i.w for i in hit))
     if kept * whole < _KEPT * text_units(line.text) and len(line.text.strip()) > 2:
         return None
-    if line.text.isascii() and _word_lost(line.text, [p.text for p in pieces]):
+    if _is_latin(line.text) and _word_lost(line.text, [p.text for p in pieces]):
         return None
     return pieces
 

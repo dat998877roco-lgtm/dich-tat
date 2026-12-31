@@ -260,3 +260,11 @@ def test_weight_and_serif_are_not_measured_beside_a_key(qapp, monkeypatch) -> No
     views = {bool(v.icons): v for v in scanner.snapshot()}
     assert views[True].weight is None and views[True].serif is None
     assert views[False].weight == 1.0 and views[False].serif == 1.0
+
+
+def test_bullet_row_counts_as_latin():
+    from dichtat.core.inline_icons import _is_latin
+
+    assert _is_latin("• Discovery")
+    assert _is_latin("Yu—Gi—Oh! TCG")
+    assert not _is_latin("アイテム • 回復")
