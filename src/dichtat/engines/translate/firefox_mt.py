@@ -640,6 +640,10 @@ class FirefoxDraftTranslator:
     def model_id(self) -> str:
         return MODEL_NAME if self._source == "en" else f"firefox-{self._source}-en-vi"
 
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
     def is_downloaded(self) -> bool:
         if not all((self._root / name).is_file() for name in FILES):
             return False

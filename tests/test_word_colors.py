@@ -157,6 +157,6 @@ def test_window_view_carries_the_tints(sans, qapp):
         where = {"500": "500", "vàng.": "gold."}
         return np.array([[0.9 if where.get(d) == s else 0.0 for s in src] for d in dst])
 
-    scanner._links = links
+    scanner.links_provider = lambda lang: links  # bản nháp tắt, model đã nạp sẵn
     [view] = scanner.snapshot()
     assert [vi[a:b] for a, b, _ in view.tints] == ["500 vàng"]

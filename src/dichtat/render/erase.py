@@ -59,11 +59,12 @@ def ink_mask(img: np.ndarray, row_h: float, box: tuple[slice, slice]) -> np.ndar
 def _blobs(img: np.ndarray, row_h: float) -> np.ndarray:
     """Các hình đặc (dấu ●, ■) nhỏ hơn dòng chữ, cả mép mờ."""
     size = 2 * max(1, round(0.9 * row_h / 2)) + 1
-    padded = cv2.copyMakeBorder(img, size, size, size, size, cv2.BORDER_REPLICATE)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)  # nhanh gấp ba so với xét từng kênh màu
+    padded = cv2.copyMakeBorder(gray, size, size, size, size, cv2.BORDER_REPLICATE)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (size, size))
     out = np.zeros(padded.shape[:2], np.uint8)
     for op in (cv2.MORPH_TOPHAT, cv2.MORPH_BLACKHAT):
-        found = cv2.morphologyEx(padded, op, kernel).max(axis=2)
+        found = cv2.morphologyEx(padded, op, kernel)
         count, marks, stats, _ = cv2.connectedComponentsWithStats((found > 90).astype(np.uint8))
         for i in range(1, count):
             w, h, area = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT], stats[i, 4]

@@ -72,3 +72,17 @@ def test_bullet_is_erased_under_the_translation():
 )
 def test_bullet_dropped_by_the_model_comes_back(source, raw, shown):
     assert keep_mark(source, raw) == shown
+
+
+@pytest.mark.parametrize("first", ["'Destroy all monsters", "\u2018Destroy all monsters"])
+def test_bullet_read_as_a_quote_is_put_right(first):
+    lines = [OcrLine(first, Rect(20, 20, 324, 20)), _lines()[1]]
+    assert mark_bullets(lines, _frame())[0].text == "● Destroy all monsters"
+    assert mark_bullets(lines, _frame("none")) == lines  # dấu nháy thật
+
+
+def test_real_quote_before_a_word_is_kept():
+    frame = _frame("none")
+    cv2.rectangle(frame, (22, 23), (24, 29), FG, -1)
+    lines = [OcrLine("'Tis but a scratch", Rect(20, 20, 324, 20)), _lines()[1]]
+    assert mark_bullets(lines, frame) == lines

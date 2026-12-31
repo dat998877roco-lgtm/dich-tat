@@ -21,6 +21,7 @@ _SMALL, _BIG = 0.2, 0.85  # cỡ dấu so với chiều cao dòng
 _SQUARE = 0.93  # hình lấp kín khung từ mức này là ô vuông
 _SOLID = 0.7  # hình tròn lấp 0,785 khung của nó
 _KEPT = frozenset("•●○◦■□▪")  # model làm rơi thì gắn lại
+_MISREAD = tuple("'\u2018\u2019`\u00b4\"\u201c\u201d\u00b0")  # OCR đọc dấu ● thành
 _MARKS = frozenset("•●○◦■□▪▶►◆◇★☆※☑・·*-–—－")
 
 
@@ -42,8 +43,11 @@ def _strip(line: Rect, others: Sequence[Rect]) -> tuple[int, int] | None:
     return round(max(lefts) - 0.3 * h), round(line.x - 0.05 * h)
 
 
-def _mark(frame: np.ndarray, line: Rect, left: int, right: int) -> tuple[Rect, str] | None:
-    """Hình đặc duy nhất trong khoảng trước dòng, tròn hay vuông, nằm ngang giữa dòng."""
+def _mark(
+    frame: np.ndarray, line: Rect, left: int, right: int, alone: bool = True
+) -> tuple[Rect, str] | None:
+    """Hình đặc duy nhất trong khoảng trước dòng, tròn hay vuông, nằm ngang giữa dòng.
+    `alone` sai: khoảng đó có cả chữ, chỉ xét hình ngoài cùng bên trái."""
     fh, fw = frame.shape[:2]
     x0, x1, y0, y1 = max(0, left), min(fw, right), max(0, line.y), min(fh, line.bottom)
     if x1 - x0 < 5 or y1 - y0 < 8:
@@ -55,8 +59,9 @@ def _mark(frame: np.ndarray, line: Rect, left: int, right: int) -> tuple[Rect, s
     solid = (away > 0.5 * float(away.max())).astype(np.uint8)
     count, _, stats, middles = cv2.connectedComponentsWithStats(solid, connectivity=8)
     shapes = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= 6]
-    if len(shapes) != 1:
+    if not shapes or (alone and len(shapes) != 1):
         return None  # nền rối, hay chữ của thứ khác
+    shapes.sort(key=lambda i: stats[i, cv2.CC_STAT_LEFT])
     x, y, w, h, area = (int(v) for v in stats[shapes[0]])
     if not _SMALL * line.h <= max(w, h) <= _BIG * line.h or abs(w - h) > max(1.5, 0.2 * max(w, h)):
         return None
@@ -74,7 +79,13 @@ def mark_bullets(lines: Sequence[OcrLine], frame: np.ndarray) -> list[OcrLine]:
     for i, line in enumerate(lines):
         text = line.text.lstrip()
         r = line.rect
-        if text and text[0] not in _MARKS and r.w > 3 * r.h:
+        if text[:1] in _MISREAD and text[1:2].isupper():
+            # Windows OCR đọc "● Destroy all" thành "'Destroy all", khung đã gồm cả dấu (laptop
+            # 31/12, mô tả lá bài). Dấu nháy thật thì mảnh và nằm cao, không qua được _mark.
+            found = _mark(frame, r, round(r.x - 0.3 * r.h), round(r.x + 1.1 * r.h), alone=False)
+            if found is not None:
+                line = replace(line, text=f"{found[1]} {text[1:]}", rect=r.union(found[0]))
+        elif text and text[0] not in _MARKS and r.w > 3 * r.h:
             where = _strip(r, rects[:i] + rects[i + 1 :])
             found = None if where is None else _mark(frame, r, *where)
             if found is not None:

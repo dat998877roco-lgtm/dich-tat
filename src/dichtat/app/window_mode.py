@@ -779,6 +779,9 @@ class WindowScanner(QObject):
         # màu nền, màu chữ, ảnh nền đã lấy cho từng vùng (chỉ luồng giao diện dùng)
         self._looks: dict[int, tuple] = {}
         self._tint_spots: dict[int, tuple] = {}  # chỗ các cụm từ có màu trong bản dịch từng vùng
+        # Bộ dịch nháp đã nạp sẵn mà bản nháp cho game đang tắt: vẫn hỏi được từ ứng với từ.
+        self.links_provider: Callable[[str], Links | None] | None = None
+        self._links_lang = ""
         self._links: Links | None = None  # bộ dịch nháp cho biết từ dịch ứng với từ gốc nào
         # dải nền của hộp phụ đề chạy chữ: (khoá, dải, màu chữ)
         self._plate: tuple[tuple, Plate | None, tuple[int, int, int] | None] | None = None
@@ -859,6 +862,7 @@ class WindowScanner(QObject):
         self._wake = threading.Event()
         self._tracker.clear()
         self._links = None
+        self._links_lang = lang or "en"
         self._last_covered = []
         self._drafting = False
         self._last_scroll_t = self._followed_t = -math.inf
@@ -1097,6 +1101,8 @@ class WindowScanner(QObject):
         if region.needs_translation:
             return ()  # đang hiện bản dịch của chữ cũ
         links = self._links
+        if links is None and self.links_provider is not None:
+            links = self._links = self.links_provider(self._links_lang)
         key = (region.version, text, links is not None)
         known = self._tint_spots.get(region.region_id)
         if known is None or known[0] != key:

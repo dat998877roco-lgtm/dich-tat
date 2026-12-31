@@ -83,6 +83,7 @@ from dichtat.context.profiles import (
 from dichtat.context.window_topic import CHECK_S, TopicWatcher
 from dichtat.core.models import Rect, TranslationContext
 from dichtat.core.spot_language import AUTO
+from dichtat.core.word_links import Links
 from dichtat.engines.audio.speaker import SpeakerId
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.ocr.spotter import LanguageSpotter
@@ -371,6 +372,7 @@ class SnipController(QObject):
         ws = self.window_scanner
         if draft_factory is None:  # bản thật; model chỉ tải khi gặp phụ đề tiếng Anh chạy chữ
             ws.caption_marks = EnglishMarks()
+            ws.links_provider = self._ready_links
         ws.regions_changed.connect(self._render_window)
         ws.active_changed.connect(self._on_window_active)
         ws.notice.connect(self._on_window_notice)
@@ -983,6 +985,12 @@ class SnipController(QObject):
         if not wanted or s.translator == "mock":
             return None
         return self._load_draft(lang)
+
+    def _ready_links(self, lang: str) -> Links | None:
+        """Hàm nối từ gốc với từ dịch của bộ dịch nháp, chỉ khi model đã nằm sẵn trong bộ nhớ: gọi
+        lúc vẽ nên không được nạp hay tải gì."""
+        draft = self._drafts.get(lang.lower().split("-")[0])
+        return getattr(draft, "links", None) if getattr(draft, "is_loaded", False) else None
 
     def _preload_draft(self) -> None:
         """Nạp sẵn bộ dịch nháp của tiếng đang chọn ở luồng riêng, một lúc sau khi mở app.
