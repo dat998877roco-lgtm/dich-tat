@@ -36,7 +36,7 @@ from dichtat.engines.translate.idioms_cjk import plain_source
 from dichtat.engines.translate.keep_names import terms
 from dichtat.engines.translate.keep_numbers import convert
 from dichtat.engines.translate.letter_case import calm_shout, shout_back
-from dichtat.engines.translate.parsing import parse_translations
+from dichtat.engines.translate.parsing import Translations, parse_numbered
 from dichtat.engines.translate.phrases import radio_calls
 
 log = logging.getLogger(__name__)
@@ -67,6 +67,29 @@ def predict_cap(segments: Sequence[Segment]) -> int:
     return PREDICT_BASE + sum(
         PREDICT_PER_SEGMENT + PREDICT_PER_CHAR * len(s.text) for s in segments
     )
+
+
+# Câu trả lời dài {"translations": [{"id": 0, "text": "..."}]} viết xuống dòng, thụt lề: chỉ khoảng
+# một phần ba số token là bản dịch, phần còn lại là khung. Dạng này một dòng, mỗi đoạn một khóa.
+_REPLY_RULE = (
+    "\n\nChỉ trả về JSON trên một dòng, không xuống dòng, không thụt lề. Mỗi khóa là id, giá trị "
+    'là bản dịch của đoạn đó. Ví dụ với hai đoạn id 0 và 1: {"0":"bản dịch đoạn 0","1":"bản dịch '
+    'đoạn 1"}. Khi được dặn ghi tên riêng thì thêm "names":[{"src":"tên gốc","vi":"cách viết"}].'
+)
+
+
+def reply_schema(count: int, names: bool) -> dict[str, object]:
+    """Schema câu trả lời cho `count` đoạn: đủ các khóa "0", "1"... thì mới hợp lệ."""
+    keys = [str(i) for i in range(count)]
+    properties: dict[str, object] = {k: {"type": "string"} for k in keys}
+    if names:
+        properties["names"] = OUTPUT_SCHEMA["properties"]["names"]
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": keys,
+        "additionalProperties": False,
+    }
 
 
 class OllamaTranslator:
@@ -157,17 +180,18 @@ class OllamaTranslator:
             )
             for s in segments
         ]
-        system = build_system_prompt(ctx) + (
-            "\n\nChỉ trả về JSON đúng schema: "
-            + json.dumps(OUTPUT_SCHEMA, ensure_ascii=False, separators=(",", ":"))
-        )
+        # Đánh số lại từ 0: khóa ngắn, và schema buộc model trả đủ từng dòng.
+        ids = [s.region_id for s in segments]
+        segments = [replace(s, region_id=i) for i, s in enumerate(segments)]
+        schema = reply_schema(len(segments), ctx.learn_names)
+        system = build_system_prompt(ctx) + _REPLY_RULE
         body = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": build_user_message(segments, ctx)},
             ],
-            "format": OUTPUT_SCHEMA,
+            "format": schema,
             "stream": False,
             "think": False,  # model có chế độ suy nghĩ: tắt để dịch nhanh
             "keep_alive": self._keep_alive,
@@ -189,8 +213,11 @@ class OllamaTranslator:
         content = (data.get("message") or {}).get("content") if isinstance(data, dict) else None
         if not isinstance(content, str) or not content.strip():
             raise TranslationError("Bộ dịch trên máy không trả bản dịch.")
-        out = parse_translations(content, {s.region_id for s in segments})
-        return {i: shout_back(sources[i], t) if lang == "en" else t for i, t in out.items()}
+        out = parse_numbered(content, len(segments))
+        return Translations(
+            {ids[i]: shout_back(sources[ids[i]], t) if lang == "en" else t for i, t in out.items()},
+            names=out.names,
+        )
 
     def find_address(self, lines: Sequence[tuple[int, str]]) -> tuple[Address, Address] | None:
         """Hỏi riêng một lượt: hai người (1 và 2) trong các câu gốc này xưng hô với nhau thế nào.

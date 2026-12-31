@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -65,8 +66,12 @@ def ollama():
     srv.close()
 
 
-def chat_reply(items):
-    content = json.dumps({"translations": items}, ensure_ascii=False)
+def chat_reply(items, names=None):
+    """Câu trả lời của model: {"0": "...", "1": "..."}, id là số thứ tự trong lượt hỏi."""
+    data = {str(i["id"]): i["text"] for i in items}
+    if names is not None:
+        data["names"] = names
+    content = json.dumps(data, ensure_ascii=False)
     return {"model": "m", "message": {"role": "assistant", "content": content}, "done": True}
 
 
@@ -88,7 +93,7 @@ def test_translate_ok_and_request_shape(ollama):
     path, body = ollama.requests[0]
     assert path == "/api/chat"
     assert body["model"] == "qwen-test" and body["stream"] is False and body["think"] is False
-    assert body["format"]["required"] == ["translations"]
+    assert body["format"]["required"] == ["0", "1"]
     # Trần token theo độ dài chữ gửi: 64 + 2 đoạn x 40 + 4 x 14 ký tự
     assert body["options"] == {"temperature": 0, "num_thread": 2, "num_predict": 200}
     assert body["messages"][0]["role"] == "system" and "JSON" in body["messages"][0]["content"]
@@ -385,7 +390,7 @@ def test_runaway_reply_is_capped_and_reported_as_a_bad_reply(ollama):
         tr.translate(junk, CTX)
     assert not e.value.retryable and not e.value.fatal
     assert ollama.requests[-1][1]["options"]["num_predict"] == 144
-    ollama.reply = (200, {**chat_reply([{"id": 5, "text": "x"}]), "done_reason": "stop"}, 0)
+    ollama.reply = (200, {**chat_reply([{"id": 0, "text": "x"}]), "done_reason": "stop"}, 0)
     assert tr.translate(junk, CTX) == {5: "x"}
 
 
@@ -401,7 +406,7 @@ def test_app_passes_thread_setting_to_ollama():
 
 
 def test_radio_calls_do_not_reach_the_model(ollama):
-    ollama.reply = (200, chat_reply([{"id": 1, "text": "Hắn ở đâu?"}]), 0.0)
+    ollama.reply = (200, chat_reply([{"id": 0, "text": "Hắn ở đâu?"}]), 0.0)
     t = OllamaTranslator("m", ollama.url)
     segs = [Segment(0, 1, "Frag out!"), Segment(1, 1, "Where is he?")]
     ctx = TranslationContext(source_lang="en")
@@ -432,3 +437,34 @@ def test_all_caps_line_is_sent_in_normal_case_and_shown_in_capitals(ollama):
     sent = json.dumps(ollama.requests[-1][1], ensure_ascii=False)
     assert "He's trapped us!" in sent and "New Game" in sent
     assert out == {0: "HẮN ĐÃ BẪY CHÚNG TA!", 1: "Trò chơi mới"}
+
+
+def test_region_ids_are_renumbered_for_the_model_and_mapped_back(ollama):
+    ollama.reply = (200, chat_reply([{"id": 0, "text": "Một"}, {"id": 1, "text": "Hai"}]), 0)
+    tr = OllamaTranslator(model="m", base_url=ollama.url)
+    segments = [Segment(412, 1, "First line."), Segment(77, 1, "Second line.")]
+    assert tr.translate(segments, TranslationContext(source_lang="en")) == {412: "Một", 77: "Hai"}
+    content = ollama.requests[0][1]["messages"][1]["content"]
+    asked = json.loads(content.split("\n\n", 1)[1])
+    assert [s["id"] for s in asked["segments"]] == [0, 1]
+    assert [s.region_id for s in segments] == [412, 77]
+
+
+def test_names_written_by_the_model_are_kept(ollama):
+    names = [{"src": "Ellie", "vi": "Ellie"}]
+    ollama.reply = (200, chat_reply([{"id": 0, "text": "Ellie đâu?"}], names), 0)
+    tr = OllamaTranslator(model="m", base_url=ollama.url)
+    ctx = TranslationContext(source_lang="en", learn_names=True)
+    out = tr.translate([Segment(3, 1, "Where is Ellie?")], ctx)
+    assert out == {3: "Ellie đâu?"} and out.names == [("Ellie", "Ellie")]
+    assert "names" in ollama.requests[0][1]["format"]["properties"]
+    tr.translate([Segment(3, 1, "Where is Ellie?")], replace(ctx, learn_names=False))
+    assert "names" not in ollama.requests[1][1]["format"]["properties"]
+
+
+def test_the_long_reply_shape_is_still_read(ollama):
+    long = {"translations": [{"id": 0, "text": "Một"}, {"id": 5, "text": "lạ"}]}
+    message = {"role": "assistant", "content": json.dumps(long)}
+    ollama.reply = (200, {"model": "m", "message": message, "done": True}, 0)
+    tr = OllamaTranslator(model="m", base_url=ollama.url)
+    assert tr.translate([Segment(9, 1, "One.")], CTX) == {9: "Một"}
