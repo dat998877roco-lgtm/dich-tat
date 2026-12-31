@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from dichtat.engines.stt.base import FilterLimits, SttError, Transcript, normalize
+from dichtat.engines.stt.peel import EnglishReader
 from dichtat.engines.stt.short_reply import is_sure_reply
 from dichtat.engines.stt.tinyasr import KoreanReader
 
@@ -58,6 +59,10 @@ SENSEVOICE_LIMITS = FilterLimits(
     min_letters=2,
     sure_replies=True,
 )
+
+# Tiếng động (ESC-50) lọt lưới lọc thành "Yeah.", "Oh.", "I am.": 23/27 lần Peel Listen để
+# trống, còn 272 câu nói thật thì không trống câu nào (31/12).
+NOISE_WORDS = 2
 
 _N_FFT, _WIN, _HOP, _MELS = 512, 400, 160, 80
 _CHUNK = 1 << 20
@@ -185,6 +190,7 @@ class SenseVoiceEngine:
         self._mel = _mel_banks()
         self._window = np.hamming(_WIN).astype(np.float32)
         self._korean = KoreanReader(self._threads)
+        self._english = EnglishReader(self._threads)
 
     def is_downloaded(self) -> bool:
         return all((self._dir / name).is_file() for name in FILES)
@@ -305,13 +311,18 @@ class SenseVoiceEngine:
         )
 
     def refine(self, heard: Transcript, audio: np.ndarray) -> Transcript:
-        """Câu đã nói xong: tiếng Hàn thì đọc lại bằng TinyASR (sai ít hơn, nhất là lẫn nhạc).
-        Độ dài lệch hẳn nhau là một bên nghe hụt hay bịa thêm: giữ câu SenseVoice."""
-        if heard.language != "ko" or heard.avg_logprob < SENSEVOICE_LIMITS.drop_below:
+        """Câu đã nói xong: đọc lại bằng model riêng của tiếng Hàn, tiếng Anh (sai ít hơn, nhất là
+        lẫn nhạc). Độ dài lệch hẳn nhau là một bên nghe hụt hay bịa thêm: giữ câu SenseVoice."""
+        readers = {"ko": self._korean, "en": self._english}
+        if heard.language not in readers or heard.avg_logprob < SENSEVOICE_LIMITS.drop_below:
             return heard
-        if is_sure_reply(heard.text, heard.avg_logprob) and len(normalize(heard.text)) == 1:
+        if heard.language == "ko" and (
+            is_sure_reply(heard.text, heard.avg_logprob) and len(normalize(heard.text)) == 1
+        ):
             return heard  # "네.", "왜?" đã nghe chắc
-        text = self._korean.read(np.asarray(audio, np.float32).reshape(-1))
+        text = readers[heard.language].read(np.asarray(audio, np.float32).reshape(-1))
+        if text == "" and heard.language == "en" and len(heard.text.split()) <= NOISE_WORDS:
+            return replace(heard, text="")  # tiếng động mà SenseVoice bịa thành "Yeah."
         old, new = (sum(ch.isalnum() for ch in t) for t in (heard.text, text or ""))
         if not text or not old / 2 <= new <= max(2 * old, old + 8):
             return heard
