@@ -284,6 +284,7 @@ class ScreenPipeline:
         self.rolling = RollingCaptions()
         self._rolling_id: int | None = None
         self._pieces: dict[tuple, list[OcrLine]] = {}  # chữ cạnh các hình phím đã đọc
+        self._whole: list[tuple[Rect, Rect]] = []  # (khung đã bỏ hình phím, khung lúc vừa đọc)
         self._recent_gone: list[tuple[float, Rect, str]] = []  # (lúc xoá, khung, bản dịch)
 
     def reset(self) -> list[int]:
@@ -298,6 +299,7 @@ class ScreenPipeline:
         self._force = []
         self._under_cover = []
         self._recent_gone = []
+        self._whole = []
         self._looks.clear()
         self._recheck.clear()
         self.followed = []
@@ -732,18 +734,20 @@ class ScreenPipeline:
         areas = self._expand_to_known_regions(areas, origin, w, h)
 
         lines: list[OcrLine] = []
+        read: list[Rect] = []  # khung các dòng lúc vừa đọc, chưa bỏ hình phím
         for area in areas:
             crop = frame[area.y : area.bottom, area.x : area.right]
             if crop.size == 0:
                 continue
             found = self._ocr.recognize(crop, self._ocr_lang)
+            dx, dy = origin.x + area.x, origin.y + area.y
+            read += [ln.rect.offset(dx, dy) for ln in found]
             if not self.follow_scroll and self.subtitles is None:
                 flat = [ln for ln in found if ln.tilt is None]  # hình phím chỉ dò ở chữ nằm ngang
                 tilted = [ln for ln in found if ln.tilt is not None]
                 found = join_icons(flat, crop, self._read_piece) + tilted
             for line in found:
                 # Toạ độ OCR tính theo ảnh cắt -> đổi sang toạ độ màn hình.
-                dx, dy = origin.x + area.x, origin.y + area.y
                 icons = tuple(icon.offset(dx, dy) for icon in line.icons)
                 lines.append(replace(line, rect=line.rect.offset(dx, dy), icons=icons))
         t2 = time.perf_counter()
@@ -753,6 +757,7 @@ class ScreenPipeline:
         hidden_gone += over
         if not self.follow_scroll and subs is None:
             lines = self._without_keys(lines, frame, origin)
+            self._remember_whole(lines, read, screen)
         lines = [ln for ln in lines if worth_tracking(ln.text, self._ocr_lang)]
         lines = self._drop_faded(lines, frame, origin)
         if subs is not None:
@@ -793,6 +798,29 @@ class ScreenPipeline:
             areas,
             {"diff": (t1 - t0) * 1000, "ocr": (t2 - t1) * 1000, "track": (t3 - t2) * 1000},
         )
+
+    def _remember_whole(
+        self, lines: Sequence[OcrLine], read: Sequence[Rect], areas: Sequence[Rect]
+    ) -> None:
+        """Nhớ khung lúc vừa đọc của các dòng đã cắt bớt hình phím.
+
+        Laptop 31/12, Master Duel: "• Main Deck" bỏ dấu chấm thì khung bắt đầu sau chữ M 1 px, lần
+        quét sau cắt ảnh theo khung đó nên đọc ra "ain Deck"."""
+        self._whole = [
+            (cut, whole)
+            for cut, whole in self._whole
+            if not any(cut.intersection(area) for area in areas)
+        ]
+        same = set(read)
+        for line in lines:
+            if line.rect in same:
+                continue
+            whole = line.rect
+            for rect in read:
+                if rect.intersection(line.rect) is not None:
+                    whole = whole.union(rect)
+            if whole != line.rect:
+                self._whole.append((line.rect, whole))
 
     def _read_piece(self, crop: np.ndarray) -> list[OcrLine]:
         """Đọc mẩu chữ cạnh một hình phím. Màn hình đứng yên thì mẩu y như lần trước: dùng lại."""
@@ -1049,7 +1077,13 @@ class ScreenPipeline:
 
         Tránh OCR nửa câu khi chỉ một phần hộp thoại thay đổi.
         """
-        known = [r.rect.offset(-origin.x, -origin.y) for r in self.tracker.regions()]
+        known = []
+        for region in self.tracker.regions():
+            rect = region.rect
+            for cut, whole in self._whole:  # dòng đã bỏ hình phím: đọc lại cả khung lúc đầu
+                if cut.intersection(region.rect) is not None:
+                    rect = rect.union(whole)
+            known.append(rect.offset(-origin.x, -origin.y))
         out: list[Rect] = []
         for area in areas:
             grown = area
