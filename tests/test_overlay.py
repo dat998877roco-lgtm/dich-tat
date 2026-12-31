@@ -426,3 +426,28 @@ def test_left_labels_start_where_the_source_text_starts(qapp):
         )
     tight = OverlayItem(90, 50, 60, 40, "Đấu lại", src_px=20, insets=(10, 9), align="left")
     assert _inside(tight, layout_replace(tight, tight.text, base, 20))
+
+
+def test_box_corners_are_rounded_but_small_boxes_stay_square():
+    from PySide6.QtCore import QRectF
+
+    from dichtat.render.overlay import corner_radius
+
+    assert corner_radius(QRectF(0, 0, 200, 40)) == 6.0
+    assert corner_radius(QRectF(0, 0, 200, 12)) == 3.0
+    assert corner_radius(QRectF(0, 0, 3, 3)) < 1.0
+
+
+def test_rounded_box_leaves_the_corner_pixel_clear(qapp):
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from dichtat.render.overlay import fill_rounded
+
+    img = QImage(100, 40, QImage.Format.Format_ARGB32)
+    img.fill(0)
+    p = QPainter(img)
+    fill_rounded(p, QRectF(0, 0, 100, 40), QColor(20, 20, 20))
+    p.end()
+    assert QColor.fromRgba(img.pixel(0, 0)).alpha() < 128
+    assert QColor.fromRgba(img.pixel(50, 20)).alpha() == 255
