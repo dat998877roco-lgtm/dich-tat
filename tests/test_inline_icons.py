@@ -86,6 +86,22 @@ def test_cut_that_eats_letters_is_undone() -> None:
     assert join_icons([whole], _frame(), read) == [whole]
 
 
+def test_words_misread_on_the_small_crop_keep_the_first_reading() -> None:
+    def cut(whole: str, *pieces: str) -> str:
+        texts = iter(pieces)
+
+        def read(crop: np.ndarray) -> list[OcrLine]:
+            return [OcrLine(next(texts), Rect(0, 0, crop.shape[1], crop.shape[0]))]
+
+        lines = join_icons([OcrLine(whole, Rect(56, 47, 366, 28))], _frame(), read)
+        return " ".join(ln.text for ln in lines)
+
+    assert cut("Press E to CONNECTING", "Press", "to CONNECTINB") == f"Press {ICON} to CONNECTING"
+    assert cut("Press E to CONNECTING", "Press", "to CONNECTIN") == f"Press {ICON} to CONNECTING"
+    # Mất hẳn một từ viết hoa: khối đã cắt là chữ, giữ bản đọc đầu.
+    assert cut("Press CONTINUE now", "Press", "now") == "Press CONTINUE now"
+
+
 def test_no_search_over_a_busy_scene() -> None:
     noise = np.random.default_rng(3).integers(0, 255, (120, 640, 3), dtype=np.uint8)
     noise[KEY.y : KEY.bottom, KEY.x : KEY.right] = 255

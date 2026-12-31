@@ -285,6 +285,8 @@ def _cut(
         found = sorted(read(framed), key=lambda ln: ln.rect.x)
         text = " ".join(ln.text.strip() for ln in found).strip()
         if text:
+            if _is_latin(line.text):
+                text = _as_first_read(text, line.text, x0 > r.x, x1 < r.right)
             box = Rect(x0, r.y, x1 - x0, r.h)
             pieces.append(OcrLine(text, box, min(ln.confidence for ln in found), line.lang))
     kept = sum(text_units(p.text) for p in pieces)
@@ -296,6 +298,26 @@ def _cut(
     return pieces
 
 
+def _as_first_read(text: str, whole: str, cut_left: bool, cut_right: bool) -> str:
+    """Mẩu đọc lại trên ảnh cắt sát hay lệch chữ ở rìa ("CONNECTIN", "CONNECTINB"): từ nào gần giống
+    một từ của lần đọc cả câu thì lấy từ đó. Trừ từ kề chỗ cắt mà bị cụt ở đúng phía đó ("Settings"
+    còn "ettings"): để _word_lost xét, vì có thể đã cắt mất chữ."""
+    known = whole.split()
+    words = text.split()
+    for n, word in enumerate(words):
+        if word in known or len(word) < 3:
+            continue
+        near = difflib.get_close_matches(word, known, 1, 0.8)
+        if not near:
+            continue
+        glued = (n == 0 and cut_left and near[0].endswith(word)) or (
+            n == len(words) - 1 and cut_right and near[0].startswith(word)
+        )
+        if not glued:
+            words[n] = near[0]
+    return " ".join(words)
+
+
 def _word_lost(whole: str, pieces: Sequence[str]) -> bool:
     """Câu chữ Latinh đọc lại mà mất hay cụt một từ thường ("Settings" còn "ettings"): khối đã cắt
     là chữ, không phải hình phím. Tên phím, chữ đọc lạ từ hình thì mất là đúng."""
@@ -304,7 +326,8 @@ def _word_lost(whole: str, pieces: Sequence[str]) -> bool:
         if word in left:
             left.remove(word)
             continue
-        if len(word) < 2 or word.isupper() or word.lower() in _KEYS:
+        # "LB", "RT", chữ đọc lạ từ hình: ngắn, viết hoa. "CONNECTING" thì là chữ thật.
+        if len(word) < 2 or (word.isupper() and len(word) < 4) or word.lower() in _KEYS:
             continue
         near = difflib.get_close_matches(word, [w for w in left if w not in word], 1, 0.75)
         if not near:

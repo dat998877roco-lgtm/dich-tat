@@ -48,7 +48,7 @@ class Look:
     numbered: bool = False  # chữ có con số: "Potion x3" và "Potion x5" gần như một ảnh
 
 
-def _detail(gray: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
+def _detail(gray: np.ndarray | Gray, x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
     """Nét chữ trong khung (x0, y0, x1, y1): bỏ phần sáng tối chậm. Làm mờ cả phần quanh khung rồi
     mới cắt, không thì nét ở mép khác nhau giữa lúc nhớ và lúc tìm."""
     left, top = max(0, x0 - MARGIN), max(0, y0 - MARGIN)
@@ -61,13 +61,26 @@ def _shrink(image: np.ndarray) -> np.ndarray:
     return cv2.resize(image, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_AREA)
 
 
-def to_gray(frame: np.ndarray) -> np.ndarray:
-    if frame.ndim == 2:
-        return frame
-    return cv2.cvtColor(np.ascontiguousarray(frame[:, :, :3]), cv2.COLOR_BGR2GRAY)
+class Gray:
+    """Ảnh xám của khung hình, chỉ đổi màu phần được lấy ra. Đổi cả khung mỗi lần quét mất vài mili
+    giây để xem mươi nhãn nhỏ (laptop 31/12: bản gộp tốn CPU hơn main 26%)."""
+
+    __slots__ = ("_frame", "shape")
+
+    def __init__(self, frame: np.ndarray) -> None:
+        self._frame = frame
+        self.shape = frame.shape[:2]
+
+    def __getitem__(self, part: tuple[slice, slice]) -> np.ndarray:
+        crop = np.ascontiguousarray(self._frame[part[0], part[1], :3])
+        return cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.size else crop[:, :, 0]
 
 
-def take_look(gray: np.ndarray, rect: Rect, text: str = "") -> Look | None:
+def to_gray(frame: np.ndarray) -> np.ndarray | Gray:
+    return frame if frame.ndim == 2 else Gray(frame)
+
+
+def take_look(gray: np.ndarray | Gray, rect: Rect, text: str = "") -> Look | None:
     h, w = gray.shape
     if rect.x < 0 or rect.y < 0 or rect.right > w or rect.bottom > h or rect.w < 24 or rect.h < 10:
         return None
@@ -128,7 +141,7 @@ def _parts_match(look: Look, here: np.ndarray, least: float) -> bool:
     return all(score >= least for score in _part_scores(look, here))
 
 
-def altered(look: Look, gray: np.ndarray, rect: Rect) -> bool:
+def altered(look: Look, gray: np.ndarray | Gray, rect: Rect) -> bool:
     """Chữ ở `rect` đã đổi một phần: "Sound: On" thành "Sound: Off", "3/10" thành "4/10", "Ready"
     thành "Ready?". Nền đứng yên thì khúc không đổi giống y hệt nên lệch chút ít cũng thấy; nền đang
     động thì chỉ tính khi một khúc khác hẳn mà các khúc kia vẫn giống."""
@@ -152,7 +165,7 @@ def altered(look: Look, gray: np.ndarray, rect: Rect) -> bool:
     return tail - look.tail > TAIL_GROWN * float((look.full * look.full).mean())
 
 
-def _tail(gray: np.ndarray, rect: Rect) -> float | None:
+def _tail(gray: np.ndarray | Gray, rect: Rect) -> float | None:
     """Độ đậm của nét ngay sau chữ, rộng bằng một chữ. None nếu ra ngoài khung hình."""
     x0, x1 = rect.right, rect.right + round(0.6 * rect.h)
     if x1 > gray.shape[1]:
@@ -162,7 +175,12 @@ def _tail(gray: np.ndarray, rect: Rect) -> float | None:
 
 
 def _score_at(
-    look: Look, gray: np.ndarray, rect: Rect, slack: int, found: float = FOUND, part: float = PART
+    look: Look,
+    gray: np.ndarray | Gray,
+    rect: Rect,
+    slack: int,
+    found: float = FOUND,
+    part: float = PART,
 ) -> tuple[float, int, int] | None:
     """Nét chữ giống tới đâu quanh `rect` (lệch tối đa `slack`), và độ lệch tốt nhất. None nếu ra
     ngoài khung hình hoặc có khúc không giống."""
@@ -202,7 +220,7 @@ def _fraction(scores: np.ndarray, i: int) -> float:
     return 0.0 if bend > -1e-6 else max(-0.5, min(0.5, 0.5 * (lo - hi) / bend))
 
 
-def find(look: Look, gray: np.ndarray, rect: Rect) -> tuple[float, int, int] | None:
+def find(look: Look, gray: np.ndarray | Gray, rect: Rect) -> tuple[float, int, int] | None:
     """(độ giống, dx, dy) của chữ `look` vốn nằm ở `rect`, None nếu không thấy hoặc không chắc."""
     h, w = gray.shape
     x0, y0 = max(0, rect.x - REACH), max(0, rect.y - REACH)
@@ -223,7 +241,7 @@ def find(look: Look, gray: np.ndarray, rect: Rect) -> tuple[float, int, int] | N
     return found[0]
 
 
-def find_zoomed(look: Look, gray: np.ndarray, rect: Rect) -> tuple[float, int, int] | None:
+def find_zoomed(look: Look, gray: np.ndarray | Gray, rect: Rect) -> tuple[float, int, int] | None:
     """Như `find`, cho chữ phồng to hoặc thu nhỏ quanh chỗ cũ (nút đang được chọn). Tìm riêng khúc
     đầu và khúc cuối dòng: hai khúc xa nhau thêm bao nhiêu thì chữ to lên bấy nhiêu."""
     gh, gw = gray.shape
@@ -262,7 +280,7 @@ def find_zoomed(look: Look, gray: np.ndarray, rect: Rect) -> tuple[float, int, i
 
 
 def find_all(
-    looks: dict[int, Look], gray: np.ndarray, rects: Sequence[tuple[int, Rect]]
+    looks: dict[int, Look], gray: np.ndarray | Gray, rects: Sequence[tuple[int, Rect]]
 ) -> dict[int, tuple[int, int]]:
     """Độ dời của từng vùng trong `rects` (id, khung cũ trong khung hình). Chữ đi cùng nhau thì
     vùng sau thử độ dời của vùng trước đã, vừa nhanh vừa không nhầm hai dòng giống nhau. Chữ có con
