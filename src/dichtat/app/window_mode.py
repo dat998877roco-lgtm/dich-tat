@@ -20,7 +20,7 @@ import math
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
@@ -55,6 +55,7 @@ from dichtat.core.tracker import RegionTracker, overlap
 from dichtat.engines.ocr.base import OcrEngine
 from dichtat.engines.translate.base import TranslationError, Translator
 from dichtat.render.erase import erased_patch
+from dichtat.render.plate import Plate, find_plate, keep_steady
 from dichtat.render.room import spare_room, widened
 from dichtat.render.serif import serif_score
 from dichtat.render.style import (
@@ -639,6 +640,7 @@ class RegionView:
     tilt: Tilt | None = None  # chữ nghiêng: bg_patch là ảnh nền đã xoay cho chữ nằm ngang
 
 
+CAPTION_CORNER = 2  # tấm nền phụ đề nới thêm quanh dải tối của trình phát
 SAME_TEXT_OVERLAP = 0.3  # phần chung so với khung nhỏ hơn
 
 
@@ -761,6 +763,8 @@ class WindowScanner(QObject):
         self._settle: dict[int, tuple[int, float]] = {}
         # màu nền, màu chữ, ảnh nền đã lấy cho từng vùng (chỉ luồng giao diện dùng)
         self._looks: dict[int, tuple] = {}
+        # dải nền của hộp phụ đề chạy chữ: (khoá, dải, màu chữ)
+        self._plate: tuple[tuple, Plate | None, tuple[int, int, int] | None] | None = None
         self._comic_on = False  # đang dò bong bóng thoại (chế độ truyện tranh)
         self.subtitle_only = False  # chỉ dịch phụ đề (core/subtitle_roi.py)
         # Câu dịch một dòng được lấn sang chỗ trống cùng khung thoại để chữ không phải co nhỏ.
@@ -945,6 +949,11 @@ class WindowScanner(QObject):
         for r, text in shown:
             tilt = r.tilt
             rect = next(flat_rects) if tilt is None else r.rect
+            if r.rolling:
+                view = self._caption_view(r, rect, text, frame, origin, regions)
+                if view is not None:
+                    out.append(view)
+                    continue
             pad = cover_pad(rect.h if tilt is None else round(tilt.h))
             key = (r.version, rect, origin, r.icons, tilt)
             cached = self._looks.get(r.region_id)
@@ -1030,6 +1039,49 @@ class WindowScanner(QObject):
             )
         self._looks = keep
         return drop_overlapping(out)
+
+    def _caption_view(
+        self,
+        region: TextRegion,
+        rect: Rect,
+        text: str,
+        frame: np.ndarray,
+        origin: Rect,
+        regions: Sequence[TextRegion],
+    ) -> RegionView | None:
+        """Phụ đề có dải nền tối của trình phát: một tấm nền trơn phủ trọn dải, chữ vẫn nằm trong
+        khung chữ gốc. None khi không thấy dải, vẽ như chữ thường."""
+        key = (region.region_id, region.version, rect, origin)
+        if self._plate is None or self._plate[0] != key:
+            before = self._plate[1] if self._plate and self._plate[0][0] == key[0] else None
+            local = rect.offset(-origin.x, -origin.y)
+            look = keep_steady(before, find_plate(frame, local, max(1, region.rows)))
+            fg = None if look is None else text_color(frame, local, look.color)
+            self._plate = (key, look, fg)
+        _, look, fg = self._plate
+        if look is None or fg is None:
+            return None
+        plate = look.around(rect)
+        if any(
+            o.rect.intersection(plate) is not None and o.rect.intersection(rect) is None
+            for o in regions
+            if o is not region
+        ):
+            return None  # phủ cả dải thì đè lên chữ khác
+        pad = cover_pad(rect.h)
+        inner = Rect(rect.x - pad, rect.y - pad, rect.w + 2 * pad, rect.h + 2 * pad)
+        grow = CAPTION_CORNER  # góc vuông của dải nằm gọn sau góc bo của tấm nền
+        return RegionView(
+            region.region_id,
+            plate,
+            text,
+            look.color,
+            fg,
+            np.full((plate.h + 2 * grow, plate.w + 2 * grow, 3), look.color, np.uint8),
+            pad=grow,
+            text_rect=inner.intersection(plate),
+            align=region.align,
+        )
 
     # ----- luồng quét -----
     def _scan_loop(

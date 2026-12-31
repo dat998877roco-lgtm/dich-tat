@@ -98,6 +98,7 @@ def same_reading(a: str, b: str) -> bool:
 # Master Duel 24/12, 'I SOLO' <-> 'SOLO' làm khung đổi qua lại 3 lần. Khung hai cách đọc trùng nhau
 # từ mức này trở lên thì coi là cùng nhãn.
 ICON_FLIP_IOU = 0.5
+ROLL_ROWS = 2  # hộp phụ đề chạy chữ có hai dòng
 
 
 def icon_affix(longer: str, shorter: str) -> bool:
@@ -410,6 +411,7 @@ class RegionTracker:
             if region is None:
                 region = self._add(TextBlock((), rect, text, lang))
                 region.rolling, region.fresh = True, False
+                region.rows = ROLL_ROWS
             else:
                 region.stale_text = region.display_text
                 region.source_text = text
