@@ -8,7 +8,7 @@ import pytest
 
 from dichtat.core.metrics import cer
 from dichtat.core.models import Rect
-from dichtat.engines.ocr.rapid_ocr import RapidOcr, is_available, polygon_rect, to_bgr
+from dichtat.engines.ocr.rapid_ocr import RapidOcr, is_available, keep_shape, polygon_rect, to_bgr
 
 # Font vẽ ảnh thử theo từng thứ tiếng: font Nhật (MS Gothic) thiếu nhiều chữ giản thể
 # (铁 说 剑) nên vẽ ra ô vuông. Linux: WenQuanYi/Noto CJK có đủ cả ba thứ tiếng.
@@ -549,3 +549,21 @@ def test_thin_first_character_is_kept(engines, lang, text):
     assert "".join(ln.text for ln in lines) == text
     ink = np.flatnonzero((img[:, :, 0] > 150).any(axis=0))
     assert lines[0].rect.x <= ink[0]  # khung che cả chữ 一
+
+
+@pytest.mark.parametrize(
+    ("size", "padded"),
+    [
+        ((80, 300), (96, 320)),  # 80 px bị ép còn 64, 300 px lên 288: đệm cả hai
+        ((64, 320), (64, 320)),
+        ((63, 641), (63, 641)),  # lệch dưới 2%: để nguyên
+        ((10, 200), (32, 224)),
+        ((80, 5000), (80, 5000)),  # ảnh lớn bị thu theo cạnh dài
+    ],
+)
+def test_small_crops_are_padded_not_squashed(size, padded):
+    img = np.random.default_rng(1).integers(0, 255, (*size, 3), np.uint8)
+    out = keep_shape(img)
+    assert out.shape[:2] == padded
+    assert (out[: size[0], : size[1]] == img).all()
+    assert (out[-1, -1] == img[-1, -1]).all()

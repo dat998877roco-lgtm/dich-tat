@@ -41,6 +41,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 
 from dichtat.core.models import OcrLine, Rect
@@ -70,9 +71,10 @@ BUNDLED_LANGS = ("ja", "zh", "zh-tw", "en")
 # Kích thước ảnh đưa vào bước tìm chữ. Mặc định của RapidOCR phóng ảnh nhỏ lên cạnh ngắn
 # 736 px (vùng chữ 300x80 thành 2760x736): chậm gấp ~7 lần mà không đọc tốt hơn. Giữ nguyên
 # ảnh nhỏ, chỉ thu ảnh có cạnh dài trên 1920 px (cửa sổ game 1080p đọc ở kích thước gốc).
+_MAX_SIDE = 1920
 _DET_SIZE: dict[str, object] = {
     "Det.limit_type": "max",
-    "Det.limit_side_len": 1920,
+    "Det.limit_side_len": _MAX_SIDE,
     "Global.max_side_len": 4096,
 }
 
@@ -363,6 +365,32 @@ def _widen_crops(engine: Any, whole_ends: bool) -> None:
     engine.crop_text_regions = crop_wide
 
 
+_TILE = 32  # bước tìm chữ chỉ nhận ảnh có cạnh là bội số của số này
+_SQUASH = 0.02  # lệch tỉ lệ dưới mức này thì không đáng kể
+
+
+def keep_shape(bgr: np.ndarray) -> np.ndarray:
+    """Ảnh đệm thêm bên phải và dưới cho cạnh tròn bội số 32, toạ độ giữ nguyên.
+
+    RapidOCR ép từng cạnh về bội số 32 gần nhất: vùng cao 80 px bị nén còn 64 px, chữ bẹt đi nên
+    đọc sai hay mất dòng. Chỗ đệm lặp lại điểm ảnh ở mép, không tạo thành nét mới. Đo 31/12 trong
+    máy ảo, năm lượt vùng cắt 1-3 dòng: Nhật, Hàn đúng thêm vài dòng mỗi lượt, Trung không đổi rõ,
+    dòng mất hẳn ít đi; ảnh rộng cả khung không đổi. Ý tưởng học từ Hon-Lu/OverTranslate (MIT);
+    mã viết riêng."""
+    h, w = bgr.shape[:2]
+    if max(h, w) > _MAX_SIDE - _TILE:
+        return bgr  # ảnh lớn bị thu lại theo cạnh dài, đệm không giúp gì
+
+    def more(side: int) -> int:
+        squashed = max(_TILE, round(side / _TILE) * _TILE)
+        return -side % _TILE if abs(squashed - side) > _SQUASH * side else 0
+
+    down, right = more(h), more(w)
+    if not down and not right:
+        return bgr
+    return cv2.copyMakeBorder(bgr, 0, down, 0, right, cv2.BORDER_REPLICATE)
+
+
 def to_bgr(image: np.ndarray) -> np.ndarray:
     """BGRA/BGR/xám -> BGR liên tục trong bộ nhớ (RapidOCR nhận BGR như OpenCV)."""
     if image.ndim == 2:
@@ -626,7 +654,7 @@ class RapidOcr:
         if hw:  # cần hộp từng chữ để thêm lại dấu cách (add_word_spaces)
             result = self._engine(engine)(bgr, return_word_box=True, return_single_char_box=True)
         else:
-            result = self._engine(engine)(bgr)
+            result = self._engine(engine)(keep_shape(bgr))
         boxes = getattr(result, "boxes", None)
         txts = getattr(result, "txts", None) or ()
         scores = getattr(result, "scores", None) or ()
@@ -634,8 +662,9 @@ class RapidOcr:
             return []
         words = getattr(result, "word_results", None) or () if hw else ()
         gray = bgr.mean(axis=2).astype(np.uint8) if words else None
-        if not hw:
-            boxes = cover_ends(bgr, boxes)
+        if not hw:  # khung không lấn ra phần đệm của keep_shape
+            limit = np.array([bgr.shape[1], bgr.shape[0]], dtype=np.float32)
+            boxes = cover_ends(bgr, np.minimum(np.asarray(boxes, dtype=np.float32), limit))
         wide = widen_ends(boxes, bgr.shape[1], YI_MARGIN) if engine in WIDEN_LANGS else boxes
         lines: list[OcrLine] = []
         for i, (box, text, score) in enumerate(zip(boxes, txts, scores, strict=False)):
