@@ -355,3 +355,20 @@ def test_real_model_shortlist_output_matches_full_vocabulary(monkeypatch):
     small = model.translate(texts, batch_size=1)
     model._shortlist = None
     assert small == model.translate(texts, batch_size=1)
+
+
+def test_a_call_to_a_brother_is_drafted_like_a_child_to_a_father(monkeypatch) -> None:
+    seen: list[str] = []
+    table = {"お父さん、助けて！": "Bố, cứu con!", "お兄ちゃん、助けて！": "Anh ơi, cứu anh!"}
+
+    def fake(texts):  # noqa: ANN001, ANN202
+        seen.extend(texts)
+        return [table.get(t, "Tuyết rơi") for t in texts]
+
+    draft = FirefoxDraftTranslator(source="ja", download=False)
+    monkeypatch.setattr(draft, "_translate_model", fake)
+    assert draft._translate_rest(["雪が降る", "お兄ちゃん、助けて！"]) == [
+        "Tuyết rơi",
+        "Anh ơi, cứu em!",
+    ]
+    assert seen == ["雪が降る", "お兄ちゃん、助けて！", "お父さん、助けて！"]
