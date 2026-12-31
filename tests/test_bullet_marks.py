@@ -88,6 +88,16 @@ def test_real_quote_before_a_word_is_kept():
     assert mark_bullets(lines, frame) == lines
 
 
+def test_big_bullet_in_a_tight_row_is_still_found():
+    """Laptop 31/12: khung dòng cao 20, dấu 18 x 17, chiếm gần nửa khoảng được xét."""
+    frame = np.full((60, 520, 3), BG, np.uint8)
+    cv2.circle(frame, (61, 30), 9, FG, -1, cv2.LINE_AA)
+    for x in range(78, 500, 12):
+        cv2.rectangle(frame, (x, 22), (x + 2, 37), FG, -1)
+    line = OcrLine("'Destroy all Attack Position", Rect(51, 20, 447, 20))
+    assert mark_bullets([line], frame)[0].text == "● Destroy all Attack Position"
+
+
 @pytest.mark.parametrize("size", [8, 12, 15, 18])
 @pytest.mark.parametrize("square", [False, True])
 def test_bullet_at_the_very_edge_of_the_box_is_erased(size, square):

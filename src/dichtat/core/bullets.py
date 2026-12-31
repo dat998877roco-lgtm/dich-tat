@@ -19,6 +19,7 @@ from dichtat.core.models import OcrLine, Rect, TextBlock
 
 _NEAR, _FAR = 0.45, 2.4  # dòng lùi vào so với dấu từ chừng này lần chiều cao dòng
 _SMALL, _BIG = 0.2, 0.85  # cỡ dấu so với chiều cao dòng
+_BIG_READ = 0.95  # dấu OCR đã đọc thành ký tự khác: khung dòng ôm sát nên dấu gần cao bằng nó
 _SQUARE = 0.93  # hình lấp kín khung từ mức này là ô vuông
 _SOLID = 0.7  # hình tròn lấp 0,785 khung của nó
 _KEPT = frozenset("•●○◦■□▪")  # model làm rơi thì gắn lại
@@ -56,7 +57,10 @@ def _mark(
     if x1 - x0 < 5 or y1 - y0 < 8:
         return None
     part = frame[y0:y1, x0:x1, :3].astype(np.int16)
-    away = np.abs(part - np.median(part.reshape(-1, 3), axis=0)).sum(axis=2)
+    # Nền lấy theo cả dòng: khoảng nhỏ quanh dấu thì dấu chiếm nhiều chỗ, trung vị ra màu xám ở giữa
+    # (laptop 31/12, mô tả lá bài, khoảng 28 x 20).
+    row = frame[y0:y1, x0 : max(x1, min(fw, line.right)), :3].reshape(-1, 3)
+    away = np.abs(part - np.median(row, axis=0)).sum(axis=2)
     if away.max() < 90:
         return None
     solid = (away > 0.5 * float(away.max())).astype(np.uint8)
@@ -66,7 +70,8 @@ def _mark(
         return None  # nền rối, hay chữ của thứ khác
     shapes.sort(key=lambda i: stats[i, cv2.CC_STAT_LEFT])
     x, y, w, h, area = (int(v) for v in stats[shapes[0]])
-    if not _SMALL * line.h <= max(w, h) <= _BIG * line.h or abs(w - h) > max(1.5, 0.2 * max(w, h)):
+    big = (_BIG if alone else _BIG_READ) * line.h
+    if not _SMALL * line.h <= max(w, h) <= big or abs(w - h) > max(1.5, 0.2 * max(w, h)):
         return None
     if x == 0 or x + w == x1 - x0 or area < _SOLID * w * h:
         return None
