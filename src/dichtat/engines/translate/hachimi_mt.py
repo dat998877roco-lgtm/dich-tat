@@ -33,6 +33,7 @@ from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate import keep_numbers
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.engines.translate.dates import western_years
 from dichtat.engines.translate.keep_names import terms, translate_keeping
 from dichtat.engines.translate.zh_sense import fix_chinese
 
@@ -224,6 +225,7 @@ class HachimiDraftTranslator:
 
         def translate(texts: Sequence[str]) -> list[str]:
             # sửa trước khi trả tên riêng về chỗ cũ: tên người dùng đặt không bị đổi
+            texts = [western_years(t, "zh") for t in texts]
             simple = [_flat(t).translate(_simplified()) for t in texts]
             return [fix_chinese(*row) for row in zip(simple, model.translate(texts), strict=True)]
 

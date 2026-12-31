@@ -7,7 +7,7 @@ import pytest
 from dichtat.engines.translate import idioms_cjk, idioms_en, phrases
 from dichtat.engines.translate.idioms_cjk import plain_source
 from dichtat.engines.translate.idioms_en import plain_english
-from dichtat.engines.translate.phrases import phrase, translate_with_phrases
+from dichtat.engines.translate.phrases import phrase, radio_calls, translate_with_phrases
 
 
 @pytest.mark.parametrize(
@@ -128,3 +128,24 @@ def test_main_local_model_gets_plain_source_but_not_the_draft_only_rules():
 def test_korean_not_my_business_keeps_its_meaning():
     # "상관없는 일이 아니야" (hai lần phủ định) từng làm câu này ra nghĩa ngược lại.
     assert plain_source("그건 내 알 바 아니야.", "ko") == "그건 내가 상관할 일이 아니야."
+
+
+def test_calls_in_a_fight():
+    assert phrase("Two down.", "en") == "Hạ hai tên."
+    assert phrase("HOLD YOUR FIRE!", "en") == "ĐỪNG BẮN!"
+    assert phrase("Do you copy?", "en") == "Nghe rõ không?"
+    assert phrase("December 24th.", "en") == "Ngày 24 tháng 12."
+
+
+def test_copy_without_a_mark_is_a_button():
+    assert phrase("Copy.", "en") == "Đã rõ."
+    assert phrase("Copy", "en") is None
+    assert phrase("Clear", "en") is None
+    assert phrase("Copy?", "en") is None
+
+
+def test_radio_calls_need_every_sentence():
+    assert radio_calls("Reloading! Cover me!") == "Đang thay đạn! Yểm trợ tôi!"
+    assert radio_calls("Reloading! Where are you?") is None
+    assert radio_calls("Be my guest.") is None  # câu nói quen khác: để bộ dịch chính lo
+    assert radio_calls("") is None

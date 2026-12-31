@@ -312,3 +312,7 @@ in over {p} head => in a situation too difficult for {po}
 wet behind the ears => inexperienced
 the whole shebang => everything
 hell[- ]bent on => determined to continue
+# --- nói khi chơi game
+ult => ultimate skill
+on b site => at point B
+respawning => reviving
