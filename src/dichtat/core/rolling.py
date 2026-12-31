@@ -39,6 +39,7 @@ CLIPPED_ROW = 0.85
 # Dòng thấp vì không có chữ có chân ("is a cat at home") cũng trông như bị che. Chỉ coi dòng dưới là
 # chữ tạm sau chừng này lần đọc lại ở dòng trên có thêm g, p, y mà lần đầu không có một chữ nào.
 CLIP_VOTES = 2
+LOST_LETTERS = 3  # OCR bỏ sót tới chừng này chữ đầu dòng thì vẫn nhận ra dòng cũ
 REREAD_SAME = 0.6  # lần đọc lại ở dòng trên giống lần đọc cũ từ mức này thì thay
 _DESCENDERS = frozenset("gjpqy")
 
@@ -103,6 +104,27 @@ def _starts_with_word(new: str, word: str) -> bool:
     """Từ đầu của `new` là `word` (từ đó có thể đọc dở, chữ cuối đọc lệch)."""
     w, first = _fold(word), tokens(new)
     return len(w) >= 2 and bool(first) and _fold(first[0]).startswith(w[: max(2, len(w) - 1)])
+
+
+def _same_start(old: OcrLine, new: OcrLine) -> bool:
+    """Hai lần đọc của một dòng: cùng mép trái, `new` là `old` hoặc dài thêm. OCR hay bỏ sót một hai
+    chữ đầu ("mputer science as"): khung lùi vào đúng chừng ấy chữ thì vẫn là dòng đó."""
+    h = max(1, new.rect.h)
+    shift = old.rect.x - new.rect.x
+    if abs(shift) <= 0.6 * h:
+        return _continues(old.text, new.text)
+    cut, full = (old, new) if shift > 0 else (new, old)
+    a = "".join(_fold(t) for t in tokens(old.text)[:-1])
+    b = "".join(_fold(t) for t in tokens(new.text))
+    if min(len(a), len(b)) < 6 or abs(shift) > 2 * h:
+        return False
+    letter = full.rect.w / max(1, len(full.text))
+    for lost in range(1, LOST_LETTERS + 1):
+        if abs(abs(shift) - lost * letter) > 1.5 * letter:
+            continue
+        if b[lost:].startswith(a) if cut is old else b.startswith(a[lost:]):
+            return True
+    return False
 
 
 def _alike(old: Sequence[str], new: Sequence[str]) -> float:
@@ -487,6 +509,23 @@ class RollingCaptions:
         self.area = Rect(area.x, min(ln.rect.y for ln in found), area.w, area.h)
         return found
 
+    @staticmethod
+    def _rolled(
+        old: OcrLine, new: OcrLine, lines: Sequence[OcrLine], before: Sequence[OcrLine]
+    ) -> bool:
+        """Cả hộp hai dòng vừa cuộn đúng một nấc: `old` ở dòng dưới lên thay chỗ một dòng khác,
+        và dưới nó bắt đầu một dòng mới, cùng mép trái. Dấu hiệu rõ nên chỉ cần thấy dài thêm một
+        lần. Laptop 31/12: quét 1,2 s một lần thì mỗi dòng chỉ kịp dài thêm một lần."""
+        h = max(1, new.rect.h)
+
+        def under(ln: OcrLine, spot: Rect) -> bool:
+            near = abs(ln.rect.y - spot.y) <= 0.35 * h and abs(ln.rect.x - new.rect.x) <= 0.6 * h
+            return near and 0.7 <= ln.rect.h / h <= 1.4
+
+        gone = any(under(ln, new.rect) and not _continues(ln.text, new.text) for ln in before)
+        fresh = any(under(ln, old.rect) and not _same_start(old, ln) for ln in lines)
+        return gone and fresh and len(tokens(new.text)) >= 4
+
     def _detect(self, lines: Sequence[OcrLine], now: float, known: Sequence[Rect]) -> CaptionScan:
         """Dòng dài thêm từng từ ít nhất hai lần, rồi chính dòng đó nhảy lên một dòng."""
         self._growths = [g for g in self._growths if now - g[0] <= DETECT_S]
@@ -499,7 +538,7 @@ class RollingCaptions:
                 was = len(tokens(old.text))
                 if was < 1 or not 0.7 <= old.rect.h / h <= 1.4:
                     continue
-                if abs(old.rect.x - ln.rect.x) > 0.6 * h or not _continues(old.text, ln.text):
+                if not _same_start(old, ln):
                     continue
                 rise = old.rect.y - ln.rect.y
                 if abs(rise) <= 0.35 * h:
@@ -510,7 +549,8 @@ class RollingCaptions:
                         self._growths.append((now, ln.rect))
                 elif was >= 2 and 0.7 * h <= rise <= 2.4 * h and size >= was - 1:
                     grown = sum(
-                        abs(r.y - old.rect.y) <= 0.35 * h and abs(r.x - old.rect.x) <= 0.6 * h
+                        abs(r.y - old.rect.y) <= 0.35 * h
+                        and min(abs(r.x - old.rect.x), abs(r.x - ln.rect.x)) <= 0.6 * h
                         for _, r in self._growths
                     )
                     # Vừa nhảy lên vừa dài thêm: máy quét thưa (1,5-2 s một lần) ít khi thấy dòng
@@ -518,7 +558,7 @@ class RollingCaptions:
                     if size > was and ln.rect.w > old.rect.w + 0.5 * h:
                         self._growths.append((now, old.rect))
                         grown += 1
-                    if grown >= DETECT_GROWTHS:
+                    if grown >= DETECT_GROWTHS or (grown and self._rolled(old, ln, lines, before)):
                         hit = (ln, old)
         self._rows = [
             r for r in self._rows if not any(_same_row(r[1].rect, ln.rect) for ln in lines)

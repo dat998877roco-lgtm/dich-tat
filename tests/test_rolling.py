@@ -439,7 +439,7 @@ def test_one_word_replaced_by_other_text_is_not_a_growth():
 
     caps = RollingCaptions()
     everywhere = [Rect(0, 0, 1600, 900)]
-    for k, text in enumerate(("Loading", "Settings saved", "Settings saved to disk")):
+    for k, text in enumerate(("Loading", "Settings saved to disk")):
         caps.scan([top, bottom(text)], everywhere, k * 0.5)
     rose = [OcrLine("Settings saved to disk", Rect(X, Y, 16 * 22, H)), bottom("Done")]
     assert not caps.scan(rose, everywhere, 1.5).started
@@ -516,3 +516,41 @@ def test_fast_translator_is_warmed_up_before_the_first_line():
             raise RuntimeError("hỏng")
 
     _warm_up(Broken(), ctx, "en")  # không làm hỏng luồng nháp
+
+
+def test_caption_read_with_lost_first_letters_is_found_after_one_growth():
+    """Dòng OCR thật của laptop 31/12 (YouTube, quét 1,2 s một lần). Trước nhận ra ở giây 14,6."""
+    top = "constellation of things that makes up"
+    reads = [
+        (7.7, ("why did we end up with this particular -", 359, 506), ("rather unusual", 360, 180)),
+        (9.2, (top, 359, 471), ("mputer science as", 391, 232)),
+        (10.4, (top, 359, 471), ("mputer science as it now is and pa", 391, 442)),
+        (
+            11.5,
+            ("computer science as it now is and par", 359, 479),
+            ("of the answer will come to", 359, 333),
+        ),
+    ]
+    caps = RollingCaptions()
+    found = [
+        caps.scan(
+            [
+                OcrLine(text, Rect(x, y, w, 28))
+                for (text, x, w), y in zip(rows, (791, 825), strict=True)
+            ],
+            [Rect(0, 0, 1600, 900)],
+            at,
+        )
+        for at, *rows in reads
+    ]
+    assert [f.started for f in found] == [False, False, False, True]
+    assert found[-1].unit is not None
+    assert "makes up computer science as it now is" in found[-1].unit.text
+
+
+def test_list_pushed_up_whole_is_not_a_caption():
+    """Dòng mới đẩy dòng cũ lên một nấc, không dòng nào dài thêm: danh sách nhặt đồ, chat."""
+    caps = RollingCaptions()
+    items = [f"You picked up the {name} from the chest" for name in ("sword", "map", "coin", "key")]
+    for k in range(3):
+        assert not caps.scan(lines(items[k : k + 2]), [Rect(0, 0, 1600, 900)], k * 1.0).started
