@@ -34,7 +34,7 @@ from PySide6.QtWidgets import QWidget
 
 from dichtat.core.alignment import CENTER, LEFT, RIGHT
 from dichtat.render.compact import shorter
-from dichtat.render.hug import Box, even_rows, hug_mask
+from dichtat.render.hug import Box, even_rows, hug_mask, no_bumps
 from dichtat.render.icon_text import draw_icons
 from dichtat.render.serif import SERIF_SCORE
 from dichtat.render.style import needs_outline
@@ -159,7 +159,7 @@ def hug_boxes(item: OverlayItem, lay: ReplaceLayout) -> tuple[Box, ...]:
         hit = [b for b in (*old, *new) if b[1] < y1 - 0.01 and b[3] > y0 + 0.01]
         if hit:
             strips.append((min(b[0] for b in hit), y0, max(b[2] for b in hit), y1))
-    return tuple(even_rows(strips, height))
+    return tuple(no_bumps(even_rows(strips, height)))
 
 
 def draw_hugged(

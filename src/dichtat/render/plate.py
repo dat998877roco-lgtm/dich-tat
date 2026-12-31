@@ -10,7 +10,7 @@ phía trong luôn tối hơn hẳn phía ngoài, dù cảnh phim phía sau có n
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -98,21 +98,22 @@ class Plate:
 
 
 def keep_steady(before: Plate | None, now: Plate | None) -> Plate | None:
-    """Cảnh phim đổi làm mép đo được xê dịch vài điểm ảnh, hoặc có lần không thấy: giữ tấm nền cũ để
-    nó không rung."""
+    """Tấm nền của cùng một khung chữ: chỉ lớn lên, không co lại. Dòng dưới vừa bắt đầu hay cảnh
+    phim tối đi làm mép đo được hụt vào, có lần không thấy; co theo thì
+    tấm nền rung và lộ mép dải."""
     if before is None or now is None:
         return now or before
-    pairs = zip(
-        (before.left, before.top, before.right, before.bottom),
-        (now.left, now.top, now.right, now.bottom),
-        strict=True,
-    )
-    if any(abs(a - b) > _STEADY for a, b in pairs):
-        return now
+    sides = [
+        b if b > a + _STEADY else a
+        for a, b in zip(
+            (before.left, before.top, before.right, before.bottom),
+            (now.left, now.top, now.right, now.bottom),
+            strict=True,
+        )
+    ]
     # Màu đo được sáng vọt lên là lẫn cảnh phim: giữ màu cũ, tấm nền không nhấp nháy.
-    if max(now.color) > max(before.color) + _COLOR_JUMP:
-        return before
-    return replace(before, color=now.color)
+    jumped = max(now.color) > max(before.color) + _COLOR_JUMP
+    return Plate(*sides, before.color if jumped else now.color)
 
 
 def find_plate(frame: np.ndarray, rect: Rect, rows: int) -> Plate | None:

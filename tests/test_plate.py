@@ -74,6 +74,9 @@ def test_small_changes_do_not_move_the_plate():
     assert keep_steady(old, Plate(10, 5, 9, 3, (20, 20, 20))) == Plate(9, 4, 9, 4, (20, 20, 20))
     far = Plate(16, 4, 9, 4, (10, 10, 10))
     assert keep_steady(old, far) == far
+    assert keep_steady(far, old) == far  # chỉ lớn lên, không co lại giữa câu
+    bright = Plate(9, 4, 9, 4, (60, 50, 40))
+    assert keep_steady(old, bright) == old
     assert keep_steady(old, None) == old
     assert keep_steady(None, None) is None
 

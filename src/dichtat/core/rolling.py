@@ -135,10 +135,26 @@ def _alike(old: Sequence[str], new: Sequence[str]) -> float:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a and b else 0.0
 
 
+# Mẩu một hai chữ cái trong danh sách từ hay gặp phần lớn là viết tắt; chữ bị che chân cũng ra mẩu
+# như thế, nên chỉ tin các từ này.
+_SHORT_WORDS = frozenset(
+    "a i ah am an as at be by do eh go ha he hi if in is it ll me mr ms my no of oh ok on or re so "
+    "to tv uh uk um up us ve we ya yo".split()
+)
+
+
 def _is_known(word: str) -> bool:
-    """Từ tiếng Anh thường gặp hoặc số: đọc ở dòng bị che chân chữ vẫn tin được."""
-    base = _NOT_WORD.sub("", re.split("['\u2019]", word.lower())[0])
-    return base.isdigit() or base in common_words()
+    """Từ tiếng Anh thường gặp, số, hay chữ không phải Latinh: đọc ở dòng dưới vẫn tin được."""
+    if not any("a" <= c <= "z" for c in word.lower()):
+        return True
+    base = _NOT_WORD.sub("", next(p for p in re.split("['\u2019]", word.lower()) if p.strip()))
+    if len(base) <= 2:
+        return base in _SHORT_WORDS
+    common = common_words()
+    return base in common or any(
+        base.endswith(end) and base[: -len(end)] + stem in common
+        for end, stem in (("ies", "y"), ("es", ""), ("s", ""), ("ed", ""), ("d", ""), ("ing", ""))
+    )
 
 
 def _descenders(words: Sequence[str]) -> int:
@@ -191,7 +207,7 @@ class CaptionStream:
         self._sent_at = float("-inf")
         self._last_new = float("-inf")
         self._soft: int | None = None  # từ vị trí này là chữ của dòng dưới bị che chân
-        self._low: int | None = None  # như _soft, nhưng chỉ mới nghi theo chiều cao dòng
+        self._row = 0  # từ đầu tiên của dòng dưới cùng
         self._dirty = False  # câu đang hiện vừa được sửa từ: đưa ra lại
         self._clip_votes = 0  # số lần đọc lại cho thấy trình phát che chân chữ dòng dưới
 
@@ -245,7 +261,7 @@ class CaptionStream:
         last = len(new) - (breaks[-2] if len(breaks) > 1 else 0)
         clips = clipped and self._clip_votes >= CLIP_VOTES
         self._soft = max(0, len(self.words) - last) if clips else None
-        self._low = max(0, len(self.words) - last) if clipped else None
+        self._row = max(0, len(self.words) - last)
         return step
 
     def _correct(self, upper: list[str], tail: int) -> None:
@@ -370,11 +386,12 @@ class CaptionStream:
             since = max(self._sent, self._start)
             if _CLAUSE_END.search(words[i]) and _weight(words[since : i + 1]) >= CLAUSE_MIN:
                 return i + 1
-        # Lời không có dấu câu: đủ nhiều từ mới ở dòng dưới thì cũng đưa ra, trừ từ cuối cùng.
+        # Lời không có dấu câu: đủ nhiều từ mới ở dòng dưới thì cũng đưa ra, trừ từ cuối cùng. Chỉ
+        # tới từ đầu tiên trông như đọc cụt: laptop 31/12, dòng bị che chân mà khung chữ vẫn cao đủ
+        # nên không nhận ra, "'ve only ry uh sparse" đi thẳng vào bản dịch.
         flow = len(self.words) - 1
-        if self._low is not None:  # dòng bị che chân chữ: chỉ tới từ đầu tiên trông như đọc cụt
-            cut = (i for i in range(self._low, flow) if not _is_known(self.words[i]))
-            flow = next(cut, flow)
+        cut = (i for i in range(self._row, flow) if not _is_known(self.words[i]))
+        flow = next(cut, flow)
         if _weight(self.words[max(self._sent, self._start) : flow]) >= FLOW_WORDS:
             return max(best, flow)
         return best

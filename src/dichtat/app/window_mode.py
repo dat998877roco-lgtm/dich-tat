@@ -1063,7 +1063,12 @@ class WindowScanner(QObject):
         khung chữ gốc. None khi không thấy dải, vẽ như chữ thường."""
         key = (region.region_id, region.version, rect, origin)
         if self._plate is None or self._plate[0] != key:
-            before = self._plate[1] if self._plate and self._plate[0][0] == key[0] else None
+            before = None
+            if self._plate and self._plate[0][0] == key[0]:
+                old = self._plate[0][2]
+                # Khung chữ rộng thêm hay dời chỗ thì mép dải đo lại từ đầu.
+                if max(abs(old.w - rect.w), abs(old.h - rect.h), abs(old.y - rect.y)) <= 4:
+                    before = self._plate[1]
             local = rect.offset(-origin.x, -origin.y)
             look = keep_steady(before, find_plate(frame, local, max(1, region.rows)))
             fg = None if look is None else text_color(frame, local, look.color)

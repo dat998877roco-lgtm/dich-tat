@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from dichtat.core.alignment import row_rects
 from dichtat.core.models import OcrLine, Rect
-from dichtat.render.hug import even_rows, hug_mask
+from dichtat.render.hug import even_rows, hug_mask, no_bumps
 from dichtat.render.overlay import (
     BG_BLEND,
     BG_SOLID,
@@ -94,3 +94,11 @@ def test_text_rows_follow_alignment(qapp, sans):
     font.setPixelSize(20)
     (row,) = text_rows(font, "Chơi", QRectF(0, 0, 300, 40), 0x0004 | 0x0080)
     assert abs((row[0] + row[2]) / 2 - 150) < 1 and abs((row[1] + row[3]) / 2 - 20) < 1
+
+
+def test_middle_row_does_not_stick_out_on_its_own():
+    rows = no_bumps([(90, 0, 300, 30), (0, 30, 400, 60), (70, 60, 330, 90)])
+    left, right = [r[0] for r in rows], [r[2] for r in rows]
+    assert left == [90, 0, 0] and right == [300, 400, 400]
+    stairs = [(0, 0, 400, 30), (0, 30, 300, 60), (0, 60, 100, 90)]
+    assert no_bumps(stairs) == stairs

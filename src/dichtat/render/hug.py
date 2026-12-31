@@ -35,6 +35,26 @@ def even_rows(rows: Sequence[Box], height: float) -> list[Box]:
     return [tuple(r) for r in out]
 
 
+def no_bumps(rows: Sequence[Box]) -> list[Box]:
+    """Hàng giữa dài hơn cả trên lẫn dưới thì lòi ra thành mấu. Lấp phía ít diện tích hơn cho bằng
+    nó, nên mỗi bên khung chỉ còn một bậc."""
+    tall = [r[3] - r[1] for r in rows]
+
+    def fill(reach: list[float]) -> list[float]:
+        most = max(reach)
+        hits = [i for i, v in enumerate(reach) if v == most]
+        above, below = range(hits[0]), range(hits[-1] + 1, len(reach))
+        out = [most if hits[0] < i < hits[-1] else v for i, v in enumerate(reach)]
+        if above and below:
+            need = [sum((most - reach[i]) * tall[i] for i in part) for part in (above, below)]
+            for i in above if need[0] <= need[1] else below:
+                out[i] = most
+        return out
+
+    left, right = fill([-r[0] for r in rows]), fill([r[2] for r in rows])
+    return [(-a, r[1], b, r[3]) for a, b, r in zip(left, right, rows, strict=True)]
+
+
 def _grow(mask: np.ndarray, r: float) -> np.ndarray:
     return cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 5) <= r
 
