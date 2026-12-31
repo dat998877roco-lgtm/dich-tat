@@ -14,9 +14,9 @@ from dichtat.render.weight import BOLD_SCORE, bold_score
 from tests.test_overlay import _inside
 
 
-def _draw(text, px, bold, fg="#f5f5f5", bg="#181c28", outline=False):
+def _draw(family, text, px, bold, fg="#f5f5f5", bg="#181c28", outline=False):
     """Một nhãn vẽ sẵn: khung hình BGRA và khung chữ quanh nó."""
-    font = QFont("DejaVu Sans")
+    font = QFont(family)
     font.setPixelSize(px)
     font.setBold(bold)
     ink = QFontMetricsF(font).tightBoundingRect(text)
@@ -45,9 +45,9 @@ def _draw(text, px, bold, fg="#f5f5f5", bg="#181c28", outline=False):
 
 @pytest.mark.parametrize("outline", [False, True])
 @pytest.mark.parametrize("px", [18, 28, 44])
-def test_bold_score_tells_bold_from_normal(qapp, px, outline):
+def test_bold_score_tells_bold_from_normal(qapp, sans, px, outline):
     def score(text, bold):
-        frame, box = _draw(text, px, bold, outline=outline)
+        frame, box = _draw(sans, text, px, bold, outline=outline)
         return bold_score(text, source_ink(frame, box, text))
 
     words = ["Start Game", "Quest Log", "Exchange rewards"]

@@ -113,6 +113,7 @@ class Replay:
         )
         # Đồng hồ của vết, như WindowScanner: phụ đề chạy chữ, vùng phụ đề tính giây theo nó.
         self.pipeline.clock = lambda: self.now
+        self.pipeline.follow_moves = args.follow
         self.wake = threading.Event()
         self.paints = 0
         self._overlay = None
@@ -215,6 +216,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--images", type=int, default=0)
     ap.add_argument("--bold", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument(
+        "--follow", action="store_true", help="dời bản dịch theo chữ (follow_moves, mặc định tắt)"
+    )
     ap.add_argument(
         "--no-quick",
         dest="quick",

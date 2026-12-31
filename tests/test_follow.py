@@ -106,6 +106,7 @@ def pipeline_with(rows, **kwargs) -> tuple[ScreenPipeline, Rect]:
     ocr = ScriptedOcr()
     ocr.rows = rows
     pipe = ScreenPipeline(ocr, ocr_lang="en", **kwargs)
+    pipe.follow_moves = True
     origin = Rect(1000, 50, SIZE[1], SIZE[0])
     pipe.scan(screen(*rows), origin)
     return pipe, origin
@@ -272,3 +273,15 @@ def test_line_changed_in_place_is_read_again():
         now[0] += 0.5
         pipe.scan(screen(("Volume 80", 60, 200)), origin)
     assert 1 <= len(calls) <= 4
+
+
+def test_following_is_off_until_it_passes_on_real_games():
+    pipe, origin = pipeline_with(ROWS)
+    pipe.follow_moves = False
+    ids = [r.region_id for r in pipe.tracker.regions()]
+    before = [r.rect for r in pipe.tracker.regions()]
+    moved = screen(*[(t, x + 40, y) for t, x, y in ROWS])
+    assert pipe._follow_moved(moved, origin, ids) == [] and pipe.followed == []
+    pipe._follow_lost(moved, origin)
+    assert [r.rect for r in pipe.tracker.regions()] == before
+    assert ScreenPipeline(ScriptedOcr(), ocr_lang="en").follow_moves is False

@@ -246,6 +246,9 @@ class ScreenPipeline:
         # Game: ảnh từng vùng lúc đọc, để tìm lại khi chữ dời chỗ (core/follow.py).
         self._looks: dict[int, Look] = {}
         self._recheck: dict[int, tuple[float, float]] = {}  # id -> (lúc được đọc lại, lần nghỉ)
+        # Dời bản dịch theo chữ trong game: tắt, vì trên Master Duel nhãn nhảy sang chỗ khác hẳn
+        # (đo trên vết thật 31/12: 1 lần xê dịch thành 35). tools/replay_trace.py --follow để thử.
+        self.follow_moves = False
         self.followed: list[int] = []  # id vùng vừa dời theo chữ ở lần xem gần nhất
         # vùng -> (độ đậm nét lớn nhất từng thấy (ink rms), độ sáng nền lúc đó)
         self._peak: dict[int, tuple[float, float | None]] = {}
@@ -560,7 +563,13 @@ class ScreenPipeline:
         dịch. Trả về id tìm thấy chữ; `followed` là các id có dời khung. Chỉ trong game: trang web
         đã có _follow_scroll."""
         self.followed = []
-        if not gone or self.follow_scroll or self.comic is not None or self.subtitles is not None:
+        if (
+            not self.follow_moves
+            or not gone
+            or self.follow_scroll
+            or self.comic is not None
+            or self.subtitles is not None
+        ):
             return []
         regions = [r for rid in gone if (r := self.tracker.get(rid)) is not None and not r.faded]
         spots = [(r.region_id, r.rect.offset(-origin.x, -origin.y)) for r in regions]
@@ -596,7 +605,7 @@ class ScreenPipeline:
     def _follow_lost(self, frame: np.ndarray, origin: Rect) -> None:
         """Lúc quét đầy đủ: chữ đã rời chỗ từ lần xem nhanh trước thì dời khung theo. Vùng không
         thấy ở đâu để cho lần quét này quyết định."""
-        if self.follow_scroll:
+        if self.follow_scroll or not self.follow_moves:
             return
         # Số lần liền tương quan thấp là của kiểm tra nhanh: xem thêm ở đây không được tính vào.
         counts = dict(self._low_ncc)

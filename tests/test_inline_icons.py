@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import pytest
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QFont, QImage
 
@@ -51,6 +52,38 @@ def test_finds_the_key_and_nothing_in_plain_text() -> None:
     (found,) = find_icons(_frame(), row)
     assert found.iou(KEY) > 0.8
     assert find_icons(_frame(None), row) == []
+
+
+def _drawn(text: str, px: int, soft: bool = False) -> tuple[np.ndarray, Rect]:
+    """Dòng chữ thật và khung ôm sát nét như Windows OCR trả về."""
+    frame = np.full((140, 900, 3), GROUND, np.uint8)
+    cv2.putText(frame, text, (60, 80), cv2.FONT_HERSHEY_DUPLEX, px / 22, (235, 235, 235), 2, 16)
+    if soft:
+        frame = cv2.GaussianBlur(frame, (0, 0), 1.0)
+    ys, xs = np.nonzero(np.abs(frame.astype(int) - GROUND).max(axis=2) > 90)
+    x, y = int(xs.min()), int(ys.min())
+    return frame, Rect(x, y, int(xs.max()) - x + 1, int(ys.max()) - y + 1)
+
+
+@pytest.mark.parametrize("soft", [False, True])
+@pytest.mark.parametrize("px", [18, 28, 40])
+@pytest.mark.parametrize(
+    "text",
+    ["Recommended", "Game Settings", "Tutorial", "Submenu", "You can change your Player Name"],
+)
+def test_letters_in_a_tight_box_are_not_icons(text: str, px: int, soft: bool) -> None:
+    frame, row = _drawn(text, px, soft)
+    assert find_icons(frame, row) == []
+
+
+def test_cut_that_eats_letters_is_undone() -> None:
+    whole = OcrLine("Open Settings now", Rect(56, 47, 366, 28))
+    texts = iter(["Open", "ettings now"])
+
+    def read(crop: np.ndarray) -> list[OcrLine]:
+        return [OcrLine(next(texts), Rect(0, 0, crop.shape[1], crop.shape[0]))]
+
+    assert join_icons([whole], _frame(), read) == [whole]
 
 
 def test_no_search_over_a_busy_scene() -> None:

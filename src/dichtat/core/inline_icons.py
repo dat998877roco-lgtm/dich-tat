@@ -9,6 +9,7 @@ Hình phím khác chữ ở chỗ cao hơn chữ cùng hàng, gần vuông trở
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -28,6 +29,9 @@ _NOISE = 9.0  # nền lệch trung vị quá mức này là cảnh game, tranh r
 _BAND = 0.4  # xem cao hơn, thấp hơn dòng chữ chừng này lần chiều cao dòng
 _AROUND = 2.5  # tìm hình cách đầu, cuối dòng tối đa chừng này lần chiều cao dòng
 _TALLER = 1.17  # hình cao hơn cả hàng chữ ít nhất chừng này lần
+_BOTH_SIDES = 0.12  # hình nhô khỏi chữ thường cả trên lẫn dưới ít nhất chừng này lần chữ
+_BLUR = 2  # viền mềm quanh chữ nới khung ra chừng một điểm ảnh
+_FILLED = 0.75  # các chữ bên trong trải ra từ chừng này phần khối thì khối chính là chữ
 _NARROWEST, _WIDEST = 0.6, 4.0  # bề ngang so với chiều cao của hình
 _SOLID = 0.45  # phần khung chữ nhật mà hình (kể cả lòng) chiếm
 _CONVEX = 0.8  # phím, nút tròn, chuột là khối lồi; vài chữ dính nhau thì lồi lõm
@@ -45,6 +49,12 @@ _KEY_NAME = re.compile(
     r"|caps ?lock|num ?lock|page ?(?:up|down)|print ?screen|command|select|start",
     re.IGNORECASE,
 )
+_WORD = re.compile(r"[A-Za-z]+")
+_KEYS = frozenset(
+    "tab esc escape alt ctrl control shift space spacebar enter return delete del insert ins home "
+    "end option command cmd back backspace caps lock num page up down print screen select start "
+    "menu lmb rmb mmb".split()
+)
 _SENTENCE = re.compile(r"[.!?。！？]$")
 
 Read = Callable[[np.ndarray], Sequence[OcrLine]]
@@ -54,7 +64,7 @@ def _same_row(a: Rect, b: Rect) -> bool:
     return min(a.bottom, b.bottom) - max(a.y, b.y) >= 0.5 * min(a.h, b.h)
 
 
-def find_icons(frame: np.ndarray, row: Rect) -> list[Rect]:
+def find_icons(frame: np.ndarray, row: Rect, latin: bool = True) -> list[Rect]:
     """Khung các hình nằm trên hàng chữ `row` (toạ độ trong `frame`), trái sang phải."""
     fh, fw = frame.shape[:2]
     dy, dx = round(_BAND * row.h), round(_AROUND * row.h)
@@ -70,17 +80,24 @@ def find_icons(frame: np.ndarray, row: Rect) -> list[Rect]:
     off = cv2.absdiff(band, np.broadcast_to(ground, band.shape).copy()).max(axis=2)
     if float(np.median(off)) > _NOISE:
         return []
+    layers = [_clusters(off > contrast, row, y0) for contrast in _CONTRASTS]
+    # Ở mức thấp các chữ mềm nét dính nhau thành cả từ: đo chữ ở mức tách được nhiều chữ nhất.
+    letters = max((_letters(c, band.shape[0], row) for _, c in layers), key=len)
     out: list[Rect] = []
-    for contrast in _CONTRASTS:
-        for x, y, w, h in _solid_shapes(off > contrast, row, y0):
+    for labels, clusters in layers:
+        if not latin:  # chữ Hán, Hàn, Nhật: nét rời nhau, đo ngay ở mức đang xét
+            letters = _letters(clusters, band.shape[0], row)
+        for x, y, w, h in _solid_shapes(labels, clusters, letters, row, latin):
             box = Rect(x0 + x, y0 + y, w, h)
             if not any(box.intersection(seen) for seen in out):
                 out.append(box)
     return sorted(out, key=lambda b: b.x)
 
 
-def _solid_shapes(mask: np.ndarray, row: Rect, y0: int) -> list[tuple[int, int, int, int]]:
-    """(x, y, w, h) trong `mask` của các khối cao hơn chữ cùng hàng."""
+_Cluster = tuple[int, int, int, int, list[int]]  # trái, trên, phải, dưới, số hiệu các mảnh
+
+
+def _clusters(mask: np.ndarray, row: Rect, y0: int) -> tuple[np.ndarray, list[_Cluster]]:
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         mask.astype(np.uint8), connectivity=8
     )
@@ -90,20 +107,41 @@ def _solid_shapes(mask: np.ndarray, row: Rect, y0: int) -> list[tuple[int, int, 
         for i in range(1, count)
         if stats[i][4] >= 4 and stats[i][1] < core1 and stats[i][1] + stats[i][3] > core0
     ]
-    clusters = _stack(boxes)
-    if not clusters:
-        return []
+    return labels, _stack(boxes)
+
+
+def _letters(clusters: Sequence[_Cluster], height: int, row: Rect) -> list[_Cluster]:
+    """Các mảng cỡ một chữ. Mảng chạm mép dải là nét tranh nền, chữ dòng trên, dòng dưới."""
+    return [c for c in clusters if c[1] > 0 and c[3] < height and c[3] - c[1] >= 0.3 * row.h]
+
+
+def _solid_shapes(
+    labels: np.ndarray,
+    clusters: Sequence[_Cluster],
+    letters: Sequence[_Cluster],
+    row: Rect,
+    latin: bool,
+) -> list[tuple[int, int, int, int]]:
+    """(x, y, w, h) của các khối cao hơn chữ cùng hàng."""
     out = []
+    height, width = labels.shape
     for left, top, right, bottom, ids in clusters:
         w, h = right - left, bottom - top
-        # Mảng chạm mép dải là nét tranh nền, chữ dòng trên, dòng dưới.
-        text = _text_height(
-            [c for c in clusters if c[0] != left and c[1] > 0 and c[3] < mask.shape[0]], row
-        )
         # Chạm mép dải đang xem: khung thoại, tranh nền, không phải hình trong câu.
-        if top <= 0 or bottom >= mask.shape[0] or left <= 0 or right >= mask.shape[1]:
+        if top <= 0 or bottom >= height or left <= 0 or right >= width:
             continue
-        if h < max(_TALLER * text, _TALL * row.h) or not _NARROWEST * h <= w <= _WIDEST * h:
+        inside = [c for c in letters if left <= (c[0] + c[2]) / 2 < right]
+        others = [c for c in letters if c not in inside]
+        if latin and _made_of(inside, left, top, right, bottom):
+            if len(inside) > 1:
+                continue  # vài chữ dính nhau
+            _, top, _, bottom, _ = inside[0]  # bỏ viền mềm quanh khối rồi mới so với chữ
+            h = bottom - top
+        if h < max(_TALLER * _text_height(others, row), _TALL * row.h):
+            continue
+        if not _NARROWEST * h <= w <= _WIDEST * h or (
+            latin and not _sticks_out(top, bottom, others)
+        ):
             continue
         shape = np.isin(labels[top:bottom, left:right], ids).astype(np.uint8)
         outer, _ = cv2.findContours(shape, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -115,19 +153,40 @@ def _solid_shapes(mask: np.ndarray, row: Rect, y0: int) -> list[tuple[int, int, 
     return out
 
 
-def _text_height(others: Sequence[tuple[int, int, int, int, list[int]]], row: Rect) -> float:
+def _made_of(inside: Sequence[_Cluster], left: int, top: int, right: int, bottom: int) -> bool:
+    """Các chữ bên trong trải gần kín khối thì khối chính là chữ đó. Chữ trên hình phím thì nhỏ hơn
+    phím hẳn."""
+    if not inside:
+        return False
+    wide = max(c[2] for c in inside) - min(c[0] for c in inside)
+    tall = max(c[3] for c in inside) - min(c[1] for c in inside)
+    return wide >= _FILLED * (right - left) and tall >= _FILLED * (bottom - top)
+
+
+def _sticks_out(top: int, bottom: int, others: Sequence[_Cluster]) -> bool:
+    """Hình phím đặt giữa hàng nên nhô ra cả trên lẫn dưới chữ thường. Chữ cái thì chỉ nhô một
+    phía: "G", "d" đứng trên đường chân chữ, "g" thò xuống dưới. Khung dòng của Windows OCR ôm sát
+    nét nên chỉ so chiều cao thì "R", "d" trong "Recommended" cũng thành hình."""
+    if len(others) < _ENOUGH:
+        return False  # không có gì để so: thà để nguyên câu còn hơn cắt mất chữ
+    foot = float(np.median([c[3] for c in others]))  # đường chân chữ
+    head = sorted(c[1] for c in others)[len(others) // 20]  # đỉnh chữ hoa, "d", "l"
+    least = max(_BLUR, _BOTH_SIDES * (foot - head))
+    return head - top >= least and bottom - foot >= least
+
+
+def _text_height(others: Sequence[_Cluster], row: Rect) -> float:
     """Từ đỉnh tới đáy các chữ cùng hàng, bỏ vài chữ nhô ra. Ít chữ quá thì theo khung dòng."""
-    tall = [c for c in others if c[3] - c[1] >= 0.3 * row.h]
-    if len(tall) < _ENOUGH:
+    if len(others) < _ENOUGH:
         return _TIGHT * row.h
-    tops, bottoms = sorted(c[1] for c in tall), sorted(c[3] for c in tall)
-    skip = round(0.15 * len(tall))
+    tops, bottoms = sorted(c[1] for c in others), sorted(c[3] for c in others)
+    skip = round(0.15 * len(others))
     return bottoms[-1 - skip] - tops[skip]
 
 
-def _stack(boxes: list[list[int]]) -> list[tuple[int, int, int, int, list[int]]]:
+def _stack(boxes: list[list[int]]) -> list[_Cluster]:
     """Gom các mảnh chồng lên nhau theo chiều dọc: bộ của một chữ, các phần của một hình."""
-    out: list[tuple[int, int, int, int, list[int]]] = []
+    out: list[_Cluster] = []
     for x, y, w, h, i in sorted(boxes):
         if out:
             left, top, right, bottom, ids = out[-1]
@@ -153,7 +212,8 @@ def join_icons(lines: Sequence[OcrLine], frame: np.ndarray, read: Read) -> list[
         area = row[0].rect
         for line in row[1:]:
             area = area.union(line.rect)
-        icons = [i for i in find_icons(frame, area) if not _is_button(i, row)]
+        latin = all(line.text.isascii() for line in row)
+        icons = [i for i in find_icons(frame, area, latin) if not _is_button(i, row)]
         out += _join_row(row, icons, frame, read) if icons else row
     return out
 
@@ -223,7 +283,26 @@ def _cut(
     whole = r.w / max(1, r.w - sum(i.w for i in hit))
     if kept * whole < _KEPT * text_units(line.text) and len(line.text.strip()) > 2:
         return None
+    if line.text.isascii() and _word_lost(line.text, [p.text for p in pieces]):
+        return None
     return pieces
+
+
+def _word_lost(whole: str, pieces: Sequence[str]) -> bool:
+    """Câu chữ Latinh đọc lại mà mất hay cụt một từ thường ("Settings" còn "ettings"): khối đã cắt
+    là chữ, không phải hình phím. Tên phím, chữ đọc lạ từ hình thì mất là đúng."""
+    left = [w for text in pieces for w in _WORD.findall(text)]
+    for word in _WORD.findall(whole):
+        if word in left:
+            left.remove(word)
+            continue
+        if len(word) < 2 or word.isupper() or word.lower() in _KEYS:
+            continue
+        near = difflib.get_close_matches(word, [w for w in left if w not in word], 1, 0.75)
+        if not near:
+            return True
+        left.remove(near[0])
+    return False
 
 
 def _one_line(chain: list[OcrLine | Rect]) -> OcrLine | None:
