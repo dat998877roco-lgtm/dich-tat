@@ -35,6 +35,7 @@ from dichtat.engines.translate.dates import western_years
 from dichtat.engines.translate.idioms_cjk import plain_source
 from dichtat.engines.translate.keep_names import terms
 from dichtat.engines.translate.keep_numbers import convert
+from dichtat.engines.translate.letter_case import calm_shout, shout_back
 from dichtat.engines.translate.parsing import parse_translations
 from dichtat.engines.translate.phrases import radio_calls
 
@@ -144,6 +145,9 @@ class OllamaTranslator:
                 rest = [s for s in segments if s.region_id not in calls]
                 return {**calls, **self.translate(rest, ctx)}
         names = terms(ctx.glossary, ctx.known_names)
+        sources = {s.region_id: s.text for s in segments}
+        if lang == "en":  # "ALL THESE SKELETONS": model nhỏ ghép tiếng vô nghĩa ("XƯ KÉT")
+            segments = [replace(s, text=calm_shout(s.text, names)) for s in segments]
         # Model nhỏ dịch thành ngữ Nhật, Hàn theo mặt chữ ("足を引っ張るな" ra "Đừng kéo chân"),
         # để nguyên niên hiệu ("năm Showa 60").
         segments = [
@@ -185,7 +189,8 @@ class OllamaTranslator:
         content = (data.get("message") or {}).get("content") if isinstance(data, dict) else None
         if not isinstance(content, str) or not content.strip():
             raise TranslationError("Bộ dịch trên máy không trả bản dịch.")
-        return parse_translations(content, {s.region_id for s in segments})
+        out = parse_translations(content, {s.region_id for s in segments})
+        return {i: shout_back(sources[i], t) if lang == "en" else t for i, t in out.items()}
 
     def find_address(self, lines: Sequence[tuple[int, str]]) -> tuple[Address, Address] | None:
         """Hỏi riêng một lượt: hai người (1 và 2) trong các câu gốc này xưng hô với nhau thế nào.

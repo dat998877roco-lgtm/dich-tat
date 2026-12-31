@@ -41,7 +41,8 @@ from dichtat.engines.translate.base import TranslationError
 from dichtat.engines.translate.dates import plain_years, western_years
 from dichtat.engines.translate.idioms_cjk import plain_source
 from dichtat.engines.translate.idioms_en import plain_english
-from dichtat.engines.translate.keep_names import terms, translate_keeping
+from dichtat.engines.translate.keep_names import STAND_INS, terms, translate_keeping
+from dichtat.engines.translate.letter_case import calm, shout_back
 from dichtat.engines.translate.marian_onnx import OnnxMarian, Packed, Weight
 from dichtat.engines.translate.phrases import translate_with_phrases
 
@@ -556,6 +557,10 @@ class MarianModel:
         loop = find_loop(kept)
         return kept if loop is None else kept[: loop[0] + loop[1]]
 
+    def pieces(self, word: str) -> int:
+        """Số mảnh mà bộ tách từ cắt `word` thành: ít mảnh là từ model quen."""
+        return len(self._sp.encode(word))
+
     def translate(self, texts: Sequence[str], batch_size: int = 16) -> list[str]:
         """Dịch từng đoạn. Đoạn nhiều câu được tách câu rồi ghép lại."""
         jobs: list[tuple[int, list[int]]] = []
@@ -691,13 +696,21 @@ class FirefoxDraftTranslator:
             return {}
         names = terms(ctx.glossary, ctx.known_names)
         with self._busy:
+            texts = [s.text for s in segments]
+            if self._source == "en":  # chữ hoa kiểu tiêu đề, trước khi tìm tên trong bảng
+                texts = [calm(t, self._pieces, names) for t in texts]
             out = translate_keeping(
-                [s.text for s in segments],
+                texts,
                 names,
                 self._translate,
                 mask_numbers=None if self._source == "en" else keep_numbers.mask,
             )
+        if self._source == "en":
+            out = [shout_back(s.text, t) for s, t in zip(segments, out, strict=True)]
         return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
+
+    def _pieces(self, word: str) -> int:
+        return self.load().pieces(word)
 
     def _translate(self, texts: Sequence[str]) -> list[str]:
         return translate_with_phrases(texts, self._source, self._translate_rest)
@@ -719,6 +732,8 @@ class FirefoxDraftTranslator:
             for t, src in zip(texts, sources or [""] * len(texts), strict=True)
         ]
         model = self.load()
+        if pivot is not None:  # model xx-en hay viết nhãn game thành Tiêu Đề
+            texts = [calm(t, self._pieces, STAND_INS) for t in texts]
         keep = [i for i, t in enumerate(texts) if t.strip()]
         out = [""] * len(texts)
         for i, text in zip(
