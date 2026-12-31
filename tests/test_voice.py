@@ -12,7 +12,13 @@ import pytest
 
 from dichtat.engines.audio.capture import StreamResampler, to_mono
 from dichtat.engines.audio.vad import WINDOW, EnergyVad, UtteranceSegmenter
-from dichtat.engines.stt.base import SttError, Transcript, is_hallucination, normalize
+from dichtat.engines.stt.base import (
+    FilterLimits,
+    SttError,
+    Transcript,
+    is_hallucination,
+    normalize,
+)
 from dichtat.storage.db import Database
 
 # ----------------------------------------------------------------- cắt câu
@@ -67,6 +73,19 @@ def test_segmenter_drops_short_blip_and_cuts_long_speech():
     max_frames = round(2000 / 32)
     assert len(out) == 400 // max_frames
     assert all(u.size == max_frames * WINDOW for u in out)
+
+
+def test_segmenter_marks_very_short_speech():
+    # 5 khung nói (160 ms) như "네.": trả về, đuôi lặng cắt còn 8 khung, đánh dấu là rất ngắn.
+    probs = [0.0] * 4 + [0.9] * 5 + [0.0] * 30 + [0.9] * 20 + [0.0] * 30
+    seg = UtteranceSegmenter(ScriptVad(probs), pad_ms=0)
+    out = seg.feed(frames(len(probs)))
+    assert [u.size // WINDOW for u in out] == [5 + 8, 20 + 22]
+    assert seg.shorts == [True, False] and len(seg.gaps) == 2
+    seg = UtteranceSegmenter(ScriptVad(probs), pad_ms=0, short_ms=None)
+    assert len(seg.feed(frames(len(probs)))) == 1 and seg.shorts == [False]
+    seg = UtteranceSegmenter(ScriptVad([0.9] * 5), pad_ms=0)
+    assert seg.feed(frames(5)) == [] and seg.flush() is None  # tắt nghe giữa một tiếng cụt
 
 
 def test_segmenter_hysteresis_and_flush():
@@ -395,6 +414,46 @@ def make_voice(source, engine, translator=None, **kw):
     return v, tr
 
 
+class MarkedSegmenter(OneShotSegmenter):
+    """Mẩu 4.000 mẫu là tiếng rất ngắn; các mẩu cách nhau 0,2 giây."""
+
+    def feed(self, audio):
+        out = super().feed(audio)
+        self.gaps = [0.2] * len(out)
+        self.shorts = [a.size == 4000 for a in out]
+        return out
+
+
+@pytest.mark.parametrize(
+    ("sure", "heard", "asked"),
+    [
+        # "Stop." chắc thì nhận; "Yeah." từ tiếng động thì bỏ mà không cắt đứt câu đang nói dở.
+        (True, ["I wanted to go to the", "I wanted to go to the market with you.", "Stop."], 4),
+        (False, ["I wanted to go to the", "I wanted to go to the market with you."], 2),
+    ],
+)
+def test_very_short_sounds_only_count_when_sure(qapp, sure, heard, asked):
+    from dichtat.core.models import TranslationContext
+
+    sizes = [16000, 4000, 16000, 4000]
+    texts = ["I wanted to go to the", "Yeah.", "market with you.", "Stop."]
+    engine = FakeEngine(texts if sure else [texts[0], texts[2]])
+    engine.filter_limits = FilterLimits(sure_replies=sure)
+    source = FakeSource([np.ones(n, dtype=np.float32) for n in sizes])
+    voice, _ = make_voice(source, engine)
+    voice._segmenter_factory = MarkedSegmenter
+    seen = []
+    voice.line_heard.connect(lambda i, t: seen.append(t))
+    voice.line_joined.connect(lambda i, before, whole: seen.append(whole))
+    voice.start("mock", TranslationContext(), "en")
+    try:
+        assert wait_for(qapp, lambda: len(engine.langs) == asked and set(heard) <= set(seen))
+    finally:
+        voice.stop()
+    assert "Yeah." not in seen
+    assert voice.stats["filtered"] == 0
+
+
 def test_voice_pipeline_end_to_end(qapp):
     from dichtat.core.models import TranslationContext
 
@@ -573,7 +632,7 @@ def test_push_audio_drops_oldest_when_backlogged():
     for i in range(4):
         voice._push_audio(np.full(4, i, dtype=np.float32))
     assert voice.stats["dropped_audio"] == 2
-    assert [a[0] for _, a, _ in voice._audio] == [2, 3]
+    assert [a[0] for _, a, *_ in voice._audio] == [2, 3]
 
 
 def test_next_batch_groups_waiting_audio_and_drops_stale(monkeypatch):

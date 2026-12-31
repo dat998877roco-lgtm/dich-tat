@@ -238,6 +238,7 @@ bằng Python. Không lấy code từ dự án GPL (LunaTranslator, RSTGameTrans
 | [vietgame-localizer](https://github.com/NhatJiroC/vietgame-localizer) (NhatJiroC) | MIT | Ý tưởng dò cặp xưng hô lệch trong một câu, `context/pairs.py`; mã viết riêng |
 | [Live-Trans](https://github.com/wew571/Live-Trans) (wew571) | Apache-2.0 | Ý tưởng so câu cũ mà vẫn giữ dấu kana, dấu hỏi, con số, `meaning_key` trong `context/normalize.py`; mã viết riêng |
 | [subglass](https://github.com/vadym-mykhalchuk/subglass) (vadym-mykhalchuk) | MIT | Ý tưởng bỏ chỗ ngập ngừng, nói lặp trước khi dịch (bản gốc chỉ có tiếng Anh), `context/disfluency.py`; mã viết riêng |
+| [mojicast](https://github.com/ishiki-emo/mojicast) (ishiki-emo) | MIT | Số đo cho thấy ngưỡng 250 ms làm mất câu đáp ngắn (はい, うん), `engines/stt/short_reply.py`; mã viết riêng |
 
 ## Cấu trúc
 

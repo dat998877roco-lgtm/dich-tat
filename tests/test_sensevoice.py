@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from dichtat.engines.stt import sensevoice
-from dichtat.engines.stt.base import SttError, Transcript, clean_transcript
+from dichtat.engines.stt.base import WHISPER_LIMITS, SttError, Transcript, clean_transcript
 from dichtat.engines.stt.factory import make_stt_engine, stt_label
 from dichtat.engines.stt.sensevoice import (
     PACKAGE,
@@ -160,3 +160,40 @@ def test_factory_picks_engine_by_model_name():
     with pytest.raises(ValueError):
         make_stt_engine("bogus")
     assert stt_label("sensevoice") == "SenseVoice" and stt_label("small") == "Whisper small"
+
+
+# Lời đáp ngắn (đo 31/12/2026): số là độ chắc SenseVoice cho giọng đọc thật hoặc giọng máy.
+@pytest.mark.parametrize(
+    ("text", "lang", "logprob"),
+    [("네.", "ko", -0.06), ("왜?", "ko", -0.13), ("え？", "ja", -0.15), ("好。", "zh", -0.02)],
+)
+def test_one_letter_answers_are_kept(text, lang, logprob):
+    heard = Transcript(text, lang, 0.0, logprob, 1.2)
+    assert clean_transcript(heard, SENSEVOICE_LIMITS) is heard
+
+
+@pytest.mark.parametrize(
+    ("text", "lang", "logprob"),
+    [
+        ("嗯。", "zh", -0.10),  # tiếng lợn kêu, tiếng ngáy
+        ("是。", "zh", -0.28),  # tiếng hắt hơi
+        ("야.", "ko", -0.49),  # tiếng bò kêu
+        ("う。", "ja", -0.35),
+        ("2.", "en", -0.02),
+        (".", "ko", -0.10),
+    ],
+)
+def test_one_letter_noise_guesses_are_dropped(text, lang, logprob):
+    assert clean_transcript(Transcript(text, lang, 0.0, logprob, 1.2), SENSEVOICE_LIMITS) is None
+
+
+def test_a_very_short_sound_is_only_trusted_when_the_words_are_sure():
+    def kept(text, logprob, limits=SENSEVOICE_LIMITS):
+        return clean_transcript(Transcript(text, None, 0.0, logprob, 0.6), limits, True) is not None
+
+    assert kept("Stop.", -0.05) and kept("はい。", -0.03) and kept("응.", -0.28)
+    assert not kept("Yeah.", -0.03)  # tiếng gõ cũng ra "Yeah." chắc như vậy
+    assert not kept("うん。", -0.05) and not kept("嗯嗯。", -0.03)
+    assert not kept("是。", -0.04)  # một chữ Hán từ tiếng quá ngắn thì không phân biệt được
+    assert not kept("Look at that.", -0.39)
+    assert not kept("Stop.", -0.05, WHISPER_LIMITS)  # thang điểm khác, chưa đo

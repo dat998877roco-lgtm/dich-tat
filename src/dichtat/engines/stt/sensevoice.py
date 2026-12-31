@@ -28,7 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
-from dichtat.engines.stt.base import FilterLimits, SttError, Transcript
+from dichtat.engines.stt.base import FilterLimits, SttError, Transcript, normalize
+from dichtat.engines.stt.short_reply import is_sure_reply
 from dichtat.engines.stt.tinyasr import KoreanReader
 
 log = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ SENSEVOICE_LIMITS = FilterLimits(
     suspect_no_speech=0.3,
     suspect_logprob=-0.35,
     min_letters=2,
+    sure_replies=True,
 )
 
 _N_FFT, _WIN, _HOP, _MELS = 512, 400, 160, 80
@@ -307,6 +309,8 @@ class SenseVoiceEngine:
         Độ dài lệch hẳn nhau là một bên nghe hụt hay bịa thêm: giữ câu SenseVoice."""
         if heard.language != "ko" or heard.avg_logprob < SENSEVOICE_LIMITS.drop_below:
             return heard
+        if is_sure_reply(heard.text, heard.avg_logprob) and len(normalize(heard.text)) == 1:
+            return heard  # "네.", "왜?" đã nghe chắc
         text = self._korean.read(np.asarray(audio, np.float32).reshape(-1))
         old, new = (sum(ch.isalnum() for ch in t) for t in (heard.text, text or ""))
         if not text or not old / 2 <= new <= max(2 * old, old + 8):

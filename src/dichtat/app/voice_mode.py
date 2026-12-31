@@ -194,8 +194,9 @@ class VoiceTranslator(QObject):
         # Câu âm thanh chờ nhận giọng: (lúc cắt xong, âm thanh, số giây lặng sau câu trước). Không
         # dùng queue.Queue vì cần lấy nhiều câu một lượt và xem tổng độ dài trước khi lấy.
         self._max_pending_audio = max(1, max_pending_audio)
-        self._audio: deque[tuple[float, np.ndarray, float | None]] = deque()
+        self._audio: deque[tuple[float, np.ndarray, float | None, bool]] = deque()
         self._batch_gaps: list[float | None] = []  # của lượt _next_batch vừa trả
+        self._batch_shorts: list[bool] = []  # tiếng rất ngắn, chỉ tin khi máy nghe chắc
         self._last_line: VoiceLine | None = None  # câu vừa nghe, để nối mẩu kế tiếp vào
         self._audio_cv = threading.Condition()
         self._last_drop_log = 0.0
@@ -417,8 +418,9 @@ class VoiceTranslator(QObject):
                     last_audio = now
                 done = segmenter.feed(audio)
                 gaps = getattr(segmenter, "gaps", None) or [None] * len(done)
-                for utt, quiet in zip(done, gaps, strict=True):
-                    self._push_audio(utt, quiet)
+                shorts = getattr(segmenter, "shorts", None) or [False] * len(done)
+                for utt, quiet, short in zip(done, gaps, shorts, strict=True):
+                    self._push_audio(utt, quiet, short)
                 self._offer_live(segmenter)
                 if reopen is None or getattr(segmenter, "active", False):
                     continue
@@ -503,11 +505,11 @@ class VoiceTranslator(QObject):
             self._live_shown = False
             self.line_live.emit("", "")
 
-    def _push_audio(self, utt: np.ndarray, gap: float | None = None) -> None:
+    def _push_audio(self, utt: np.ndarray, gap: float | None = None, short: bool = False) -> None:
         self.stats["utterances"] += 1
         dropped = 0
         with self._audio_cv:
-            self._audio.append((time.monotonic(), utt, gap))
+            self._audio.append((time.monotonic(), utt, gap, short))
             self._utterance += 1  # từ đây phần nghe thử của câu này thành cũ
             self._live_audio = self._live_draft = None
             self._live_at = 0.0
@@ -523,8 +525,8 @@ class VoiceTranslator(QObject):
         """Bỏ câu chờ lâu nhất (đang giữ _audio_cv). Câu sau nó không còn nối vào đâu."""
         self._audio.popleft()
         if self._audio:
-            at, utt, _ = self._audio[0]
-            self._audio[0] = (at, utt, None)
+            at, utt, _, short = self._audio[0]
+            self._audio[0] = (at, utt, None, short)
 
     def _note_dropped(self, n: int) -> None:
         self.stats["dropped_audio"] += n
@@ -551,16 +553,17 @@ class VoiceTranslator(QObject):
                 self._drop_oldest()
                 old += 1
             batch: list[np.ndarray] = []
-            self._batch_gaps = []
+            self._batch_gaps, self._batch_shorts = [], []
             total = 0.0
             while self._audio:
                 size = self._audio[0][1].size / SAMPLE_RATE
                 extra = size + (BATCH_GAP_S if batch else 0.0)
                 if batch and total + extra > max_s:
                     break
-                _, utt, gap = self._audio.popleft()
+                _, utt, gap, short = self._audio.popleft()
                 batch.append(utt)
                 self._batch_gaps.append(gap)
+                self._batch_shorts.append(short)
                 total += extra
         if old:
             self._note_dropped(old)
@@ -582,6 +585,7 @@ class VoiceTranslator(QObject):
             return
         self.state_changed.emit("listening")
         errors = 0
+        skipped: float | None = None  # số giây từ câu trước tới hết tiếng động ngắn vừa bỏ
         max_s = (
             float(getattr(engine, "max_batch_s", 0.0))
             if hasattr(engine, "transcribe_many")
@@ -595,6 +599,14 @@ class VoiceTranslator(QObject):
                 self._hear_live(engine, limits)
                 continue
             gaps = self._batch_gaps
+            shorts = self._batch_shorts
+            if any(shorts) and not getattr(limits, "sure_replies", False):
+                # Bộ nhận giọng này không đủ chắc để tin một tiếng rất ngắn: coi là tiếng động.
+                kept = [i for i, short in enumerate(shorts) if not short]
+                if not kept:
+                    continue
+                batch, gaps = [batch[i] for i in kept], [gaps[i] for i in kept]
+                shorts = [False] * len(kept)
             if self._speaker_id is not None and self._asks_address:
                 parts = [self._speaker_id.split(audio) for audio in batch]
                 batch = [part for split in parts for part in split]
@@ -604,13 +616,14 @@ class VoiceTranslator(QObject):
                     for split, gap in zip(parts, gaps, strict=True)
                     for i in range(len(split))
                 ]
+                shorts = [short for split, short in zip(parts, shorts, strict=True) for _ in split]
             t0 = time.perf_counter()
             try:
                 results = self._spoken.hear(engine, batch)
                 if refine is not None:
                     results = [
-                        (refine(raw, audio), heard_s)
-                        for (raw, heard_s), audio in zip(results, batch, strict=True)
+                        (raw if short else refine(raw, audio), heard_s)
+                        for (raw, heard_s), audio, short in zip(results, batch, shorts, strict=True)
                     ]
                 errors = 0
             except SttError as e:
@@ -631,8 +644,15 @@ class VoiceTranslator(QObject):
                     ms,
                 )
             noted = False
-            for (raw, heard_s), audio, gap in zip(results, batch, gaps, strict=True):
-                tr = clean_transcript(raw, limits)
+            for (raw, heard_s), audio, gap, short in zip(results, batch, gaps, shorts, strict=True):
+                if skipped is not None:  # bỏ một tiếng động ngắn ở giữa: tính cả vào khoảng lặng
+                    gap = None if gap is None or skipped < 0 else gap + skipped
+                    skipped = None
+                tr = clean_transcript(raw, limits, short)
+                if tr is None and short:
+                    skipped = -1.0 if gap is None else gap + audio.size / SAMPLE_RATE
+                    log.debug("Bỏ tiếng động ngắn: %r (logprob %.2f)", raw.text, raw.avg_logprob)
+                    continue
                 if tr is None:
                     self.stats["filtered"] += 1
                     self._drop_live()

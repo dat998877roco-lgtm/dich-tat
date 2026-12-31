@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 WINDOW = 512  # Silero chấm điểm từng khung 512 mẫu (32 ms ở 16 kHz)
+_SHORT_TAIL = 8  # số khung lặng giữ lại sau tiếng rất ngắn
 
 
 class FrameVad(Protocol):
@@ -124,7 +125,10 @@ class UtteranceSegmenter:
     - Câu dài quá `max_s` thì cắt ép (người nói liền mạch, nhạc có lời...), nhưng cắt ở khung
       nhỏ tiếng nhất trong `cut_window_s` giây cuối để không đứt giữa từ; phần sau chỗ cắt mở
       đầu câu kế tiếp (ý tưởng quietest_cut của bilingual-subtitle-app, MIT, viết lại).
-    - Bỏ câu ngắn hơn `min_speech_ms` (tiếng click, tiếng súng ngắn bị nhận nhầm).
+    - Tiếng ngắn hơn `min_speech_ms` thường là tiếng click, tiếng súng, nhưng cũng có thể là "네.",
+      "はい", "Up!". Từ `short_ms` trở lên thì vẫn trả về, cắt bớt đuôi lặng, và ghi True ở
+      `shorts` để người gọi chỉ tin khi bộ nhận giọng rất chắc. Ngắn hơn nữa, hoặc
+      `short_ms=None`, thì bỏ.
     - Giữ `pad_ms` âm thanh trước khi bắt đầu để không mất âm đầu.
     - `gaps`: với mỗi câu lượt `feed` vừa trả về, số giây lặng giữa nó và câu trước; 0 khi câu
       trước bị cắt ép ngay chỗ đó, None khi là câu đầu.
@@ -142,6 +146,7 @@ class UtteranceSegmenter:
         pad_ms: int = 200,
         on_level: Callable[[float], None] | None = None,
         cut_window_s: float = 1.5,
+        short_ms: int | None = 130,
     ) -> None:
         self._vad = vad or default_vad()
         self._on = threshold
@@ -156,9 +161,13 @@ class UtteranceSegmenter:
         self._max_frames = max(1, round(max_s * 1000 / frame_ms))
         self._cut_frames = max(1, min(self._max_frames - 1, round(cut_window_s * 1000 / frame_ms)))
         self._min_frames = max(1, round(min_speech_ms / frame_ms))
+        self._short_frames = self._min_frames
+        if short_ms is not None:
+            self._short_frames = min(self._min_frames, max(1, round(short_ms / frame_ms)))
         self._pad = deque(maxlen=max(0, round(pad_ms / frame_ms)))
         self._on_level = on_level
         self.gaps: list[float | None] = []
+        self.shorts: list[bool] = []
         self.reset()
 
     def reset(self) -> None:
@@ -192,7 +201,7 @@ class UtteranceSegmenter:
 
     def feed(self, audio: np.ndarray) -> list[np.ndarray]:
         """Đưa thêm âm thanh 16 kHz mono float32; trả về các câu vừa hoàn chỉnh."""
-        self.gaps = []
+        self.gaps, self.shorts = [], []
         if audio.size == 0:
             return []
         self._buf = np.concatenate([self._buf, audio.astype(np.float32).reshape(-1)])
@@ -209,6 +218,8 @@ class UtteranceSegmenter:
     def flush(self) -> np.ndarray | None:
         """Lấy nốt câu đang dở (khi tắt nghe)."""
         done = self._finish() if self._active else None
+        if self.shorts and self.shorts[-1]:
+            done = None  # tiếng quá ngắn lúc tắt nghe: không đáng đợi
         self.reset()
         return done
 
@@ -282,15 +293,20 @@ class UtteranceSegmenter:
 
     def _finish(self) -> np.ndarray | None:
         frames, speech, silence = self._frames, self._speech_frames, self._silence
+        total = len(frames)
         self._frames = []
         self._probs = []
         self._speech_frames = 0
         self._silence = 0
         self._active = False
-        if speech < self._min_frames or not frames:
+        short = speech < self._min_frames
+        if short:
+            frames = frames[: len(frames) - max(0, silence - _SHORT_TAIL)]
+        if speech < self._short_frames or not frames:
             if self._quiet is not None:
-                self._quiet += len(frames)
+                self._quiet += total
             return None
         self.gaps.append(self._gap)
+        self.shorts.append(short)
         self._quiet = silence
         return np.concatenate(frames)
