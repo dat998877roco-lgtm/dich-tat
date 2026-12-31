@@ -28,7 +28,10 @@ hiddenimports += ["rapidocr.inference_engine.base"]
 # Whisper), PyAudioWPatch (thu tiếng loa). Model Whisper không đóng gói: tải khi bật lần đầu.
 datas += collect_data_files("faster_whisper")
 # Bảng chữ phồn thể sang giản thể cho bản nháp tiếng Trung (HachimiMT), đọc cạnh hachimi_mt.py.
-datas += [(str(SRC / "dichtat/engines/translate/phon_gian.txt"), "dichtat/engines/translate")]
+datas += [
+    (str(SRC / "dichtat/engines/translate" / name), "dichtat/engines/translate")
+    for name in ("phon_gian.txt", "idioms_en.txt", "idioms_cjk.txt", "phrases.txt")
+]
 # Mạng nhận chữ có chân hay không chân, đọc cạnh serif.py; tệp NGUON ghi nguồn phông đã luyện.
 datas += [
     (str(SRC / "dichtat/render/serif.onnx"), "dichtat/render"),

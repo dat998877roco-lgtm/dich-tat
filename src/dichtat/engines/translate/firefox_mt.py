@@ -38,8 +38,11 @@ from dichtat.core.chunks import split_sentences
 from dichtat.core.models import Segment, TranslationContext
 from dichtat.engines.translate import game_sense, keep_numbers
 from dichtat.engines.translate.base import TranslationError
+from dichtat.engines.translate.idioms_cjk import plain_source
+from dichtat.engines.translate.idioms_en import plain_english
 from dichtat.engines.translate.keep_names import terms, translate_keeping
 from dichtat.engines.translate.marian_onnx import OnnxMarian, Packed, Weight
+from dichtat.engines.translate.phrases import translate_with_phrases
 
 log = logging.getLogger(__name__)
 
@@ -645,13 +648,18 @@ class FirefoxDraftTranslator:
         return {s.region_id: t for s, t in zip(segments, out, strict=True) if t.strip()}
 
     def _translate(self, texts: Sequence[str]) -> list[str]:
+        return translate_with_phrases(texts, self._source, self._translate_rest)
+
+    def _translate_rest(self, texts: Sequence[str]) -> list[str]:
+        """Dịch bằng model, sau khi câu nói quen đã lấy từ bảng (phrases.py)."""
         pivot = self.load_pivot()
         sources: Sequence[str] | None = None
         if pivot is not None:  # Trung/Nhật/Hàn: sang tiếng Anh trước
             sources = texts
-            texts = pivot.translate([game_sense.clear_source(t, self._source) for t in texts])
+            clear = [plain_source(t, self._source) for t in texts]
+            texts = pivot.translate([game_sense.clear_source(t, self._source) for t in clear])
         texts = [
-            game_sense.clear_english(t, src)
+            plain_english(game_sense.clear_english(t, src))
             for t, src in zip(texts, sources or [""] * len(texts), strict=True)
         ]
         model = self.load()
