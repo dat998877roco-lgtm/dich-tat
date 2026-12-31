@@ -24,7 +24,7 @@ _SHARE = 0.3  # phần chiều dài cạnh phải thấy bậc tối: hai dòng 
 _PARTS = 8  # chia cạnh làm chừng này đoạn
 _PART_SHARE = 0.92  # đoạn thấy trọn: từ chừng này phần có bậc tối
 _DARK = 90.0  # dải nền tối hơn mức này
-_SIDES = 3  # số cạnh phải thấy mép
+_COLOR_JUMP = 12  # màu sáng hơn chừng này thì coi là lẫn cảnh, giữ màu cũ
 # Hai cạnh đối diện nới lệch nhau tối đa chừng này lần chiều cao một dòng. Trên và dưới lệch nhiều
 # hơn vì khung chữ ôm sát nét, có dòng không có chữ thò xuống.
 _UNEVEN_TALL = 0.45
@@ -109,6 +109,9 @@ def keep_steady(before: Plate | None, now: Plate | None) -> Plate | None:
     )
     if any(abs(a - b) > _STEADY for a, b in pairs):
         return now
+    # Màu đo được sáng vọt lên là lẫn cảnh phim: giữ màu cũ, tấm nền không nhấp nháy.
+    if max(now.color) > max(before.color) + _COLOR_JUMP:
+        return before
     return replace(before, color=now.color)
 
 
@@ -138,14 +141,16 @@ def find_plate(frame: np.ndarray, rect: Rect, rows: int) -> Plate | None:
         _pad(down, l, inset),
         _pad(down[::-1], wide - r, inset),
     ]
-    if sum(p is not None for p in pads) < _SIDES:
+    # Dải chạm đáy video, hoặc dòng ngắn hơn khung: chỉ cần thấy một cạnh ngang và một cạnh dọc.
+    if (pads[0] is None and pads[1] is None) or (pads[2] is None and pads[3] is None):
         return None
     top, bottom = _pair(pads[0], pads[1], round(_UNEVEN_TALL * row_h))
     left, right = _pair(pads[2], pads[3], round(_UNEVEN_WIDE * row_h))
     inside = img[max(0, t) : b, max(0, l) : r].reshape(-1, 3)
-    # Phần tối nhất của ô là dải nền, không phải chữ hay khoảng trống cạnh dòng ngắn.
+    # Phần tối nhất của ô là dải nền, không phải chữ hay khoảng trống cạnh dòng ngắn; khung rộng
+    # có thể nửa là cảnh phim nên lấy một phần tư tối nhất.
     level = inside.max(axis=1)
-    base = inside[level <= np.percentile(level, 50)]
+    base = inside[level <= np.percentile(level, 25)]
     colour = np.median(base, axis=0)
     if colour.max() > _DARK:
         return None
