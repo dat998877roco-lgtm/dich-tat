@@ -35,6 +35,25 @@ from dichtat.render.text_style import (
 from dichtat.render.tidy_wrap import even_width, keep_compounds, plain
 
 
+def corner_radius(box: QRectF) -> float:
+    """Bán kính bo góc khung nền: theo cạnh ngắn, tối đa 6 px để khung nhỏ không tròn hẳn."""
+    return max(0.0, min(6.0, min(box.width(), box.height()) * 0.25))
+
+
+def fill_rounded(painter: QPainter, box: QRectF, color: QColor) -> None:
+    """Tô khung nền bo góc, mép khử răng cưa (góc nhọn nhìn thô)."""
+    r = corner_radius(box)
+    if r < 1.0:
+        painter.fillRect(box, color)
+        return
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    painter.drawRoundedRect(box, r, r)
+    painter.restore()
+
+
 class DisplayMode(StrEnum):
     REPLACE = "replace"  # che chữ gốc, vẽ tiếng Việt đúng chỗ
     BILINGUAL = "bilingual"  # giữ chữ gốc, vẽ bản dịch ngay bên dưới
@@ -579,6 +598,6 @@ class OverlayWindow(QWidget):
                 painter.drawImage(QRectF(item.x, item.y, item.w, item.h), image)
                 draw_text(painter, inner, item_flags, text, QColor(*item.fg))
                 continue
-            painter.fillRect(box, bg)
+            fill_rounded(painter, box, bg)
             draw_text(painter, inner, item_flags, text, QColor(*item.fg))
         painter.end()
