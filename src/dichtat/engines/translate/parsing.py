@@ -43,6 +43,28 @@ def _names(data: dict) -> list[tuple[str, str]]:
 _LEAKED = ("```", "<tool_call", "<|", "|>")
 
 
+def parse_numbered(raw: str, count: int) -> Translations:
+    """Đọc câu trả lời gọn {"0": "...", "1": "...", "names": [...]}: số thứ tự -> bản dịch.
+
+    Vẫn đọc được dạng dài {"translations": [...]} phòng khi máy chủ không theo schema."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise TranslationError("Phản hồi JSON không hợp lệ.") from e
+    if not isinstance(data, dict):
+        raise TranslationError("Phản hồi JSON không phải danh sách bản dịch.")
+    if isinstance(data.get("translations"), list):
+        return parse_translations(raw, set(range(count)))
+    out = Translations(names=_names(data))
+    for i in range(count):
+        text = data.get(str(i))
+        if isinstance(text, str) and text.strip() and not any(mark in text for mark in _LEAKED):
+            out[i] = text
+    if not out and not any(str(i) in data for i in range(count)):
+        raise TranslationError("Phản hồi không có bản dịch nào.")
+    return out
+
+
 def parse_translations(raw: str, expected_ids: set[int]) -> Translations:
     """Đọc JSON trả về, bỏ id lạ và bản dịch rỗng."""
     try:

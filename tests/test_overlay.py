@@ -303,7 +303,7 @@ def test_layout_uses_text_box_inside_round_bubble(qapp):
 
 
 @pytest.mark.parametrize("align", ["left", "center", "right", None])
-def test_translation_follows_source_alignment(qapp, align):
+def test_translation_follows_source_alignment(qapp, sans, align):
     """Câu dịch hai dòng và nhãn ngắn hơn khung đều sát mép (hoặc tâm) mà chữ gốc thẳng theo."""
     from PySide6.QtGui import QFont, QImage
 
@@ -314,7 +314,7 @@ def test_translation_follows_source_alignment(qapp, align):
     )
     label = OverlayItem(50, 120, 300, 30, "Chơi", (0, 0, 0), align=align)
     win = OverlayWindow()
-    win.base_font = QFont("DejaVu Sans")
+    win.base_font = QFont(sans)
     win.max_font_px = 20
     win.resize(400, 200)
     win.set_items([para, label])
@@ -373,14 +373,14 @@ def test_menu_labels_with_same_source_size_ignore_uneven_ocr_boxes(qapp):
     assert sizes[0] > 1.5 * sizes[1]
 
 
-def test_source_ink_reads_font_size_from_ink(qapp):
+def test_source_ink_reads_font_size_from_ink(qapp, sans):
     """Cùng cỡ chữ thì ra cùng số, dù chữ có đuôi, chữ thường hay khung OCR rộng hẹp khác nhau."""
     from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 
     from dichtat.core.models import Rect
     from dichtat.render.style import source_ink
 
-    font = QFont("DejaVu Sans")
+    font = QFont(sans)
     font.setPixelSize(40)
     found = []
     for i, text in enumerate(["Guild", "Multiplayer", "menu", "PLAY", "easy"]):

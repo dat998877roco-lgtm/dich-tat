@@ -20,6 +20,16 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture(scope="session")
+def sans(qapp) -> str:  # noqa: ANN001
+    """Phông không chân có thật trên máy đang chạy. Windows không có DejaVu Sans, mà Qt offscreen
+    thì thay bằng phông bất kỳ (Tahoma, Agency FB) nên số đo cỡ chữ, độ đậm lệch."""
+    from PySide6.QtGui import QFontDatabase
+
+    found = set(QFontDatabase.families())
+    return next((f for f in ("DejaVu Sans", "Arial", "Segoe UI") if f in found), "")
+
+
 @pytest.fixture(autouse=True)
 def _isolated_data_dir(tmp_path_factory, monkeypatch):
     """Test không bao giờ đọc/ghi thư mục dữ liệu thật (key, lịch sử, hồ sơ game của người dùng)."""
