@@ -494,7 +494,7 @@ def test_caption_box_keeps_the_translation_shown_just_before_it_was_recognised()
 
 
 def test_fast_translator_is_warmed_up_before_the_first_line():
-    from dichtat.app.window_mode import _warm_up
+    from dichtat.app.window_mode import warm_up
     from dichtat.context.profiles import default_profile
 
     class Drafter(_Counting):
@@ -506,16 +506,16 @@ def test_fast_translator_is_warmed_up_before_the_first_line():
     ctx = default_profile().context("ja")
     ready, missing = Drafter(), Drafter()
     missing.have = False
-    _warm_up(ready, ctx, "ja")
-    _warm_up(missing, ctx, "ja")
-    _warm_up(_Counting(), ctx, "ja")  # bộ dịch không có model tải về
+    warm_up(ready, ctx, "ja")
+    warm_up(missing, ctx, "ja")
+    warm_up(_Counting(), ctx, "ja")  # bộ dịch không có model tải về
     assert len(ready.sent) == 1 and missing.sent == []
 
     class Broken(Drafter):
         def translate(self, segments, ctx):  # noqa: ANN001, ANN201, ARG002
             raise RuntimeError("hỏng")
 
-    _warm_up(Broken(), ctx, "en")  # không làm hỏng luồng nháp
+    warm_up(Broken(), ctx, "en")  # không làm hỏng luồng nháp
 
 
 def test_caption_read_with_lost_first_letters_is_found_after_one_growth():

@@ -252,6 +252,10 @@ class FallbackDraftTranslator:
     def model_id(self) -> str:
         return self._active.model_id
 
+    def is_downloaded(self) -> bool:
+        ready = getattr(self._active, "is_downloaded", None)
+        return ready is not None and ready()
+
     def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
         try:
             return self._active.translate(segments, ctx)

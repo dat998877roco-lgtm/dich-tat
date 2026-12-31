@@ -68,6 +68,7 @@ from dichtat.app.window_mode import (
     RegionTargetApi,
     WindowApi,
     WindowScanner,
+    warm_up,
 )
 from dichtat.config import data_dir
 from dichtat.context.profiles import (
@@ -167,6 +168,8 @@ def current_screen_maps(app: QApplication) -> list[ScreenMap]:
 
 # Chữ Nhật, Trung, Hàn đọc bằng RapidOCR (chạy trên máy, không cần cài gói ngôn ngữ
 # Windows bằng quyền admin, đọc chữ CJK tốt). Tiếng Anh và các tiếng khác dùng Windows OCR.
+# Mở app xong chừng này mới nạp sẵn bộ dịch nháp, để cửa sổ hiện ra trước.
+DRAFT_PRELOAD_MS = 1500
 CJK_LANGS = ("ja", "zh", "zh-tw", "ko")
 
 
@@ -403,6 +406,8 @@ class SnipController(QObject):
             speaker_id=SpeakerId(),
             draft_factory=lambda lang: self._load_draft(lang, spoken=True),
         )
+        if draft_factory is None:
+            QTimer.singleShot(DRAFT_PRELOAD_MS, self._preload_draft)
         self.voice.line_drafted.connect(self._on_voice_drafted)
         self.voice.line_heard.connect(self._on_voice_heard)
         self.voice.line_live.connect(self._on_voice_live)
@@ -975,6 +980,30 @@ class SnipController(QObject):
         if not wanted or s.translator == "mock":
             return None
         return self._load_draft(lang)
+
+    def _preload_draft(self) -> None:
+        """Nạp sẵn bộ dịch nháp của tiếng đang chọn ở luồng riêng, một lúc sau khi mở app.
+
+        Nạp lúc bật quét thì trùng với lần đọc màn hình đầu và lượt gọi Ollama đầu: laptop 31/12,
+        mở YouTube, lần quét thứ hai mất 5,2 s. Chưa tải model thì thôi, lúc cần mới tải."""
+        s = self.settings
+        if not (s.fast_draft or s.game_draft) or s.translator == "mock":
+            return
+        lang = "en" if s.ocr_lang == AUTO else s.ocr_lang
+
+        def load() -> None:
+            t0 = time.perf_counter()
+            try:
+                drafter = self._load_draft(lang)
+                if drafter is None or not warm_up(drafter, TranslationContext(), lang):
+                    return
+            except Exception:  # noqa: BLE001 - lúc quét sẽ nạp lại và báo lỗi
+                log.warning("Chưa nạp sẵn được bộ dịch nháp", exc_info=True)
+                return
+            ms = (time.perf_counter() - t0) * 1000
+            log.info("Đã nạp sẵn bộ dịch nháp %s trong %.0f ms", drafter.model_id, ms)
+
+        threading.Thread(target=load, name="preload-draft", daemon=True).start()
 
     def _load_draft(self, lang: str, spoken: bool = False) -> Translator | None:
         """Bộ dịch nháp của một tiếng, dùng chung cho quét màn hình và phụ đề giọng nói. None khi

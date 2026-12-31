@@ -106,6 +106,9 @@ def test_fallback_draft_switches_for_good_when_the_main_model_fails():
     assert draft.translate(seg, TranslationContext()) == {7: "[vi] 你好"}
     assert draft.translate(seg, TranslationContext()) == {7: "[vi] 你好"}
     assert draft.model_id == "du-phong" and len(made) == 1 and made[0].calls == 2
+    assert not draft.is_downloaded()  # bộ dịch không có model tải về
+    draft._active.is_downloaded = lambda: True
+    assert draft.is_downloaded()
     alone = FallbackDraftTranslator(_Broken(), None)
     with pytest.raises(TranslationError):
         alone.translate(seg, TranslationContext())

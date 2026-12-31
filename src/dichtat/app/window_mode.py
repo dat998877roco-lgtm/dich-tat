@@ -147,18 +147,20 @@ _WARM_UP = {
 }
 
 
-def _warm_up(drafter: Translator, ctx: TranslationContext, lang: str) -> None:
+def warm_up(drafter: Translator, ctx: TranslationContext, lang: str) -> bool:
     """Nạp model và các bảng từ ngay khi bật quét, trong lúc màn hình còn đang được đọc lần đầu.
     Lượt nháp đầu tốn thêm chừng ấy: laptop 31/12 mất 4,8 s, phụ đề đang chạy mất mấy từ. Chưa tải
-    model thì thôi, lượt nháp thật sẽ tải."""
+    model thì thôi, lượt nháp thật sẽ tải. True khi đã chạy thử xong."""
     ready = getattr(drafter, "is_downloaded", None)
     text = _WARM_UP.get(lang.split("-")[0].lower())
     if text is None or ready is None or not ready():
-        return
+        return False
     try:
         drafter.translate([Segment(0, 0, text)], ctx)
+        return True
     except Exception:  # noqa: BLE001 - lượt nháp thật sẽ báo lỗi
         log.warning("Không chạy thử được bộ dịch nhanh", exc_info=True)
+        return False
 
 
 def take_batch(segments: list[Segment], max_segments: int, max_chars: int) -> list[Segment]:
@@ -1724,7 +1726,7 @@ class WindowScanner(QObject):
         if drafter is None:
             return
         service = TranslationService(drafter, self._db_factory(), batch_size=DRAFT_GROUP)
-        _warm_up(drafter, ctx, lang)
+        warm_up(drafter, ctx, lang)
         busy = False
         while not stop.wait(0.0 if busy else DRAFT_POLL_S):
             job = self.draft_pick()

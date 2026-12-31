@@ -742,3 +742,41 @@ def test_draft_translator_per_source_language_with_a_real_translator(qapp):
         assert c._draft_translator("en") is None  # bài thử, chạy mẫu: không tải model
     finally:
         c.stop()
+
+
+@pytest.mark.parametrize(
+    ("change", "loaded"),
+    [
+        ({}, ["en"]),
+        ({"ocr_lang": "ko"}, ["ko"]),
+        ({"ocr_lang": "auto"}, ["en"]),
+        ({"fast_draft": False}, []),
+        ({"fast_draft": False, "game_draft": True}, ["en"]),
+        ({"translator": "mock"}, []),
+    ],
+)
+def test_draft_model_is_loaded_soon_after_start(change, loaded):
+    from types import SimpleNamespace
+
+    from dichtat.app.snip_app import SnipController
+
+    asked, warmed = [], threading.Event()
+
+    class Drafter:
+        model_id = "nhap"
+
+        def is_downloaded(self):
+            return True
+
+        def translate(self, segments, ctx):  # noqa: ARG002
+            warmed.set()
+            return {}
+
+    def load(lang):
+        asked.append(lang)
+        return Drafter()
+
+    settings = Settings(**{"translator": "ollama", "fast_draft": True, "ocr_lang": "en", **change})
+    SnipController._preload_draft(SimpleNamespace(settings=settings, _load_draft=load))
+    assert warmed.wait(2.0 if loaded else 0.1) == bool(loaded)
+    assert asked == loaded
