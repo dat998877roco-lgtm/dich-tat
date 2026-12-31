@@ -22,6 +22,7 @@ _BIG_READ = 0.95  # dấu OCR đã đọc thành ký tự khác: khung dòng ôm
 _SQUARE = 0.93  # hình lấp kín khung từ mức này là ô vuông
 _SOLID = 0.7  # hình tròn lấp 0,785 khung của nó
 _KEPT = frozenset("•●○◦■□▪")  # model làm rơi thì gắn lại
+_SOLID_MARKS = ("●", "■", "•", "▪")
 _MISREAD = tuple("'\u2018\u2019`\u00b4\"\u201c\u201d\u00b0")  # OCR đọc dấu ● thành
 _MARKS = frozenset("•●○◦■□▪▶►◆◇★☆※☑・·*-–—－")
 
@@ -97,6 +98,11 @@ def mark_bullets(lines: Sequence[OcrLine], frame: np.ndarray) -> list[OcrLine]:
                 line = replace(line, text=f"{found[1]} {text}", rect=r.union(found[0]))
         out.append(line)
     return out
+
+
+def has_mark(text: str) -> bool:
+    """Chữ có dấu đầu mục vẽ thành hình đặc trên màn hình."""
+    return any(sign in text for sign in _SOLID_MARKS)
 
 
 def keep_mark(source: str, translated: str) -> str:

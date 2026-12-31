@@ -26,6 +26,8 @@ _MIN_STEP = 24  # nét phải lệch chung quanh ít nhất chừng này
 _TAIL = 10  # viền, bóng còn lệch từ chừng này thì vẫn thuộc về chữ
 _CONTEXT = 6  # xem thêm chừng này điểm ảnh quanh ô để vá sát mép
 _ICON_EDGE = 0.15  # viền tối, bóng mờ quanh hình phím, tính theo chiều cao hình
+_MARK_ROOM = 6  # nhìn thêm chừng này điểm ảnh bên trái khung để thấy trọn dấu đầu mục
+_BIG_MARK = 1.15  # dấu đầu mục to nhất so với chiều cao dòng
 # Còn ít hơn chừng này phần ô không dính nét thì vá cũng chỉ là đoán: dựng từ bốn cạnh tốt hơn.
 _MIN_KEPT = 0.12
 # Quầng sáng mềm quanh chữ không lần hết được. Nhận ra nó khi nền giữa các nét lệch nền ngoài ô từ
@@ -58,7 +60,7 @@ def ink_mask(img: np.ndarray, row_h: float, box: tuple[slice, slice]) -> np.ndar
 
 def _blobs(img: np.ndarray, row_h: float) -> np.ndarray:
     """Các hình đặc (dấu ●, ■) nhỏ hơn dòng chữ, cả mép mờ."""
-    size = 2 * max(1, round(0.9 * row_h / 2)) + 1
+    size = 2 * max(1, round(1.2 * row_h / 2)) + 1
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)  # nhanh gấp ba so với xét từng kênh màu
     padded = cv2.copyMakeBorder(gray, size, size, size, size, cv2.BORDER_REPLICATE)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (size, size))
@@ -69,7 +71,7 @@ def _blobs(img: np.ndarray, row_h: float) -> np.ndarray:
         for i in range(1, count):
             w, h, area = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT], stats[i, 4]
             round_ = abs(int(w) - int(h)) <= max(1.5, 0.25 * max(w, h)) and area >= 0.65 * w * h
-            if round_ and 0.2 * row_h <= max(w, h) <= row_h:
+            if round_ and 0.2 * row_h <= max(w, h) <= _BIG_MARK * row_h:
                 out |= (marks == i).astype(np.uint8)
     return cv2.dilate(out, _RIM)[size:-size, size:-size].astype(bool)
 
@@ -116,12 +118,14 @@ def erased_patch(
     inflate: int = 3,
     avoid: Sequence[Rect] = (),
     icons: Sequence[Rect] = (),
+    marked: bool = False,
 ) -> np.ndarray | None:
     """Ảnh nền RGB (h, w, 3) uint8 cho `rect` nới `inflate` px với nét chữ đã xoá; None khi không
     làm được (chữ dọc, chữ quá nhỏ, nét phủ gần kín ô).
 
     rows: số hàng chữ trong khung. avoid: khung các đoạn chữ khác, không lấy màu từ đó.
-    icons: khung các hình nằm giữa câu, xoá cả hình."""
+    icons: khung các hình nằm giữa câu, xoá cả hình.
+    marked: chữ trong khung có dấu đầu mục ●, ■, xoá cả dấu."""
     h, w = frame.shape[:2]
     x0, y0 = max(0, rect.x - inflate), max(0, rect.y - inflate)
     x1, y1 = min(w, rect.right + inflate), min(h, rect.bottom + inflate)
@@ -140,9 +144,15 @@ def erased_patch(
     row_h = rect.h / rows if rows == 1 else 0.8 * rect.h / rows
     holes = np.zeros(img.shape[:2], bool)
     holes[spot] = ink_mask(img, row_h, box)[spot]
-    # Dấu chấm đầu mục to hơn một nét nên không lọt vào mặt nạ trên: tìm riêng ở lề trái.
-    side = box[0], slice(box[1].start, min(box[1].stop, box[1].start + round(1.2 * row_h)))
-    holes[side] |= _blobs(img[side], row_h)
+    if marked:
+        # Dấu to hơn một nét nên không lọt vào mặt nạ trên: tìm riêng ở lề trái. Dấu hay nằm sát mép
+        # khung (khung nới ra ôm lấy nó), nên phải nhìn rộng hơn khung thì mới thấy trọn hình.
+        left = box[1].start
+        side = (
+            slice(0, img.shape[0]),
+            slice(max(0, left - _MARK_ROOM), min(box[1].stop, left + round(1.6 * row_h))),
+        )
+        holes[side] |= _blobs(img[side], row_h)
     holes |= avoid_mask(img.shape[:2], ax, ay, avoid)
     for icon in icons:
         more = max(1, round(_ICON_EDGE * icon.h))

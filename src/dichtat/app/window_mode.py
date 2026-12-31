@@ -35,6 +35,7 @@ from dichtat.context.recent import RecentPairs, is_sentence
 from dichtat.context.short_answer import Exchange, is_short_reply
 from dichtat.context.window_topic import TopicWatcher
 from dichtat.core.alignment import CENTER, column_aligns
+from dichtat.core.bullets import has_mark
 from dichtat.core.chunks import CHUNK_CHARS, LONG_TEXT_CHARS, split_chunks
 from dichtat.core.comic import BoxReader
 from dichtat.core.models import (
@@ -1007,7 +1008,9 @@ class WindowScanner(QObject):
                     places = [
                         i.place.offset(r.rect.x - origin.x, r.rect.y - origin.y) for i in r.icons
                     ]
-                    patch = erased_patch(look, local, r.rows, pad, others, places)
+                    patch = erased_patch(
+                        look, local, r.rows, pad, others, places, has_mark(r.source_text)
+                    )
                     if patch is None:
                         patch = background_patch(look, local, inflate=pad, avoid=others)
                 under = patch if fill is None else None

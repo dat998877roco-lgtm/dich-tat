@@ -46,6 +46,7 @@ from dichtat.engines.translate.keep_names import STAND_INS, terms, translate_kee
 from dichtat.engines.translate.letter_case import calm, shout_back
 from dichtat.engines.translate.marian_onnx import OnnxMarian, Packed, Weight
 from dichtat.engines.translate.phrases import translate_with_phrases
+from dichtat.engines.translate.pivot_calls import clear_calls, plain_calls
 
 log = logging.getLogger(__name__)
 
@@ -758,7 +759,7 @@ class FirefoxDraftTranslator:
             clear = [plain_source(western_years(t, self._source), self._source) for t in texts]
             english = pivot.translate([game_sense.clear_source(t, self._source) for t in clear])
             texts = [
-                drop_notes(source, plain_years(text, source))
+                clear_calls(source, drop_notes(source, plain_years(text, source)), self._source)
                 for text, source in zip(english, clear, strict=True)
             ]
         texts = [
@@ -774,4 +775,7 @@ class FirefoxDraftTranslator:
             keep, model.translate([texts[i] for i in keep]) if keep else [], strict=True
         ):
             out[i] = drop_notes(texts[i], text)
-        return game_sense.fix_all(texts, out, sources)
+        out = game_sense.fix_all(texts, out, sources)
+        if sources is not None:
+            out = [plain_calls(s, t, self._source) for s, t in zip(sources, out, strict=True)]
+        return out

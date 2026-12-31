@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from dichtat.core.bullets import keep_mark, mark_bullets
+from dichtat.core.bullets import has_mark, keep_mark, mark_bullets
 from dichtat.core.models import OcrLine, Rect
 from dichtat.render.erase import erased_patch
 
@@ -56,7 +56,7 @@ def test_line_without_a_neighbour_is_left_alone():
 
 def test_bullet_is_erased_under_the_translation():
     box = FIRST.union(SECOND)
-    patch = erased_patch(_frame(), box, 2, 3)
+    patch = erased_patch(_frame(), box, 2, 3, marked=True)
     assert np.abs(patch.astype(int) - BG[::-1]).sum(axis=2).max() < 60
 
 
@@ -96,3 +96,29 @@ def test_big_bullet_in_a_tight_row_is_still_found():
         cv2.rectangle(frame, (x, 22), (x + 2, 37), FG, -1)
     line = OcrLine("'Destroy all Attack Position", Rect(51, 20, 447, 20))
     assert mark_bullets([line], frame)[0].text == "● Destroy all Attack Position"
+
+
+@pytest.mark.parametrize("size", [8, 12, 15, 18])
+@pytest.mark.parametrize("square", [False, True])
+def test_bullet_at_the_very_edge_of_the_box_is_erased(size, square):
+    # Laptop 31/12, mô tả lá bài: vùng 2 hàng cao 44 px, chấm rộng 18 px sát mép trái khung.
+    img = np.full((90, 400, 3), BG, np.uint8)
+    for x, y in ((44, 14), (20, 38)):
+        for left in range(x, 330, 14):
+            cv2.rectangle(img, (left, y + 3), (left + 2, y + 17), FG, -1)
+    a, b = (20, 24 - size // 2), (20 + size - 1, 24 - size // 2 + size - 1)
+    if square:
+        cv2.rectangle(img, a, b, FG, -1)
+    else:
+        cv2.circle(img, (20 + size // 2, 24), size // 2, FG, -1, cv2.LINE_AA)
+    patch = erased_patch(img, Rect(20, 14, 320, 44), 2, 3, marked=True)
+    assert np.abs(patch.astype(int) - BG[::-1]).sum(axis=2).max() < 60
+
+
+def test_text_without_a_bullet_is_erased_as_before():
+    img = _frame("")
+    box = FIRST.union(SECOND)
+    plain, marked = (erased_patch(img, box, 2, 3, marked=on) for on in (False, True))
+    assert np.abs(plain.astype(int) - marked.astype(int)).max() < 12
+    assert not has_mark("Destroy all monsters - 1 card")
+    assert has_mark("Draw 1 card.\n● Destroy all monsters")

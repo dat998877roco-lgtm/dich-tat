@@ -34,6 +34,9 @@ _GRANDPA, _GRANDMA = ("ông", "cháu"), ("bà", "cháu")
 _BROTHER, _SISTER = ("anh", "em"), ("chị", "em")
 _UNCLE, _AUNT = ("chú", "cháu"), ("cô", "cháu")
 _MASTER, _SENIOR, _BOSS = ("sư phụ", "con"), ("tiền bối", "em"), ("sếp", "em")
+# Bề trên gọi bề dưới. Không biết là bố hay mẹ nói nên tự xưng "ta"; với em thì giữ từ đang có.
+_CHILD, _YOUNGER = ("con", "ta"), ("em", "")
+_BELOW = ("con", "em", "đệ", "muội")
 
 _TITLES: dict[str, dict[str, tuple[str, str]]] = {
     "en": {
@@ -43,6 +46,10 @@ _TITLES: dict[str, dict[str, tuple[str, str]]] = {
         r"grandma|granny|grandmother": _GRANDMA,
         r"uncle": _UNCLE,
         r"aunt|auntie|aunty": _AUNT,
+        r"son|my son|my child": _CHILD,
+        r"big brother": _BROTHER,
+        r"big sister|big sis": _SISTER,
+        r"little brother|little sister|little bro|little sis": _YOUNGER,
     },
     "ja": {
         r"お?父(?:さん|ちゃん|様|上)|親父|パパ": _DAD,
@@ -56,6 +63,8 @@ _TITLES: dict[str, dict[str, tuple[str, str]]] = {
         r"お?師匠(?:様|さま)?": _MASTER,
         r"先輩": _SENIOR,
         r"部長|課長": _BOSS,
+        r"息子よ|娘よ|我が子よ": _CHILD,
+        r"弟よ|妹よ": _YOUNGER,
     },
     "ko": {
         r"아빠|아버지|아버님": _DAD,
@@ -70,6 +79,8 @@ _TITLES: dict[str, dict[str, tuple[str, str]]] = {
         r"스승님|사부님|사부": _MASTER,
         r"선배님|선배": _SENIOR,
         r"부장님|팀장님|과장님|대리님": _BOSS,
+        r"아들아|아들|딸아|딸|얘야|애야|아가": _CHILD,
+        r"동생아": _YOUNGER,
     },
     "zh": {
         r"爸爸|老爸|爸|父亲|父親|爹爹|爹": _DAD,
@@ -87,6 +98,13 @@ _TITLES: dict[str, dict[str, tuple[str, str]]] = {
         r"老公": ("anh", "em"),
         r"老婆": ("em", "anh"),
         r"经理|經理": _BOSS,
+        r"儿子|兒子|女儿|女兒|闺女|閨女|孩子|乖孩子|傻孩子|徒儿|徒兒": _CHILD,
+        r"弟弟|妹妹|小弟|小妹": _YOUNGER,
+        r"师弟|師弟|小师弟|小師弟": ("đệ", ""),
+        r"师妹|師妹|小师妹|小師妹": ("muội", ""),
+        r"姑姑": _AUNT,
+        r"伯伯|伯父": ("bác", "cháu"),
+        r"小姐|姑娘": ("cô", ""),
     },
 }
 
@@ -244,6 +262,8 @@ def fix_called(source: str, text: str) -> str:
         wrong.append(CAU)
     if _lang(source) != "en":  # "you" tiếng Anh còn là "người ta nói chung"
         wrong += [BAN, NGAI]
+    elif call.you in _BELOW:
+        wrong.append(BAN)
     for pattern in wrong:
         text = pattern.sub(_put(you), text)
     return before + text
@@ -269,7 +289,7 @@ def as_child(source: str) -> str | None:
     """Câu gốc Nhật, Hàn với tiếng gọi đổi thành tiếng gọi bố; None khi không cần đổi."""
     lang = _lang(source)
     call = find_call(source) if lang in _FATHER else None
-    if call is None or call.you in ("bố", "mẹ", "ông", "bà"):  # model tự dịch đúng
+    if call is None or call.you in ("bố", "mẹ", "ông", "bà", *_BELOW):  # model tự dịch đúng
         return None
     if any(re.search(words, source) for words, pair in _TITLES[lang].items() if pair is _DAD):
         return None

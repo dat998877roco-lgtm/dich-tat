@@ -22,6 +22,7 @@ from dichtat.context.normalize import strip_footnotes
 from dichtat.context.profiles import DEFAULT_GLOSSARY, DEFAULT_GLOSSARY_VERSION
 from dichtat.context.recent import RecentPairs
 from dichtat.core.alignment import column_aligns, lines_align, row_count
+from dichtat.core.bullets import has_mark
 from dichtat.core.grouping import group_lines
 from dichtat.core.models import OcrLine, Rect, Segment, Tilt, TranslationContext
 from dichtat.core.service import TranslationService
@@ -85,7 +86,9 @@ def lines_to_result(
                 look, rect = turned
                 others = []  # khung của đoạn khác không còn đúng chỗ trên ảnh đã xoay
             bg = border_color(look, rect)
-            patch = erased_patch(look, rect, row_count(b.lines), avoid=others)
+            patch = erased_patch(
+                look, rect, row_count(b.lines), avoid=others, marked=has_mark(b.text)
+            )
             if patch is None:
                 patch = background_patch(look, rect, avoid=others)
             patches.append(patch)
