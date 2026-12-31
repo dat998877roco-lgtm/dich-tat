@@ -31,6 +31,7 @@ from dichtat.context.address import (
 from dichtat.context.prompt import OUTPUT_SCHEMA, build_system_prompt, build_user_message
 from dichtat.core.models import Address, Segment, TranslationContext
 from dichtat.engines.translate.base import TranslationError, Translator
+from dichtat.engines.translate.idioms_cjk import plain_source
 from dichtat.engines.translate.keep_names import terms
 from dichtat.engines.translate.keep_numbers import convert
 from dichtat.engines.translate.parsing import parse_translations
@@ -135,7 +136,12 @@ class OllamaTranslator:
         if not segments:
             return {}
         names = terms(ctx.glossary, ctx.known_names)
-        segments = [replace(s, text=convert(s.text, names)) for s in segments]
+        # Model nhỏ dịch thành ngữ Nhật, Hàn theo mặt chữ ("足を引っ張るな" ra "Đừng kéo chân").
+        lang = ctx.source_lang or ""
+        segments = [
+            replace(s, text=plain_source(convert(s.text, names), lang, draft=False))
+            for s in segments
+        ]
         system = build_system_prompt(ctx) + (
             "\n\nChỉ trả về JSON đúng schema: "
             + json.dumps(OUTPUT_SCHEMA, ensure_ascii=False, separators=(",", ":"))

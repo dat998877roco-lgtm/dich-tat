@@ -106,6 +106,16 @@ def test_large_numbers_are_written_out_before_asking(ollama):
     assert segments[0].text == "共达6.37亿美元"
 
 
+def test_idioms_are_put_plainly_before_asking(ollama):
+    ollama.reply = (200, chat_reply([{"id": 0, "text": "Đừng cản trở."}]), 0)
+    tr = OllamaTranslator(model="m", base_url=ollama.url)
+    segments = [Segment(0, 1, "足を引っ張るな。")]
+    tr.translate(segments, TranslationContext(source_lang="ja", target_lang="vi"))
+    asked = ollama.requests[0][1]["messages"][1]["content"]
+    assert "邪魔をするな。" in asked and "足を" not in asked
+    assert segments[0].text == "足を引っ張るな。"
+
+
 def test_model_missing_and_server_error(ollama):
     ollama.reply = (404, {"error": "model 'x' not found"}, 0)
     with pytest.raises(TranslationError, match="ollama pull x") as e:

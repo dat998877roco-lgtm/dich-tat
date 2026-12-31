@@ -124,6 +124,11 @@ _SHORTLIST_MAGIC = 0xF11A48D5013417F5
 SHORTLIST_TOP = 2000
 # Số lượt sửa tối đa khi bản shortlist chọn khác bản đầy đủ; quá thì giải mã nốt bằng cả bảng từ.
 SHORTLIST_FIXES = 4
+LOOP_MIN = 5  # một cụm lặp liền nhau từng này lần là model mắc vòng lặp
+LOOP_LONGEST = 12  # cụm dài nhất còn dò, tính bằng mảnh từ
+LOOP_KEEP = 2
+LOOP_FIXES = 3
+_LOOSE_MARKS = ("", ",", ".", "-", "...", "!", "?")
 _CHUNK = 1 << 20
 MAX_TOKENS = 255  # câu dài hơn bị cắt (model học trên câu tới chừng đó)
 
@@ -254,6 +259,18 @@ def _read_shortlist(path: Path, vocab: int) -> tuple[int, np.ndarray, np.ndarray
     return int(first), offsets, lists
 
 
+def find_loop(ids: Sequence[int]) -> tuple[int, int] | None:
+    """Chỗ một cụm từ lặp liền nhau từ LOOP_MIN lần: (vị trí đầu, độ dài cụm)."""
+    n = len(ids)
+    for size in range(1, min(LOOP_LONGEST, n // LOOP_MIN) + 1):
+        run = 0  # số từ liên tiếp giống từ đứng trước nó `size` chỗ
+        for i in range(size, n):
+            run = run + 1 if ids[i] == ids[i - size] else 0
+            if run >= (LOOP_MIN - 1) * size:
+                return i - run - size + 1, size
+    return None
+
+
 def match_case(source: str, out: str) -> str:
     """Câu gốc mở đầu bằng chữ hoa thì bản dịch cũng vậy. Với shortlist, đôi khi model chọn bản
     viết thường của từ đầu câu ("tiếng gầm của con rồng...") vì bản viết hoa không nằm trong
@@ -278,6 +295,7 @@ class MarianModel:
         weights, cfg = _read_model(next(root.glob("model.*.bin")))
         self._sp = spm.SentencePieceProcessor(model_file=str(next(root.glob("*.spm"))))
         self._eos = self._sp.eos_id()
+        self._full_stop = self._sp.piece_to_id(".")
         self._dim, self._heads = int(cfg["dim-emb"]), int(cfg["transformer-heads"])
         self._enc, self._dec = int(cfg["enc-depth"]), int(cfg["dec-depth"])
         self._ffn_depth = int(cfg["transformer-ffn-depth"])
@@ -505,6 +523,24 @@ class MarianModel:
         partners = self._case_pair[words]
         return np.unique(np.concatenate([words, partners[partners >= 0]]))
 
+    def _leave_loop(self, source: list[int], out: list[int]) -> list[int]:
+        """Câu mắc vòng lặp ("No, no, no, no..." tới hết trần, mất phần còn lại của câu): giữ vài
+        lần đầu, ép dấu chấm rồi cho model viết tiếp."""
+        kept = out
+        for _ in range(LOOP_FIXES):
+            loop = find_loop(kept)
+            if loop is None:
+                return kept
+            start, size = loop
+            stem = kept[: start + LOOP_KEEP * size]
+            while stem and self._sp.id_to_piece(stem[-1]).strip("▁") in _LOOSE_MARKS:
+                stem = stem[:-1]
+            if not stem:
+                return out
+            kept = self._decode([source], None, [[*stem, self._full_stop]])[0][0]
+        loop = find_loop(kept)
+        return kept if loop is None else kept[: loop[0] + loop[1]]
+
     def translate(self, texts: Sequence[str], batch_size: int = 16) -> list[str]:
         """Dịch từng đoạn. Đoạn nhiều câu được tách câu rồi ghép lại."""
         jobs: list[tuple[int, list[int]]] = []
@@ -518,6 +554,7 @@ class MarianModel:
         for a in range(0, len(order), batch_size):
             part = order[a : a + batch_size]
             for j, ids in zip(part, self._greedy([jobs[j][1] for j in part]), strict=True):
+                ids = self._leave_loop(jobs[j][1], ids)
                 done[j] = match_case(sentences[j], self._sp.decode(ids).strip())
         parts: list[list[str]] = [[] for _ in texts]
         for (i, _), sentence in zip(jobs, done, strict=True):

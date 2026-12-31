@@ -34,6 +34,7 @@ class _Rule(NamedTuple):
     pattern: re.Pattern[str]
     write: Callable[[re.Match[str]], str]
     unless: re.Pattern[str] | None
+    draft_only: bool
 
 
 def _japanese(verb: str) -> dict[str, str]:
@@ -106,6 +107,8 @@ _KOREAN_AFTER = {"eu": "(?=[면니려러세시십])", "stem": "(?=[지고네는�
 
 
 def _compile(line: str, lang: str) -> _Rule:
+    draft_only = line.startswith("~ ")
+    line = line.removeprefix("~ ")
     idiom, _, rest = line.partition(" => ")
     plain, _, unless = rest.partition(" !! ")
     forms, after = (_japanese, _JAPANESE_AFTER) if lang == "ja" else (_korean, _KOREAN_AFTER)
@@ -135,7 +138,8 @@ def _compile(line: str, lang: str) -> _Rule:
         def write(m: re.Match[str]) -> str:
             return parts[0]
 
-    return _Rule(re.compile(pattern), write, re.compile(unless.strip()) if unless else None)
+    block = re.compile(unless.strip()) if unless else None
+    return _Rule(re.compile(pattern), write, block, draft_only)
 
 
 @lru_cache(maxsize=1)
@@ -150,9 +154,13 @@ def _rules() -> dict[str, tuple[_Rule, ...]]:
     return {lang: tuple(rules) for lang, rules in found.items()}
 
 
-def plain_source(text: str, lang: str) -> str:
-    """Câu Nhật, Hàn với thành ngữ đã đổi sang cách nói thẳng; tiếng khác trả nguyên câu."""
+def plain_source(text: str, lang: str, draft: bool = True) -> str:
+    """Câu Nhật, Hàn với thành ngữ đã đổi sang cách nói thẳng; tiếng khác trả nguyên câu.
+
+    `draft=False`: cho model dịch chính trên máy, bỏ các mục model ấy vốn dịch đúng."""
     for rule in _rules().get(lang, ()):
+        if rule.draft_only and not draft:
+            continue
         if rule.pattern.search(text) and not (rule.unless and rule.unless.search(text)):
             text = rule.pattern.sub(rule.write, text)
     return text
