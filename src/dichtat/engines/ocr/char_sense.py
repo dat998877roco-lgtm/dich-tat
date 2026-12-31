@@ -62,6 +62,7 @@ class CharTable:
         self._size = len(chars)
         self._total = float(self._one.sum())
         self.score = lru_cache(maxsize=20_000)(self._score)
+        self.fit = lru_cache(maxsize=20_000)(self._fit)
 
     def code(self, char: str) -> int:
         """Số của chữ trong bảng. Chữ của tiếng đó mà bảng không có là -1, mọi thứ khác (số, chữ
@@ -90,6 +91,20 @@ class CharTable:
                         else 0.0
                     )
                     p = (count + _SMOOTH * p) / (seen + _SMOOTH)
+        return math.log(p)
+
+    def _fit(self, a: int, b: int, c: int) -> float:
+        """Như _score nhưng nghiêng hẳn về cụm ba chữ, dù cụm đó hiếm: để hỏi "có ai viết thế này
+        không" khi chỉ so vài chữ nhìn giống nhau (look_alike.py), không cần điểm của model."""
+        p = ((self._one[c] if c >= 0 else 0.0) + 0.5) / self._total * 0.02
+        if b >= 0:
+            count = self._find(self._pairs, self._pair_n, b * self._size + c)[1] if c >= 0 else 0.0
+            p += 0.28 * count / (self._one[b] + 1)
+            if a >= 0:
+                at, seen = self._find(self._pairs, self._pair_n, a * self._size + b)
+                if at >= 0 and c >= 0:
+                    count = self._find(self._triples, self._triple_n, at * self._size + c)[1]
+                    p += 0.7 * count / (seen + 3)
         return math.log(p)
 
 

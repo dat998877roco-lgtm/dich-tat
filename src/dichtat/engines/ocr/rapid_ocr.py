@@ -47,6 +47,7 @@ from dichtat.core.models import OcrLine, Rect
 from dichtat.core.tilt import box_tilt
 from dichtat.engines.ocr.char_sense import plain_reading, use_char_sense
 from dichtat.engines.ocr.line_ends import cover_ends
+from dichtat.engines.ocr.look_alike import fix_look_alikes
 from dichtat.engines.ocr.pixel_text import soften_pixels
 from dichtat.engines.ocr.two_readers import add_second_reader
 from dichtat.engines.ocr.windows_ocr import clean_cjk_spaces
@@ -643,6 +644,8 @@ class RapidOcr:
                 chars = [(str(w[0]), w[2]) for w in words[i] if len(w) >= 3]
                 text = add_word_spaces(text, chars, gray)
             text = clean_cjk_spaces(text).strip()
+            if code == "ja":
+                text = fix_look_alikes(text)
             if not text or float(score) < self._min_score:
                 continue
             if engine in WIDEN_LANGS and text[0] == "一":
