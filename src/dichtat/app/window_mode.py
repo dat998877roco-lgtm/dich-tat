@@ -637,10 +637,11 @@ class RegionView:
     icons: tuple[np.ndarray, ...] = field(default=(), compare=False)
     weight: float | None = None  # chữ gốc: 0 như chữ thường, 1 như chữ đậm
     serif: float | None = None  # chữ gốc: dương là có chân (render/serif.py); None: không đo
+    rows: tuple[Rect, ...] = ()  # khung từng hàng chữ gốc trên màn hình; rỗng: che cả khung
     tilt: Tilt | None = None  # chữ nghiêng: bg_patch là ảnh nền đã xoay cho chữ nằm ngang
 
 
-CAPTION_CORNER = 2  # tấm nền phụ đề nới thêm quanh dải tối của trình phát
+CAPTION_CORNER = 3  # tấm nền phụ đề nới thêm quanh dải tối của trình phát
 SAME_TEXT_OVERLAP = 0.3  # phần chung so với khung nhỏ hơn
 
 
@@ -648,6 +649,14 @@ def cover_pad(h: int) -> int:
     """Nới khung che quanh khung OCR: khung OCR ôm sát lõi nét chữ, còn viền, bóng của chữ game
     thò ra ngoài (soi ảnh Master Duel 24/12 thấy lộ 'L', 'O', 'P' cạnh chữ dịch)."""
     return min(6, max(3, round(0.12 * h)))
+
+
+def _rows_on_screen(region: TextRegion, rect: Rect) -> tuple[Rect, ...]:
+    """Khung từng hàng chữ gốc. Hình phím giữa câu cao hơn chữ, khung bị cắt vì chồng khung khác:
+    không chắc hàng nào che gì, trả về rỗng để che cả khung."""
+    if region.icons or rect != region.rect:
+        return ()
+    return tuple(r.offset(rect.x, rect.y) for r in region.row_rects)
 
 
 def separate_stacked(rects: list[Rect], max_ratio: float = 0.5) -> list[Rect]:
@@ -1034,6 +1043,7 @@ class WindowScanner(QObject):
                     icons=pictures,
                     weight=weight,
                     serif=serif,
+                    rows=_rows_on_screen(r, rect) if room is None and tilt is None else (),
                     tilt=tilt,
                 )
             )

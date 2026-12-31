@@ -178,6 +178,8 @@ class TextRegion:
     align: str | None = None
     # Số hàng chữ gốc (0: chưa biết hoặc chữ dọc). Nhãn một hàng thì đo được cỡ chữ gốc.
     rows: int = 0
+    # Khung từng hàng so với góc trên trái của `rect` (hai hàng trở lên): khung nền ôm theo hàng.
+    row_rects: tuple[Rect, ...] = ()
     # Các hình nằm giữa câu, theo thứ tự [K1], [K2] trong chữ (core/inline_icons.py).
     icons: tuple[InlineIcon, ...] = ()
     # Chữ nghiêng: vẽ bản dịch nghiêng theo. `rect` vẫn là khung ngang ôm trọn khung nghiêng.

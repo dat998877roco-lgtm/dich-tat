@@ -20,11 +20,21 @@ from statistics import median_low
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QTextLayout,
+    QTextOption,
+)
 from PySide6.QtWidgets import QWidget
 
 from dichtat.core.alignment import CENTER, LEFT, RIGHT
 from dichtat.render.compact import shorter
+from dichtat.render.hug import Box, even_rows, hug_mask
 from dichtat.render.icon_text import draw_icons
 from dichtat.render.serif import SERIF_SCORE
 from dichtat.render.style import needs_outline
@@ -41,10 +51,14 @@ from dichtat.render.text_style import (
 from dichtat.render.tidy_wrap import even_width, keep_compounds, plain
 from dichtat.render.weight import BOLD_SCORE
 
+TALL_BOX = 56.0  # khung từ hai hàng chữ trở lên
+
 
 def corner_radius(box: QRectF) -> float:
-    """Bán kính bo góc khung nền: theo cạnh ngắn, tối đa 6 px để khung nhỏ không tròn hẳn."""
-    return max(0.0, min(6.0, min(box.width(), box.height()) * 0.25))
+    """Bán kính bo góc khung nền: theo cạnh ngắn, khung nhỏ không tròn hẳn. Tối đa 6 px, khung
+    nhiều hàng 8 px."""
+    most = 8.0 if box.height() >= TALL_BOX else 6.0
+    return max(0.0, min(most, min(box.width(), box.height()) * 0.25))
 
 
 def fill_rounded(painter: QPainter, box: QRectF, color: QColor) -> None:
@@ -77,6 +91,98 @@ def draw_image_rounded(painter: QPainter, box: QRectF, image: QImage) -> None:
     painter.restore()
 
 
+def text_rows(font: QFont, text: str, rect: QRectF, flags: int) -> list[Box]:
+    """Khung từng hàng chữ dịch khi draw_text vẽ nó tự xuống dòng trong `rect`."""
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapMode.WordWrap)
+    layout = QTextLayout(text.replace("\n", "\u2028"), font)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    lines = []
+    while (line := layout.createLine()).isValid():
+        line.setLineWidth(rect.width())
+        lines.append((line.naturalTextWidth(), line.height()))
+    layout.endLayout()
+    y = rect.top()
+    spare = rect.height() - sum(h for _, h in lines)
+    if flags & int(Qt.AlignmentFlag.AlignVCenter):
+        y += spare / 2
+    elif flags & int(Qt.AlignmentFlag.AlignBottom):
+        y += spare
+    rows = []
+    for w, h in lines:
+        x = rect.left()
+        if flags & int(Qt.AlignmentFlag.AlignHCenter):
+            x += (rect.width() - w) / 2
+        elif flags & int(Qt.AlignmentFlag.AlignRight):
+            x += rect.width() - w
+        rows.append((x, y, x + w, y + h))
+        y += h
+    return rows
+
+
+HUG_PAD = 4.0  # đệm quanh hàng chữ dịch
+
+
+def hug_boxes(item: OverlayItem, lay: ReplaceLayout) -> tuple[Box, ...]:
+    """Các hàng mà khung nền phải ôm, so với góc khung `item`: chữ gốc phải che và chữ dịch phải
+    đỡ, không ra ngoài khung. Rỗng: dùng cả khung (một hàng, không biết khung từng hàng)."""
+    if len(item.rows) < 2 or item.angle or item.icons:
+        return ()
+    height = median_low([b[3] - b[1] for b in item.rows])
+    old = even_rows(item.rows, height)
+    # Hàng đầu, hàng cuối ra tới mép khung: khung có khi cao hơn chữ (chữ nhỏ phiên âm bên trên).
+    old[0] = (old[0][0], 0.0, *old[0][2:])
+    old[-1] = (*old[-1][:3], item.h)
+    if lay.single:
+        ink = QFontMetricsF(lay.font).horizontalAdvance(lay.text)
+        r = lay.text_rect
+        new = [(r.left(), r.top(), r.left() + ink, r.bottom())]
+    else:
+        new = text_rows(lay.font, lay.text, lay.text_rect, lay.flags)
+    if not new:
+        return ()
+    new = even_rows(new, new[0][3] - new[0][1])
+    new = [
+        (
+            max(0.0, x0 - item.x - HUG_PAD),
+            max(0.0, y0 - item.y),
+            min(item.w, x1 - item.x + HUG_PAD),
+            min(item.h, y1 - item.y),
+        )
+        for x0, y0, x1, y1 in new
+    ]
+    # Cắt theo mọi mép ngang rồi lấy bề rộng chung, để hai chồng hàng lệch nhau không ra răng cưa.
+    cuts = sorted({v for _, y0, _, y1 in (*old, *new) for v in (y0, y1)})
+    strips = []
+    for y0, y1 in zip(cuts, cuts[1:], strict=False):
+        hit = [b for b in (*old, *new) if b[1] < y1 - 0.01 and b[3] > y0 + 0.01]
+        if hit:
+            strips.append((min(b[0] for b in hit), y0, max(b[2] for b in hit), y1))
+    return tuple(even_rows(strips, height))
+
+
+def draw_hugged(
+    painter: QPainter, box: QRectF, boxes: tuple[Box, ...], fill: QImage | QColor
+) -> None:
+    """Vẽ nền ôm theo `boxes` (so với góc `box`), mép mịn, ở đúng độ phân giải màn hình."""
+    ratio = painter.device().devicePixelRatioF()
+    w, h = max(1, round(box.width() * ratio)), max(1, round(box.height() * ratio))
+    radius = corner_radius(box) * ratio
+    scaled = tuple(tuple(round(v * ratio, 1) for v in b) for b in boxes)
+    alpha = hug_mask(w, h, scaled, round(radius, 1))
+    layer = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+    layer.fill(fill if isinstance(fill, QColor) else 0)
+    p = QPainter(layer)
+    if isinstance(fill, QImage):
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.drawImage(QRectF(0, 0, w, h), fill)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+    p.drawImage(0, 0, QImage(alpha.data, w, h, w, QImage.Format.Format_Alpha8))
+    p.end()
+    painter.drawImage(box, layer)
+
+
 class DisplayMode(StrEnum):
     REPLACE = "replace"  # che chữ gốc, vẽ tiếng Việt đúng chỗ
     BILINGUAL = "bilingual"  # giữ chữ gốc, vẽ bản dịch ngay bên dưới
@@ -105,6 +211,8 @@ class OverlayItem:
     # Hình phím vẽ vào các chỗ chừa sẵn trong `text`, theo thứ tự (place_icons)
     icons: tuple[np.ndarray, ...] = field(default=(), compare=False, repr=False)
     serif: float | None = None  # chữ gốc: dương là có chân (render/serif.py); None: chưa đo
+    # Các hàng chữ gốc đã nới đệm (trái, trên, phải, dưới, so với góc khung): khung nền ôm theo.
+    rows: tuple[Box, ...] = ()
     # Chữ gốc nghiêng: khung (x, y, w, h) và nền là của chữ đã xoay cho nằm ngang, vẽ thì xoay
     # quanh tâm khung bấy nhiêu độ (dương: theo chiều kim đồng hồ).
     angle: float = 0.0
@@ -714,13 +822,21 @@ class OverlayWindow(QWidget):
             image = self._images[idx] if idx < len(self._images) else None
             if self.mode is DisplayMode.REPLACE and self.bg_mode == BG_BLEND and image is not None:
                 # Nền dựng lại từ ảnh gốc: khớp màu chuyển của khung thoại, trông như chữ in sẵn.
-                draw_image_rounded(painter, QRectF(item.x, item.y, item.w, item.h), image)
+                area = QRectF(item.x, item.y, item.w, item.h)
+                if boxes := hug_boxes(item, lay):
+                    draw_hugged(painter, area, boxes, image)
+                else:
+                    draw_image_rounded(painter, area, image)
                 fg = QColor(*item.fg)
                 edge = outline_color_for(fg) if self._edged[idx] else None
                 px = max(1.0, font.pixelSize() / 16) if edge is not None else 0.0
                 draw_text(painter, inner, item_flags, text, fg, edge, px)
             else:
-                fill_rounded(painter, box, bg)
+                boxes = hug_boxes(item, lay) if self.mode is DisplayMode.REPLACE else ()
+                if boxes:
+                    draw_hugged(painter, QRectF(item.x, item.y, item.w, item.h), boxes, bg)
+                else:
+                    fill_rounded(painter, box, bg)
                 draw_text(painter, inner, item_flags, text, QColor(*item.fg))
             draw_icons(painter, item.icons, text, font, inner, item_flags)
             painter.restore()

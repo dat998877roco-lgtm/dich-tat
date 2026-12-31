@@ -97,6 +97,15 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
         text, icons = place_icons(r.text, getattr(r, "icons", ()))
         ink = getattr(r, "ink", None)  # chữ gốc đo bằng pixel vật lý, đổi sang đơn vị logic
         scale = (y1 - y0) / max(1, rect.h + 2 * grow)
+        rows = tuple(
+            (
+                (row.x - rect.x) * scale,
+                (row.y - rect.y) * scale,
+                (row.right - rect.x + 2 * grow) * scale + 2 * extra,
+                (row.bottom - rect.y + 2 * grow) * scale + 2 * extra,
+            )
+            for row in getattr(r, "rows", ())
+        )
         items.append(
             OverlayItem(
                 x=x0 - screen.logical.x - extra,
@@ -105,6 +114,7 @@ def items_for_regions(regions: Sequence, screen: ScreenMap) -> list[OverlayItem]
                 h=(y1 - y0) + 2 * extra,
                 text=text,
                 icons=icons,
+                rows=rows,
                 bg=r.bg,
                 fg=r.fg,
                 bg_image=getattr(r, "bg_patch", None),

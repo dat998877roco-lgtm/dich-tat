@@ -40,6 +40,17 @@ def row_count(lines: Sequence[OcrLine]) -> int:
     return 0 if any(r.h > 1.5 * r.w for r in rows) else len(rows)
 
 
+def row_rects(lines: Sequence[OcrLine], box: Rect) -> tuple[Rect, ...]:
+    """Khung từng hàng so với góc của `box`, từ trên xuống. Rỗng khi chỉ có một hàng, chữ dọc, hoặc
+    các hàng không lấp hết bề ngang của `box` (khung đã nới vì còn thứ khác phải che)."""
+    rows = _rows(lines)
+    if len(rows) < 2 or any(r.h > 1.5 * r.w for r in rows):
+        return ()
+    if min(r.x for r in rows) > box.x + 2 or max(r.right for r in rows) < box.right - 2:
+        return ()
+    return tuple(r.offset(-box.x, -box.y) for r in rows)
+
+
 def lines_align(lines: Sequence[OcrLine]) -> str | None:
     """Kiểu căn của một khối nhiều dòng. None: không đủ để biết (một dòng, chữ dọc,
     hai dòng dài bằng nhau)."""

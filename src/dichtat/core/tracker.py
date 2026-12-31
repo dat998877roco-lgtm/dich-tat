@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from dichtat.context.normalize import loose_key, normalize_text, number_marks
-from dichtat.core.alignment import lines_align, row_count
+from dichtat.core.alignment import lines_align, row_count, row_rects
 from dichtat.core.models import Rect, TextBlock, TextRegion, Translation
 
 
@@ -429,6 +429,7 @@ class RegionTracker:
             lang=block.lang,
             align=lines_align(block.lines),
             rows=row_count(block.lines),
+            row_rects=row_rects(block.lines, block.rect),
             tilt=block.tilt,
         )
         self._next_id += 1
@@ -635,6 +636,7 @@ class RegionTracker:
         region.lang = block.lang
         region.align = lines_align(block.lines)
         region.rows = row_count(block.lines)
+        region.row_rects = row_rects(block.lines, block.rect)
         region.rect, region.tilt = block.rect, block.tilt
         region.version += 1
         region.translated_text = None
