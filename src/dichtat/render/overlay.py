@@ -20,7 +20,7 @@ from statistics import median_low
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QWidget
 
 from dichtat.core.alignment import CENTER, LEFT, RIGHT
@@ -58,6 +58,22 @@ def fill_rounded(painter: QPainter, box: QRectF, color: QColor) -> None:
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(color)
     painter.drawRoundedRect(box, r, r)
+    painter.restore()
+
+
+def draw_image_rounded(painter: QPainter, box: QRectF, image: QImage) -> None:
+    """Vẽ nền dựng lại từ ảnh gốc trong khung bo góc, mép khử răng cưa (kiểu nền "hoà ảnh")."""
+    r = corner_radius(box)
+    if r < 1.0:
+        painter.drawImage(box, image)
+        return
+    path = QPainterPath()
+    path.addRoundedRect(box, r, r)
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    painter.setClipPath(path)
+    painter.drawImage(box, image)
     painter.restore()
 
 
@@ -698,7 +714,7 @@ class OverlayWindow(QWidget):
             image = self._images[idx] if idx < len(self._images) else None
             if self.mode is DisplayMode.REPLACE and self.bg_mode == BG_BLEND and image is not None:
                 # Nền dựng lại từ ảnh gốc: khớp màu chuyển của khung thoại, trông như chữ in sẵn.
-                painter.drawImage(QRectF(item.x, item.y, item.w, item.h), image)
+                draw_image_rounded(painter, QRectF(item.x, item.y, item.w, item.h), image)
                 fg = QColor(*item.fg)
                 edge = outline_color_for(fg) if self._edged[idx] else None
                 px = max(1.0, font.pixelSize() / 16) if edge is not None else 0.0
