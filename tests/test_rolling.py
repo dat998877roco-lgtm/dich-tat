@@ -554,3 +554,53 @@ def test_list_pushed_up_whole_is_not_a_caption():
     items = [f"You picked up the {name} from the chest" for name in ("sword", "map", "coin", "key")]
     for k in range(3):
         assert not caps.scan(lines(items[k : k + 2]), [Rect(0, 0, 1600, 900)], k * 1.0).started
+
+
+NO_MARKS = (
+    "very few people live now most of the young families moved to the city years ago but the old "
+    "houses are still standing and every spring the people who stayed clean the roofs and plant "
+    "new trees along the river because they hope that one day the children will come back and see "
+    "what their grandparents built with nothing but stone and wood"
+)
+
+
+def _watch(speech: str, every: float, rate: float = 2.5, clip=None) -> list[tuple[float, str]]:  # noqa: ANN001
+    """Đọc phụ đề đều đặn mỗi `every` giây, lời nói `rate` từ mỗi giây: (lúc, chữ đang hiện)."""
+    stream = CaptionStream()
+    seen: list[tuple[float, str]] = []
+    total = len(speech.split())
+    t = 0.0
+    while t < total / rate + 6:
+        rows = rows_at(speech, max(1, min(total, int(t * rate))), 40)
+        if clip is not None and len(rows) > 1:
+            rows[-1] = clip(rows[-1])
+        stream.feed(rows, t, clip is not None and len(rows) > 1)
+        unit = stream.unit(t)
+        if unit is not None:
+            seen.append((t, unit.text))
+        t += every
+    return seen
+
+
+def test_new_words_of_the_bottom_row_show_before_the_row_is_full():
+    seen = _watch(NO_MARKS, 0.4)
+    at = next(t for t, text in seen if "moved" in text)
+    # "moved" là từ thứ 12, nói lúc 4,8 s; dòng dưới của nó đầy lúc 6 s.
+    assert at <= 6.0
+    first = next(text for _, text in seen)
+    assert len(first.split()) >= 5
+
+
+def test_caption_read_rarely_keeps_going_to_the_end():
+    for every in (0.6, 1.0, 1.5):
+        seen = _watch(NO_MARKS, every)
+        assert seen[-1][1].endswith("stone and wood"), every
+        gaps = [b - a for (a, x), (b, y) in zip(seen, seen[1:], strict=False) if x != y]
+        assert max(gaps) <= 6.0, every
+
+
+def test_words_that_look_cut_off_in_the_clipped_row_are_not_shown():
+    shown = [text for _, text in _watch(NO_MARKS, 0.6, clip=_clip)]
+    # Hết lời thì đưa ra cả phần cụt: dòng dưới không còn nhảy lên để đọc lại.
+    bad = {w for w in _clip(NO_MARKS).split() if w not in NO_MARKS.split()}
+    assert not any(w in bad for text in shown[:-1] for w in text.split())

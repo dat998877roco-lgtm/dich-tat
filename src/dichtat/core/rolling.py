@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
+from dichtat.context.heard_names import common_words
 from dichtat.core.models import OcrLine, Rect
 
 QUIET_S = 0.8  # không có từ mới trong chừng này giây: phần đang có coi như nói xong
@@ -31,6 +32,8 @@ MATCH_SHARE = 0.3  # lần đọc mới phải trùng ít nhất chừng này ph
 PART_MIN = 3.0  # câu dở chỉ hiện thêm khi có thêm chừng này từ (bản dịch không đổi liên tục)
 SAME_WORD = 0.7  # OCR đọc lệch vài chữ cái: giống từ đã có từ mức này là cùng từ
 SAME_ROW = 0.85  # tương tự, cho cả dòng (bỏ dấu cách: OCR hay dính hai từ)
+FLOW_WORDS = 5.0  # lời không có dấu câu: dòng dưới có thêm chừng này từ thì hiện thêm
+BEHIND = 8.0  # còn chừng này từ chưa hiện: đang tụt lại sau lời
 CLAUSE_MIN = 5.0  # dấu phẩy sau chừng này từ (kể từ phần đã hiện) cũng là chỗ hiện thêm
 # Dòng dưới cùng thấp hơn chừng này lần cỡ chữ: trình phát che mất chân chữ. Laptop 25/12, YouTube:
 # khung cao 25 so với 32, Windows OCR đọc 'non-eurooean', 'histo', 'immi rant rou s'. Chữ của dòng
@@ -132,6 +135,12 @@ def _alike(old: Sequence[str], new: Sequence[str]) -> float:
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a and b else 0.0
 
 
+def _is_known(word: str) -> bool:
+    """Từ tiếng Anh thường gặp hoặc số: đọc ở dòng bị che chân chữ vẫn tin được."""
+    base = _NOT_WORD.sub("", re.split("['\u2019]", word.lower())[0])
+    return base.isdigit() or base in common_words()
+
+
 def _descenders(words: Sequence[str]) -> int:
     return sum(c in _DESCENDERS for w in words for c in _fold(w))
 
@@ -182,6 +191,7 @@ class CaptionStream:
         self._sent_at = float("-inf")
         self._last_new = float("-inf")
         self._soft: int | None = None  # từ vị trí này là chữ của dòng dưới bị che chân
+        self._low: int | None = None  # như _soft, nhưng chỉ mới nghi theo chiều cao dòng
         self._dirty = False  # câu đang hiện vừa được sửa từ: đưa ra lại
         self._clip_votes = 0  # số lần đọc lại cho thấy trình phát che chân chữ dòng dưới
 
@@ -235,6 +245,7 @@ class CaptionStream:
         last = len(new) - (breaks[-2] if len(breaks) > 1 else 0)
         clips = clipped and self._clip_votes >= CLIP_VOTES
         self._soft = max(0, len(self.words) - last) if clips else None
+        self._low = max(0, len(self.words) - last) if clipped else None
         return step
 
     def _correct(self, upper: list[str], tail: int) -> None:
@@ -242,9 +253,12 @@ class CaptionStream:
         rant rou s' thành 'immigrant groups'). `tail`: số từ của dòng dưới cùng, ở cuối chuỗi,
         không đụng tới. Câu đang hiện có từ bị sửa thì đưa ra lại."""
         end = len(self.words) - tail
-        # Các dòng trên nằm ngay trước dòng dưới cùng. Khớp xa hơn thì từ hay gặp ("people") ghép
-        # nhầm vào câu trước. Thêm chỗ cho từ cụt bị tách đôi ('immi rant').
-        base = max(0, end - len(upper) - len(upper) // 2 - 2)
+        # Các dòng trên nằm ngay trước dòng dưới cùng. Khớp xa hơn thì từ hay gặp ("people", "the")
+        # ghép nhầm vào câu trước: lấy chỗ bắt đầu cho đoạn chữ giống các dòng trên nhất. Từ cụt hay
+        # bị tách đôi ('immi rant') nên đoạn cũ có thể nhiều từ hơn.
+        first = max(0, end - len(upper) - len(upper) // 2 - 2)
+        starts = range(first, max(first, end - len(upper) // 2) + 1)
+        base = max(starts, key=lambda k: _alike(self.words[k:end], upper))
         old = self.words[base:end]
         found = difflib.SequenceMatcher(
             None, [_fold(w) for w in old], [_fold(w) for w in upper], autojunk=False
@@ -301,6 +315,12 @@ class CaptionStream:
                     return self._resend()
                 self._start, self._dirty = self._sent, False
         end, partial = self._cut(stable, quiet)
+        behind = _weight(words[end:stable]) >= BEHIND and now - self._sent_at >= HOLD_S
+        if end == self._sent > self._start and not partial and behind and not self._dirty:
+            # Câu đã hiện đủ chữ, chỉ còn thiếu dấu "đã trọn", mà lời đã đi xa: sang câu sau luôn.
+            # Chờ thêm một lần đọc nữa thì máy đọc chậm càng lúc càng tụt lại sau lời.
+            self._start = end
+            end, partial = self._cut(stable, quiet)
         if end <= self._start or (end == self._sent and partial == self._sent_partial):
             return self._resend()
         if end < self._sent:
@@ -350,6 +370,13 @@ class CaptionStream:
             since = max(self._sent, self._start)
             if _CLAUSE_END.search(words[i]) and _weight(words[since : i + 1]) >= CLAUSE_MIN:
                 return i + 1
+        # Lời không có dấu câu: đủ nhiều từ mới ở dòng dưới thì cũng đưa ra, trừ từ cuối cùng.
+        flow = len(self.words) - 1
+        if self._low is not None:  # dòng bị che chân chữ: chỉ tới từ đầu tiên trông như đọc cụt
+            cut = (i for i in range(self._low, flow) if not _is_known(self.words[i]))
+            flow = next(cut, flow)
+        if _weight(self.words[max(self._sent, self._start) : flow]) >= FLOW_WORDS:
+            return max(best, flow)
         return best
 
     def _cut(self, stable: int, quiet: bool) -> tuple[int, bool]:
@@ -362,11 +389,13 @@ class CaptionStream:
             fits = [
                 e
                 for e in self._ends
-                if start < e <= stable and MAX_UNIT * 0.6 <= _weight(words[start:e]) <= MAX_UNIT
+                if max(start + 1, self._sent) <= e <= stable
+                and MAX_UNIT * 0.6 <= _weight(words[start:e]) <= MAX_UNIT
             ]
             if fits:
                 return max(fits), False
-            end = start + 1
+            # Không lùi về trước phần đã hiện: lùi thì không bao giờ chốt được câu, phụ đề đứng im.
+            end = max(start + 1, self._sent)
             while end < stable and _weight(words[start : end + 1]) <= MAX_UNIT:
                 end += 1
             return end, False

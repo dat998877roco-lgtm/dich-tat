@@ -36,7 +36,8 @@ _SOFT_COST = 0.6
 
 
 @lru_cache(maxsize=1)
-def _common() -> frozenset[str]:
+def common_words() -> frozenset[str]:
+    """6.000 từ tiếng Anh hay gặp nhất, viết thường."""
     return frozenset(_COMMON_FILE.read_text(encoding="utf-8").split())
 
 
@@ -148,5 +149,5 @@ class HeardNames:
     @staticmethod
     def _is_common(word: str) -> bool:
         w = word.lower()
-        common = _common()
+        common = common_words()
         return w in common or (w.endswith("s") and w[:-1] in common) or "'" in w or "’" in w
