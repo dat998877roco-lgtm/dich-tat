@@ -9,6 +9,7 @@ làm một). Chữ dọc (Nhật, Trung phồn thể) ghép cột phải trướ
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -67,6 +68,15 @@ def drawing_room(box: ComicBox, lines: Sequence[OcrLine] = ()) -> Rect:
     return Rect(x0, y0, x1 - x0, y1 - y0)
 
 
+# Chữ cuối dòng kết thúc bằng một gạch nối ("--" là câu bị ngắt lời, không tính).
+_CUT_WORD = re.compile(r"(?<![^\W\d_])([^\W\d_]+)-$")
+# Nửa đầu của từ ghép vốn viết có gạch nối: giữ gạch.
+_HYPHENATED = frozenset(
+    "all cross ex full good half high ill long low non old one self short so two well "
+    "twenty thirty forty fifty sixty seventy eighty ninety".split()
+)
+
+
 def join_horizontal(lines: Sequence[OcrLine], sep: str = " ") -> str:
     """Ghép các dòng ngang của MỘT lời thoại: mẩu cùng hàng trái sang phải, hàng trên xuống."""
     rows: list[tuple[float, float, list[OcrLine]]] = []  # tâm, chiều cao, các mẩu
@@ -77,9 +87,18 @@ def join_horizontal(lines: Sequence[OcrLine], sep: str = " ") -> str:
             rows[-1][2].append(ln)
         else:
             rows.append((cy, h, [ln]))
-    return sep.join(
-        ln.text.strip() for _, _, row in rows for ln in sorted(row, key=lambda ln: ln.rect.x)
-    )
+    texts = [
+        sep.join(ln.text.strip() for ln in sorted(r, key=lambda ln: ln.rect.x)) for *_, r in rows
+    ]
+    out = texts[0] if texts else ""
+    for text in texts[1:]:
+        if sep and (cut := _CUT_WORD.search(out)) and text[0].isalpha():
+            # Chữ truyện hay ngắt từ cuối dòng: "HAPPEN-/ING". Để nguyên thì dịch ra vô nghĩa.
+            keep = len(cut[1]) == 1 or cut[1].lower() in _HYPHENATED  # "W-WHAT", "WELL-KNOWN"
+            out = (out if keep else out[:-1]) + text
+        else:
+            out = f"{out}{sep}{text}"
+    return out
 
 
 def is_vertical(lines: Sequence[OcrLine]) -> bool:

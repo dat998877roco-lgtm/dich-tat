@@ -433,3 +433,18 @@ def test_bubble_with_a_missing_row_is_read_again_and_deeper():
     blocks = read_comic(image, [box(100, 100, 140, 80)], recognize, "ko")
     assert len(sizes) == 3 and sizes[2][1] == 480
     assert [b.text for b in blocks] == ["첫째줄 둘째줄 셋째줄 넷째줄"]
+
+
+@pytest.mark.parametrize(
+    ("rows", "text"),
+    [
+        (["THIS IS HAPPEN-", "ING TO US!"], "THIS IS HAPPENING TO US!"),
+        (["HE IS A WELL-", "KNOWN MAN"], "HE IS A WELL-KNOWN MAN"),
+        (["W-", "WHAT?"], "W-WHAT?"),
+        (["BUT I--", "WAIT!"], "BUT I-- WAIT!"),
+        (["CHAPTER 3 -", "THE END"], "CHAPTER 3 - THE END"),
+    ],
+)
+def test_words_cut_at_the_end_of_a_row_are_joined(rows, text):
+    lines = [line(t, 10, 10 + 30 * i, 200) for i, t in enumerate(rows)]
+    assert join_horizontal(lines) == text
