@@ -1,0 +1,189 @@
+"""Câu khuôn trên lá bài Yu-Gi-Oh dịch bằng luật: đúng thuật ngữ và không phải đợi model.
+
+Các câu như "You can only use this effect of "X" once per turn." lặp lại trên hàng nghìn lá. Câu
+khớp luật được dịch ngay; các câu còn lại liền nhau được gửi model chung một lượt.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+N = r'("[^"\n]+"|“[^”\n]+”)'  # tên lá hay nhóm bài, giữ nguyên
+_YOU = r"You can only"
+_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern), out)
+    for pattern, out in (
+        (
+            rf"{_YOU} use (?:this|the) effect of {N} once per (turn|Duel)\.",
+            r"Bạn chỉ có thể dùng hiệu ứng này của \1 một lần mỗi \2.",
+        ),
+        (
+            rf"{_YOU} use each effect of {N} once per (turn|Duel)\.",
+            r"Bạn chỉ có thể dùng mỗi hiệu ứng của \1 một lần mỗi \2.",
+        ),
+        (
+            rf"{_YOU} use each of (?:the following|these) effects of {N} once per (turn|Duel)\.",
+            r"Bạn chỉ có thể dùng mỗi hiệu ứng sau của \1 một lần mỗi \2.",
+        ),
+        (
+            rf"{_YOU} use (\d+) {N} effect per turn, and only once that turn\.",
+            r"Mỗi lượt bạn chỉ có thể dùng \1 hiệu ứng \2, và chỉ một lần trong lượt đó.",
+        ),
+        (
+            rf"{_YOU} use (\d+) of the following effects of {N} per turn, "
+            r"and only once that turn\.",
+            r"Mỗi lượt bạn chỉ có thể dùng \1 trong các hiệu ứng sau của \2, "
+            r"và chỉ một lần trong lượt đó.",
+        ),
+        (rf"{_YOU} activate (\d+) {N} per turn\.", r"Mỗi lượt bạn chỉ có thể kích hoạt \1 lá \2."),
+        (
+            rf"{_YOU} Special Summon {N} once per turn this way\.",
+            r"Mỗi lượt bạn chỉ có thể Triệu hồi đặc biệt \1 một lần theo cách này.",
+        ),
+        (
+            rf"{_YOU} Special Summon {N} once per turn\.",
+            r"Mỗi lượt bạn chỉ có thể Triệu hồi đặc biệt \1 một lần.",
+        ),
+        (rf"{_YOU} control (\d+) {N}\.", r"Bạn chỉ có thể điều khiển \1 lá \2."),
+        (
+            rf"\(This card is always treated as an? {N} card\.\)",
+            r"(Lá này luôn được coi là lá \1.)",
+        ),
+        (
+            rf"This card's name becomes {N} while on the field or in the (?:GY|Graveyard)\.",
+            r"Tên của lá này được coi là \1 khi ở trên sân hoặc trong Mộ.",
+        ),
+        # Dòng nguyên liệu ở đầu mô tả quái thú Extra Deck (không có dấu chấm).
+        (r"(\d+\+?) Level (\d+) monsters", r"\1 quái thú Cấp \2"),
+        (
+            r"(\d+) Tuner \+ (\d+\+?) non-Tuner monsters?",
+            r"\1 Tuner + \2 quái thú không phải Tuner",
+        ),
+        (r"(\d+\+?) Effect Monsters", r"\1 Quái Thú Hiệu Ứng"),
+        (r"Cannot be Normal Summoned/Set\.", "Không thể Triệu hồi thường/úp."),
+        (
+            r"This card cannot be Normal Summoned or Set\.",
+            "Lá này không thể được Triệu hồi thường hoặc úp.",
+        ),
+        (r"Cannot be Special Summoned\.", "Không thể Triệu hồi đặc biệt."),
+        (r"Cannot be destroyed by battle\.", "Không thể bị phá huỷ bởi giao chiến."),
+        (r"Cannot be destroyed by card effects\.", "Không thể bị phá huỷ bởi hiệu ứng lá bài."),
+        (r"Must be Fusion Summoned\.", "Phải được Triệu hồi Fusion."),
+        (r"Must first be Fusion Summoned\.", "Trước hết phải được Triệu hồi Fusion."),
+        (
+            r"If this card attacks a Defense Position monster, inflict piercing battle damage"
+            r"(?: to your opponent)?\.",
+            "Nếu lá này tấn công quái thú ở thế thủ, gây sát thương xuyên giáp cho đối thủ.",
+        ),
+        (r"This effect cannot be negated\.", "Hiệu ứng này không thể bị vô hiệu."),
+        (r"This card can attack directly\.", "Lá này có thể tấn công trực tiếp."),
+        (
+            r"\(You can only gain this effect once per turn\.\)",
+            "(Mỗi lượt chỉ nhận hiệu ứng này một lần.)",
+        ),
+        (r"(?:You can )?[Aa]ctivate 1 of these effects;", "Kích hoạt 1 trong các hiệu ứng sau;"),
+        (
+            r"Your opponent cannot activate cards or effects in response to this effect's "
+            r"activation\.",
+            "Đối thủ không thể kích hoạt lá bài hay hiệu ứng để đáp lại việc kích hoạt "
+            "hiệu ứng này.",
+        ),
+        (
+            r"This effect can only be used once while this card is face-up on the field\.",
+            "Hiệu ứng này chỉ dùng được một lần khi lá này đang ngửa trên sân.",
+        ),
+    )
+)
+# Chữ ngắn trên màn hình Master Duel mà model nhanh dịch sai ("Draw" thành "Vẽ", "Cards in Deck"
+# thành "Lá bài trong boong", "Counter" thành "Quầy"). Tộc và hệ giữ tiếng Anh như người chơi gọi.
+MD_WORDS = {
+    "Draw": "Rút",
+    "Set": "Úp",
+    "Cards in Deck": "Số lá trong Deck",
+    "Deck Edit": "Sửa Deck",
+    "Card Crafting": "Chế tạo lá bài",
+    "Casual Duel": "Duel thường",
+    "Rank Duel": "Duel xếp hạng",
+    "Room Match": "Đấu theo phòng",
+    "Go first": "Đi trước",
+    "Go second": "Đi sau",
+    "Continuous": "Duy trì",
+    "Quick-Play": "Nhanh",
+    "Normal Monster": "Quái Thú Thường",
+    **{
+        name: name
+        for name in (
+            "FLIP",
+            "Counter",
+            "Earth",
+            "Water",
+            "Fire",
+            "Wind",
+            "Light",
+            "Dark",
+            "Warrior",
+            "Spellcaster",
+            "Fairy",
+            "Fiend",
+            "Beast",
+            "Winged Beast",
+            "Zombie",
+            "Machine",
+            "Dragon",
+        )
+    },
+}
+_UNITS = {"turn": "lượt", "Duel": "trận"}
+# Hết câu: dấu chấm (kể cả trong ngoặc đơn) hay ";" rồi tới câu mới, hoặc xuống dòng.
+_BREAK = re.compile(r'(\s*\n\s*|(?:(?<=\.)|(?<=\.\))|(?<=;))[ \t]+(?=[A-Z"“●(\[]))')
+
+
+def rule_sentence(sentence: str) -> str | None:
+    """Bản dịch của một câu khuôn, không khớp luật nào thì None."""
+    plain = " ".join(sentence.split())
+    for pattern, out in _RULES:
+        if m := pattern.fullmatch(plain):
+            done = m.expand(out)
+            if m.lastindex and m[m.lastindex] in _UNITS:
+                done = done.removesuffix(f" {m[m.lastindex]}.") + f" {_UNITS[m[m.lastindex]]}."
+            return done
+    return None
+
+
+def _split(text: str) -> list[str]:
+    """[câu, khoảng giữa, câu, ...]. Dấu chấm trong tên lá ("Dr. X") không tính là hết câu."""
+    hidden = re.sub(N, lambda m: "x" * len(m[0]), text)
+    parts, start = [], 0
+    for m in _BREAK.finditer(hidden):
+        parts += [text[start : m.start()], text[m.start() : m.end()]]
+        start = m.end()
+    return [*parts, text[start:]]
+
+
+def translate_card(text: str, translate: Callable[[str], str]) -> str:
+    """Câu khuôn dịch bằng luật, đoạn còn lại đưa cho `translate`. Không câu nào khớp thì
+    `translate` nhận nguyên văn. `translate` trả rỗng (dịch lỗi) thì cả kết quả rỗng."""
+    parts = _split(text)
+    done = [rule_sentence(s) for s in parts[::2]]
+    if not any(done):
+        return translate(text)
+    out: list[str] = []
+    i = 0
+    while i < len(done):
+        if i:
+            out.append(parts[2 * i - 1])
+        if done[i] is not None:
+            out.append(done[i])
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(done) and done[j + 1] is None:
+            j += 1
+        chunk = "".join(parts[2 * i : 2 * j + 1])
+        found = translate(chunk) if chunk.strip() else chunk
+        if chunk.strip() and not found:
+            return ""
+        out.append(found)
+        i = j + 1
+    return "".join(out)

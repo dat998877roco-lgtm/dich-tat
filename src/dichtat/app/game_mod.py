@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from dichtat.app.card_names import load_names, xunity_preload
+from dichtat.app.card_rules import MD_WORDS
 from dichtat.config import data_dir
 from dichtat.context.profiles import GameProfile
 from dichtat.context.ui_words import UI_WORDS
@@ -280,6 +281,8 @@ def ready_lines(cards: Path | None) -> str:
         if en.isascii():  # bảng còn có chữ Nhật, Hàn, Trung
             vi = vi[:1].upper() + vi[1:]
             words.update({en.capitalize(): vi, en.title(): vi, en.upper(): vi.upper()})
+    for en, vi in MD_WORDS.items():
+        words.update({en: vi, en.title(): vi, en.upper(): vi.upper()})
     return xunity_preload([*names, *(n.upper() for n in names)], words)
 
 

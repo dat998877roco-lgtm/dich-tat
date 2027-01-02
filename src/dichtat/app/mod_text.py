@@ -14,7 +14,9 @@ from dichtat.core.models import ContentKind, Segment
 
 _RULES = re.compile(
     r"\b(face-up|face-down|summon(?:s|ed|ing)?|GY|graveyard|your opponent|this card|"
-    r"once per turn|negate[ds]?|banish(?:ed)?|tribute[ds]?|monsters?|materials?|ATK|DEF)\b",
+    r"once per turn|negate[ds]?|banish(?:ed)?|tribute[ds]?|monsters?|materials?|ATK|DEF|"
+    r"Deck|destroy(?:s|ed)?|target(?:s|ed)?|spells?|traps?|LP|the field|your hand|inflict|"
+    r"damage|Phase)\b",
     re.IGNORECASE,
 )
 _EFFECT_CHARS = 60
@@ -30,7 +32,10 @@ _DATE = re.compile(
 
 def is_effect(text: str) -> bool:
     """Mô tả luật của lá bài: dài, có ít nhất hai từ của luật chơi."""
-    return len(text) >= _EFFECT_CHARS and len(_RULES.findall(text)) >= 2
+    if len({w.lower() for w in _RULES.findall(text)}) < 2:
+        return False
+    # Hiệu ứng ngắn ("Destroy all monsters your opponent controls.") là một câu có dấu chấm.
+    return len(text) >= _EFFECT_CHARS or (len(text) >= 25 and text.rstrip().endswith("."))
 
 
 def quoted_names(text: str) -> dict[str, str]:
