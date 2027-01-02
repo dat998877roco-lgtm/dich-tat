@@ -194,3 +194,10 @@ def test_short_rule_sentences_take_the_card_path():
     assert is_effect("This card is unaffected by other cards' effects.")
     assert is_effect("The next battle or effect damage you take this turn will become 0.")
     assert not is_effect("Sound Effect Volume")
+
+
+def test_selected_choice_is_a_sentence_not_a_card_name(server, monkeypatch):
+    s = server[0] if isinstance(server, tuple) else server
+    monkeypatch.setattr(s, "_translate_text", lambda text, ctx: f"[{text}]")
+    assert s.translate('"Use the effect." was selected.') == '"[Use the effect.]" đã được chọn.'
+    assert s.translate('"Ash Blossom" was selected.') == '["Ash Blossom" was selected.]'

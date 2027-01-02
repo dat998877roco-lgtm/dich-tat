@@ -298,3 +298,19 @@ def test_word_repeated_at_a_phrase_border_is_dropped():
 )
 def test_phrases_seen_in_a_duel(source, vi):
     assert translate_phrases(source, _echo) == vi
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Neither player takes any battle damage",
+        "neither player takes battle damage",
+        "neither player take any effect damage",
+        "neither player takes damage",
+        "neither player can",
+        "takes no battle damage",
+    ],
+)
+def test_no_damage_never_becomes_all_damage(source):
+    done = translate_phrases(source, lambda text: text.replace("Neither", "").replace("no ", ""))
+    assert "không" in done.lower() and "mọi" not in done

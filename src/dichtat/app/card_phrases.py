@@ -251,12 +251,24 @@ _EARLY = tuple(
                 f"mà đáng lẽ {_OWNERS[m[3]]} phải chịu"
             ),
         ),
+        # "neither" phải nằm trong mã: để riêng thì model bỏ mất, câu thành ngược nghĩa.
         (
-            "[Tt]akes? (?:(any|no) )?(battle or effect|battle|effect) damage",
+            "[Nn]either player takes? (?:any )?(?:(battle or effect|battle|effect) )?damage",
+            lambda m: (
+                f"cả hai người chơi đều không chịu sát thương{' ' + _DAMAGE[m[1]] if m[1] else ''}"
+            ),
+        ),
+        (
+            "(?<!not )[Tt]akes? (?:(any|no) )?(battle or effect|battle|effect) damage( this turn)?",
             lambda m: (
                 f"{'không ' if m[1] == 'no' else ''}chịu {'mọi ' if m[1] == 'any' else ''}"
-                f"sát thương {_DAMAGE[m[2]]}"
+                f"sát thương {_DAMAGE[m[2]]}{' trong lượt này' if m[3] else ''}"
             ),
+        ),
+        (
+            r"(?:[Dd]uring|in) either player's (turn|(?:Main|Battle|End|Standby|Draw) Phase|"
+            r"Battle Step)",
+            lambda m: f"trong {'lượt' if m[1] == 'turn' else m[1]} của một trong hai người chơi",
         ),
         ("any (battle|effect) damage", lambda m: f"mọi sát thương {_DAMAGE[m[1]]}"),
         ("battle or effect damage", lambda m: "sát thương chiến đấu hoặc hiệu ứng"),
@@ -480,7 +492,7 @@ _WORDING = (
     (r"\bbanish", "loại khỏi trận(?= khỏi)", "loại"),
     (r"\bnegat", "phủ nhận", "vô hiệu"),
     (r"\bSet\b", "Set|Đặt ra|Thiết lập|thiết lập", "úp"),
-    (r"^(?!.*\bplace).*\bSet \d", r"đặt(?= \d)", "úp"),
+    (r"^(?!.*\bplace).*\bSet \d", r"đặt(?= (?:\d|X\d))", "úp"),
     (r"\bTribut", "Tribut(?:e|ed|ing)?|cống nạp|cống hiến|tri ân", "hiến tế"),
     (r"\bLevel", "Level|mức(?: độ)?|cấp độ", "Cấp"),
     (r"\bSpell", "chính tả|phép thuật", "Phép"),
@@ -781,7 +793,8 @@ def _restore(out: str, found: list[str]) -> str | None:
     out = out.replace("và / hoặc", "và/hoặc")
     out = re.sub(r"(?<!\w)là (trên sân|trong Mộ)", r"ở \1", out)
     # Từ cuối của model trùng từ đầu của cụm: "trả về" + "về tay".
-    return re.sub(r"(?<!\w)(về|đó|này|trong|của|khác|từ|bạn) \1(?!\w)", r"\1", out)
+    out = re.sub(r"(?<!bị )phá (huỷ|hủy) bởi", r"bị phá \1 bởi", out)
+    return re.sub(r"(?<!\w)(về|đấu|đó|này|trong|của|khác|từ|bạn) \1(?!\w)", r"\1", out)
 
 
 def _wording(source: str, vi: str) -> str:
