@@ -201,3 +201,22 @@ def test_selected_choice_is_a_sentence_not_a_card_name(server, monkeypatch):
     monkeypatch.setattr(s, "_translate_text", lambda text, ctx: f"[{text}]")
     assert s.translate('"Use the effect." was selected.') == '"[Use the effect.]" đã được chọn.'
     assert s.translate('"Ash Blossom" was selected.') == '["Ash Blossom" was selected.]'
+
+
+@pytest.mark.parametrize(
+    ("text", "card"),
+    [
+        ("Destroy it.", True),
+        ("increase its Level by 1.", True),
+        ("Your opponent draws 1 card.", True),
+        ("Shuffle it into the Deck.", True),
+        ("Change your Protector.", False),
+        ("Send a friend request.", False),
+        ("Set", False),
+        ("Add to Favorites", False),
+    ],
+)
+def test_short_effects_take_the_card_path(text, card):
+    from dichtat.app.xunity_server import _SHORT_EFFECT
+
+    assert bool(_SHORT_EFFECT.match(text)) is card

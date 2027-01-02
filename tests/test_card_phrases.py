@@ -208,7 +208,6 @@ def _same(text):
             "Chọn tối đa 3 quái thú Normal bị loại của bạn làm mục tiêu;",
         ),
         ("target 1 of them;", "Chọn 1 trong số đó làm mục tiêu;"),
-        ("by up to 2", "Tối đa 2"),
         ("During your opponent's turn", "Trong lượt của đối thủ"),
         ("Remove 1 card from play", "Loại khỏi trận 1 lá bài"),
         ("in either GY", "Trong Mộ của một trong hai bên"),
@@ -365,6 +364,17 @@ def test_wording_from_the_second_card_sweep():
             "Tăng hoặc giảm Cấp của nó bằng 1.",
             "Tăng hoặc giảm Cấp của nó đi 1.",
         ),
+        (
+            "increase its Level by up to 3.",
+            "Tăng mức của nó lên đến 3.",
+            "Tăng Cấp của nó thêm tối đa 3.",
+        ),
+        (
+            "its Level is reduced by 1.",
+            "Mức của nó được giảm xuống 1.",
+            "Cấp của nó được giảm đi 1.",
+        ),
+        ("take control of it.", "Hãy kiểm soát nó.", "Hãy giành quyền điều khiển nó."),
         # Không có "by": giữ nguyên "xuống 1", "lên 2".
         ("its Level is reduced to 1.", "Cấp của nó giảm xuống 1.", "Cấp của nó giảm xuống 1."),
         # Đầu câu viết hoa không được thành "cho cho đến".
@@ -419,4 +429,41 @@ def test_wording_from_the_third_card_sweep(source, said, vi):
     ],
 )
 def test_phrases_from_the_third_card_sweep(source, vi):
+    assert translate_phrases(source, _echo) == vi
+
+
+def test_bare_plural_in_brackets_does_not_crash():
+    assert translate_phrases("banish monster(s) now", _echo) == "Loại khỏi trận quái thú now"
+
+
+def test_battles_keeps_its_preposition():
+    said = {"If X1Z battles X2Z:": "Nếu X1Z chiến X2Z đấu:"}
+    source = "If this card battles a LIGHT monster:"
+    assert translate_phrases(source, said.get) == (
+        "Nếu lá bài này chiến đấu với 1 quái thú hệ LIGHT:"
+    )
+
+
+def test_half_english_answer_is_not_kept():
+    # Model chép lại tiếng Anh thì chữ "không" mất theo: dịch lại nguyên câu.
+    source = "Destroy a LIGHT monster, and it cannot return."
+    answers = {
+        "Destroy X1Z, and it cannot return.": "Phá huỷ X1Z and it can trở lại.",
+        source: "Phá huỷ 1 quái thú LIGHT và nó không thể trở lại.",
+    }
+    assert "không" in translate_phrases(source, answers.get)
+
+
+@pytest.mark.parametrize(
+    ("source", "vi"),
+    [
+        ("an opponent's Level 5 or higher monster", "Quái thú Cấp 5 trở lên của đối thủ"),
+        ("that opponent's monster", "Quái thú đó của đối thủ"),
+        ("an opponent's monster", "an opponent's monster"),
+        ("your opponent's Spell effects", "Hiệu ứng Phép của đối thủ"),
+        ("to its owner's hand", "Về tay chủ sở hữu"),
+        ("attack twice", "Tấn công hai lần"),
+    ],
+)
+def test_opponent_cards_stay_in_one_piece(source, vi):
     assert translate_phrases(source, _echo) == vi

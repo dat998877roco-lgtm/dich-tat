@@ -43,6 +43,18 @@ _BROWSER_HEADERS = ("Origin", "Referer", "Sec-Fetch-Site")
 _LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
+# "Destroy it.", "Shuffle it into the Deck.": hiệu ứng ngắn, is_effect không nhận ra.
+_SHORT_EFFECT = re.compile(
+    r"(?:[Tt]hen,? )?(?:[Yy]ou can |[Yy]our opponent |[Ii]t |[Tt]hey |[Tt]his card )?"
+    r"(?:draw|discard|destroy|banish|negate|add|return|send|shuffle|equip|gain|lose|inflict|"
+    r"excavate|tribute|detach|set|special summon|normal summon|activate|take control of|change|"
+    r"increase|reduce|decrease|reveal|target|attach)(?:e?s)? "
+    r"(?=[^.;]*\b(?:it|its|them|their|\d+|this card|that (?:card|monster|target)|attack|effects?|"
+    r"monsters?)\b)[^.;\n]{2,70}[.;]",
+    re.IGNORECASE,
+)
+
+
 class XUnityServer:
     """`make_service` và `context` chạy trong luồng của cổng. Yêu cầu được xử lý lần lượt: model
     trên máy và hạn mức Gemini đều không chịu được cả màn chữ gửi cùng lúc."""
@@ -121,6 +133,7 @@ class XUnityServer:
         card = (
             is_effect(text)
             or rule_sentence(text) is not None
+            or _SHORT_EFFECT.match(text) is not None
             or text.lstrip().startswith("●")  # một mục của hiệu ứng
         )
         if not card and (
