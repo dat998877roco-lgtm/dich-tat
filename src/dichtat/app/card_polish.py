@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -65,6 +66,21 @@ def translate_effect(text: str, model: Callable[[str], str]) -> str:
     return translate_card(text, chunk)
 
 
+_COUNTS = "một hai ba bốn năm sáu bảy tám chín mười".split()
+
+
+def _same_numbers(source: str, vi: str) -> bool:
+    """Đủ số như bản gốc. Model được viết số nhỏ bằng chữ: "Draw 1 card" -> "Rút một lá bài"."""
+    want, got = (Counter(re.findall(r"\d+", t)) for t in (source, vi))
+    if got - want:
+        return False
+    words = Counter(re.findall(r"\w+", vi.lower()))
+    return all(
+        n in map(str, range(1, 11)) and words[_COUNTS[int(n) - 1]] >= times
+        for n, times in (want - got).items()
+    )
+
+
 def polish(text: str, model: Callable[[str], str]) -> str:
     """Như trên nhưng giữ xuống dòng, và rỗng khi bản dịch lạc số (ATK, số lá) so với bản gốc."""
     out = []
@@ -76,7 +92,7 @@ def polish(text: str, model: Callable[[str], str]) -> str:
         bullet = re.match(r"(?:●\s*)?", body)[0]
         body = body[len(bullet) :]
         vi = md_line(body) or translate_effect(body, model)
-        if not vi or sorted(re.findall(r"\d+", vi)) != sorted(re.findall(r"\d+", body)):
+        if not vi or not _same_numbers(body, vi):
             return ""
         out.append(bullet + " ".join(vi.split()))
     return "".join(out)

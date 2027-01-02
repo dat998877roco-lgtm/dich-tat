@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dichtat.app.card_phrases import translate_phrases
 
 # Tên Phase giữ tiếng Anh như viết trên lá bài.
-_LINES = {
+SCREEN_LINES = {
     "draw phase": "Draw Phase",
     "standby phase": "Standby Phase",
     "main phase 1": "Main Phase 1",
@@ -87,7 +87,7 @@ def screen_line(text: str) -> str | None:
     body = " ".join(x.strip() for x in lines)
     bare = body.rstrip(".!")
     tail = body[len(bare) :]
-    if (vi := _LINES.get(bare.lower())) is not None:
+    if (vi := SCREEN_LINES.get(bare.lower())) is not None:
         if bare.isupper() and bare.upper() != vi.upper():
             vi = vi.upper()
         # Nhãn xếp nhiều dòng ("Face-Up / Defense / Position"): ngắt đôi cho vừa ô.

@@ -139,6 +139,11 @@ MD_WORDS = {
     "Set": "Úp",
     "Cards in Deck": "Số lá trong Deck",
     "Deck Edit": "Sửa Deck",
+    "Edit Deck": "Sửa Deck",
+    "Deck": "Deck",
+    "Main Deck": "Main Deck",
+    "Extra Deck": "Extra Deck",
+    "Deck List": "Danh sách Deck",
     "Card Crafting": "Chế tạo lá bài",
     "Casual Duel": "Duel thường",
     "Rank Duel": "Duel xếp hạng",
@@ -277,6 +282,8 @@ def card_wording(source: str, vi: str) -> str:
     low = source.lower()
     if "destroy" in low and "negat" not in low:  # "cannot be destroyed" thành "bị vô hiệu"
         vi = re.sub(r"vô hiệu(?: hoá| hóa)?", "phá huỷ", vi)
+        if "discard" not in low:
+            vi = re.sub(r"(?<!phá )\b(?:huỷ|hủy)(?: bỏ)?\b", keep_case("phá huỷ"), vi, flags=re.I)
     if "main deck" not in low:
         vi = vi.replace("Main Deck", "Deck")
     return vi

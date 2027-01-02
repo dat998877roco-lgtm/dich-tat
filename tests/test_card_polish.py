@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from dichtat.app.card_names import escape_line
-from dichtat.app.card_polish import POLISHED, CardPolisher, polish, read_line
+from dichtat.app.card_polish import POLISHED, CardPolisher, _same_numbers, polish, read_line
 
 EFFECT = 'If this card is destroyed by battle:\nSpecial Summon 1 "Gusto" monster with 1500 ATK.'
 
@@ -143,3 +143,17 @@ def test_gpu_usage_is_read_from_nvidia_smi(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", missing)
     assert not gpu.is_free(0)
+
+
+@pytest.mark.parametrize(
+    ("source", "vi", "same"),
+    [
+        ("Draw 1 card.", "Rút một lá bài.", True),
+        ("Draw 1 card.", "Rút lá bài.", False),
+        ("Draw 2 cards, discard 1.", "Rút 2 lá bài, bỏ một lá.", True),
+        ("Gain 500 ATK.", "Tăng 50 ATK.", False),
+        ("Draw 1 card.", "Rút 1 lá bài trong 2 lượt.", False),
+    ],
+)
+def test_small_numbers_may_be_written_as_words(source, vi, same):
+    assert _same_numbers(source, vi) is same

@@ -166,7 +166,12 @@ def _handler(owner: XUnityServer) -> type[BaseHTTPRequestHandler]:
                 self._reply(400, "")
                 return
             try:
-                found = owner.other_game(game, text) if game else owner.translate(text)
+                if "©" in text:  # dòng bản quyền: tên công ty để nguyên
+                    found = text
+                elif game:
+                    found = owner.other_game(game, text)
+                else:
+                    found = owner.translate(text)
             except Exception as e:  # noqa: BLE001 - lỗi bộ dịch: báo lỗi cho XUnity, app vẫn chạy
                 log.warning("Dịch cho XUnity lỗi: %s", e)
                 self._reply(500, "")
