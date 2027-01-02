@@ -16,6 +16,7 @@ from pathlib import Path
 
 from dichtat.app.card_names import escape_line, translate_keeping_names
 from dichtat.app.card_rules import card_wording, md_line, translate_card
+from dichtat.app.md_screen import safe_letters
 from dichtat.app.mod_text import is_effect
 
 log = logging.getLogger("dichtat.mod")
@@ -191,4 +192,4 @@ class CardPolisher:
         if "//" in text + vi:  # XUnity hiểu là chú thích
             return
         with (folder / POLISHED).open("a", encoding="utf-8", newline="\n") as f:
-            f.write(f"{escape_line(text)}={escape_line(vi)}\n")
+            f.write(f"{escape_line(text)}={escape_line(safe_letters(vi))}\n")

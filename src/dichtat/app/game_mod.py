@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from dichtat.app.card_names import escape_line, load_names, xunity_preload
 from dichtat.app.card_polish import POLISHED, read_line
 from dichtat.app.card_rules import MD_WORDS, card_wording
-from dichtat.app.md_screen import SCREEN_LINES, same_terms
+from dichtat.app.md_screen import SCREEN_LINES, safe_letters, same_terms
 from dichtat.app.unity_games import UnityGame, steam_libraries
 from dichtat.config import data_dir
 from dichtat.context.profiles import GameProfile
@@ -379,7 +379,7 @@ def config_text(port: int, key: str = MASTER_DUEL, lang: str = "en") -> str:
 # lỗi liên tục trong game IL2CPP.
 FONT = "Bahnschrift"
 # Đổi khi cách dịch hay phông đổi: câu game đã nhớ bằng bản cũ được hỏi lại.
-WORDING = 5
+WORDING = 6
 # Ngôn ngữ chữ trong game -> mã của XUnity: nó bỏ qua câu không có chữ của tiếng đó.
 _XUNITY_LANGS = {"en": "en", "ja": "ja", "ko": "ko", "zh": "zh-CN", "zh-tw": "zh-TW"}
 GAME_LANGS = tuple(_XUNITY_LANGS)
@@ -400,6 +400,7 @@ def ready_lines(cards: Path | None) -> str:
         words.update({en.capitalize(): vi, en.title(): vi, en.upper(): vi.upper()})
     for en, vi in MD_WORDS.items():
         words.update({en: vi, en.title(): vi, en.upper(): vi.upper()})
+    words = {en: safe_letters(vi) for en, vi in words.items()}
     return xunity_preload([*names, *(n.upper() for n in names)], words)
 
 
@@ -496,7 +497,8 @@ def _reword(path: Path) -> None:
     lines = []
     for line in path.read_text("utf-8").splitlines():
         if (pair := read_line(line)) is not None:
-            line = f"{escape_line(pair[0])}={escape_line(same_terms(pair[0], card_wording(*pair)))}"
+            vi = safe_letters(same_terms(pair[0], card_wording(*pair)))
+            line = f"{escape_line(pair[0])}={escape_line(vi)}"
         lines.append(line)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

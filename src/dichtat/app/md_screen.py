@@ -48,6 +48,44 @@ SCREEN_LINES = {
     "currently open": "Đang mở",
     "destroy": "Phá huỷ",
     "manga-style card collection bundles": "Gói bộ sưu tập lá bài kiểu manga",
+    "general": "Chung",
+    "on": "Bật",
+    "off": "Tắt",
+    "auto": "Tự động",
+    "manual": "Thủ công",
+    "self chain": "Tự Chain",
+    "activation order settings": "Thứ tự kích hoạt",
+    "display face-down cards as transparent": "Hiện lá úp trong suốt",
+    "scenario voice": "Giọng nói cốt truyện",
+    "animation": "Hiệu ứng động",
+    "recommended": "Đề xuất",
+    "summon cut-ins": "Cảnh Triệu hồi",
+    "right-hand card list": "Danh sách lá bài bên phải",
+    "hide": "Ẩn",
+    "how to play": "Cách chơi",
+    "how to play/settings": "Cách chơi/Cài đặt",
+    "record of gems obtained": "Lịch sử nhận Gem",
+    "record of items obtained": "Lịch sử nhận vật phẩm",
+    "credit": "Credit",
+    "credits": "Credits",
+    "lifetime": "Trọn đời",
+    "activate a spell card": "Kích hoạt 1 Bài Phép",
+    "activate a trap card": "Kích hoạt 1 Bài Bẫy",
+    "important notes": "Lưu ý",
+    "to shop": "Đến Cửa hàng",
+    "duel pass (gold)": "Duel Pass (Gold)",
+    "duel pass (normal)": "Duel Pass (Normal)",
+    "deck menu": "Menu Deck",
+    "list of structure decks": "Danh sách Structure Deck",
+    "sample 5 card draw": "Rút thử 5 lá",
+    "select regulation": "Chọn luật",
+    "export": "Xuất",
+    "import": "Nhập",
+    "solo": "Solo",
+    "solo mode": "Chế độ Solo",
+    "training & challenges": "Luyện tập & thử thách",
+    "time": "Thời gian",
+    "don't miss out": "Đừng bỏ lỡ",
     "save duel": "Lưu Duel",
     "ranked duel": "Duel xếp hạng",
     "ranked duels": "Duel xếp hạng",
@@ -83,6 +121,9 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r'New (Selection Pack|Structure Deck) (".{2,60}") is here', re.I),
         r"\1 mới \2 đã có mặt",
     ),
+    (re.compile(r"In (\d+) ?h ?Unlocked", re.I), r"Mở sau \1 giờ"),
+    (re.compile(r"In (\d+) ?d ?Unlocked", re.I), r"Mở sau \1 ngày"),
+    (re.compile(r"In (\d+) ?m ?Unlocked", re.I), r"Mở sau \1 phút"),
     (re.compile(r"(\d+) LP Held", re.I), r"Đang giữ \1 LP"),
 )
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
@@ -234,6 +275,8 @@ _TERMS = tuple(
         (r"\bfield\b", "lĩnh vực|sân trường|chiến trường", "sân"),
         (r"\blevel", "cấp độ|mức độ", "Cấp"),
         (r"\bdestroy", "phá hủy", "phá huỷ"),
+        (r"\bmenu\b", "thực đơn", "Menu"),
+        (r"\bgrade\b", "lớp", "Grade"),
         (r"\beffects?\b", "ảnh hưởng|tác dụng", "hiệu ứng"),
     )
 )
@@ -246,6 +289,12 @@ _RANK_VI = {
     "PLATINUM": "bạch kim",
     "DIAMOND": "kim cương",
 }
+
+
+def safe_letters(vi: str) -> str:
+    """Bahnschrift thiếu đúng một chữ tiếng Việt là "ỷ" thường, trong game hiện thành ô vuông. Viết
+    theo kiểu khác cũng đúng chính tả: phá hủy, quỉ, kỉ niệm, tỉ lệ."""
+    return vi.replace("quỷ", "quỉ").replace("Quỷ", "Quỉ").replace("uỷ", "ủy").replace("ỷ", "ỉ")
 
 
 def same_terms(source: str, vi: str) -> str:

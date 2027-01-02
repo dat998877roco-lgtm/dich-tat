@@ -255,7 +255,7 @@ def test_old_install_gets_the_new_font_and_asks_again(game, packages, monkeypatc
         assert not game_mod.refresh("master-duel") and seen.is_file()
     assert game_mod.refresh("master-duel")
     assert "DECK=DECK\n" in ready.read_text("utf-8")
-    assert polished.read_text("utf-8") == ("Destroy 1 card.\\nA\\=B=Phá huỷ 1 lá bài.\\nA\\=B\n")
+    assert polished.read_text("utf-8") == ("Destroy 1 card.\\nA\\=B=Phá hủy 1 lá bài.\\nA\\=B\n")
     assert not seen.exists() and seen.with_suffix(".cu").is_file()
     ini = configparser.ConfigParser()
     ini.read(config, encoding="utf-8")

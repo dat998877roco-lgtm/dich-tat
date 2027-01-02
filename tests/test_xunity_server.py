@@ -167,10 +167,20 @@ def test_duel_screen_wording_is_used(server):
             "Select Xyz Material(s) to be detached.\n\uff080/2\uff09",
             "Chọn nguyên liệu Xyz để tách ra.\n\uff080/2\uff09",
         ),
-        ("Destroy", "Phá huỷ"),
+        ("Destroy", "Phá hủy"),
     ],
 )
 def test_lines_seen_in_real_duels(server, text, vi):
     s, service = server
     assert _get(s, "/translate?text=" + quote(text)) == (200, vi)
     assert service.asked == []
+
+
+def test_the_letter_the_font_lacks_is_never_sent(server):
+    s, service = server
+    for source, vi in (
+        ("Destroy", "Phá hủy"),
+        ("kỷ niệm, tỷ lệ, quỷ", "vi: kỉ niệm, tỉ lệ, quỉ"),
+        ("In 21h\nUnlocked", "Mở sau 21 giờ"),
+    ):
+        assert _get(s, "/translate?text=" + quote(source)) == (200, vi)

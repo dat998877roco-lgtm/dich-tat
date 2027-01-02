@@ -22,7 +22,13 @@ from dichtat.app.card_names import translate_keeping_names
 from dichtat.app.card_phrases import translate_phrases
 from dichtat.app.card_polish import translate_effect
 from dichtat.app.card_rules import rule_sentence, translate_card
-from dichtat.app.md_screen import same_terms, screen_dates, screen_line, translate_prompt
+from dichtat.app.md_screen import (
+    safe_letters,
+    same_terms,
+    screen_dates,
+    screen_line,
+    translate_prompt,
+)
 from dichtat.app.mod_text import is_effect, translate_pieces
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
@@ -186,7 +192,7 @@ def _handler(owner: XUnityServer) -> type[BaseHTTPRequestHandler]:
                 return
             if not found:  # XUnity ngừng dịch sau năm lần liền như vậy
                 log.warning("Không dịch được một câu %d ký tự cho XUnity", len(text))
-            self._reply(200 if found else 500, found)
+            self._reply(200 if found else 500, safe_letters(found))
 
         def _reply(self, status: int, body: str) -> None:
             data = body.encode("utf-8")

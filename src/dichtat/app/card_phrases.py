@@ -38,6 +38,10 @@ _HEADS = (
 )
 _HEAD = "|".join(p for p, _ in _HEADS)
 _TAILS = (
+    ("this card points to", "mà lá bài này chỉ tới"),
+    ("this monster points to", "mà quái thú này chỉ tới"),
+    ("that target points to", "mà mục tiêu đó chỉ tới"),
+    ("it points to", "mà nó chỉ tới"),
     ("your opponent controls", "đối thủ điều khiển"),
     ("you control", "bạn điều khiển"),
     ("of your opponent's", "của đối thủ"),
@@ -57,6 +61,7 @@ _TAILS = (
     ("on your side of the field", "bên sân của bạn"),
 )
 _QTY = (
+    r"[Aa]ny number of(?: your)?(?= )|"
     r"up to \d+|\d+ or more|\d+ or \d+|\d+|[Aa]ll(?: of)?(?: the)?|[Aa]n?\b|[Tt]hat|"
     r"[Tt]his|[Tt]hose|"
     r"[Tt]hese|[Ee]ach|[Aa]nother|[Tt]he"
@@ -92,7 +97,7 @@ _VERB_PHRASE = _PHRASE.pattern.replace(
     f"(?P<tail>{'|'.join(p for p, _ in _TAILS if not _ZONE_TAIL.fullmatch(p))})",
 )
 _VERB = re.compile(
-    r"(?<![\w-])(?:(?P<actor>[Yy]our opponent) (?P<must>must )?)?"
+    r"(?<![\w-])(?<!the )(?<!'s )(?:(?P<actor>[Yy]our opponent) (?P<must>must )?)?"
     r"(?P<verb>[Bb]anish(?:es)?|[Tt]argets?) "
     rf"(?:(?P<pron>it|them)(?![\w-])|{_VERB_PHRASE})"
     r"(?: from (?P<who>their|your) (?P<zone>field|hand|Deck|GY)"
@@ -107,6 +112,15 @@ _NONE = re.compile(
 _STAT = re.compile(r"(\d+) or (less|lower|more|higher) (ATK|DEF)\b")
 _TOP = re.compile(r"the top (?:(\d+) )?cards? of (your|their|your opponent's) Deck")
 _DECKS = {"your": "bạn", "their": "họ", "your opponent's": "đối thủ"}
+# Ô mà mũi tên Link chỉ tới, và "this turn" dính vào cụm sát thương: model ghép sai trật tự.
+_ZONE_AT = re.compile(
+    r"(?<![\w-])(?:(your|your opponent's|the|a) )?(?:Main Monster )?zone(?:s|\(s\))? "
+    r"(this card|that target|it) points to(?![\w-])"
+)
+_POINTERS = {"this card": "lá bài này", "that target": "mục tiêu đó", "it": "nó"}
+_BY_BATTLE = re.compile(
+    r"by battle or (?:an|your) opponent's card effects?(?P<now> this turn)?(?![\w-])"
+)
 _LP = re.compile(
     r"(?<![\w-])(?:([Yy]our) )?(?:Life Points|LP) (?:are|is) (\d+) or (less|lower|more|higher)\b"
 )
@@ -218,6 +232,10 @@ _WORDING = (
     (r"\bmaterial", "vật liệu|tài liệu", "nguyên liệu"),
     (r"\bcontrol", "kiểm soát", "điều khiển"),
     (r"\bopponent", "đối phương", "đối thủ"),
+    (r"\bdamage", "bị hư hại", "chịu sát thương"),
+    (r"\bdamage", "thiệt hại|hư hại", "sát thương"),
+    (r"\bLink Material", "nguyên liệu liên kết", "nguyên liệu Link"),
+    (r"\bhalved", "(?:trở nên |đã )?giảm một nửa", "giảm một nửa"),
     (r"\bdestr", "tiêu diệt|phá hủy", "phá huỷ"),
     (r"\bfield\b", "lĩnh vực(?: này)?|sân trường|chiến trường", "sân"),
     (r"\bfield\b", "(?<=rời khỏi )trường|(?<=trên )trường(?! hợp)", "sân"),
@@ -265,6 +283,8 @@ def _name_phrase(m: re.Match[str]) -> str | None:
             count = qty.replace(" or ", " hoặc ")
         elif low.startswith("up to"):
             count = "tối đa " + qty.split()[-1]
+        elif low.startswith("any"):
+            count, after = "số lượng tuỳ ý", "của bạn" if low.endswith("your") else ""
         elif low.startswith("all"):
             count = "tất cả"
         elif low in ("a", "an"):
@@ -368,6 +388,19 @@ def _mask(text: str) -> tuple[str, list[str]]:
     text = _DRAW.sub(lambda m: code(f"{'R' if m[1] == 'D' else 'r'}út {m[2]} lá bài"), text)
     text = _TOP.sub(
         lambda m: code(f"{m[1] or ''} lá bài trên cùng của Deck {_DECKS[m[2]]}".strip()), text
+    )
+    text = _ZONE_AT.sub(
+        lambda m: code(
+            f"ô{' của ' + _DECKS[m[1]] if m[1] in _DECKS else ''} mà {_POINTERS[m[2]]} chỉ tới"
+        ),
+        text,
+    )
+    text = _BY_BATTLE.sub(
+        lambda m: code(
+            "do giao chiến hoặc hiệu ứng lá bài của đối thủ"
+            + (" trong lượt này" if m["now"] else "")
+        ),
+        text,
     )
     text = _EFFECT_OF.sub(
         lambda m: code(

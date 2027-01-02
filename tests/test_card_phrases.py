@@ -138,3 +138,22 @@ def test_effect_of_a_monster_is_not_an_effect_on_a_monster():
     both = same("If it activates a Spell/Trap Card, or monster effect:")
     assert both == "If it activates 1 Phép/Bẫy, or hiệu ứng quái thú:"
     assert same("It is destroyed by card effects.") == "It is destroyed by hiệu ứng lá bài."
+
+
+@pytest.mark.parametrize(
+    ("source", "phrase"),
+    [
+        ("Tribute 1 monster this card points to now", "1 quái thú mà lá bài này chỉ tới"),
+        (
+            "Tribute any number of your monsters this card points to now",
+            "số lượng tuỳ ý quái thú của bạn mà lá bài này chỉ tới",
+        ),
+        ("summon it to your zone that target points to now", "ô của bạn mà mục tiêu đó chỉ tới"),
+        (
+            "took damage by battle or an opponent's card effect this turn now",
+            "do giao chiến hoặc hiệu ứng lá bài của đối thủ trong lượt này",
+        ),
+    ],
+)
+def test_link_arrows_and_damage_causes_stay_in_one_piece(source, phrase):
+    assert phrase in translate_phrases(source, lambda masked: masked)
