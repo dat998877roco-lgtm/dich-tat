@@ -175,6 +175,10 @@ def test_tray_asks_first_and_follows_the_result(qapp, game, packages, monkeypatc
         wait(1)
         assert "Đã cài" in notes[0] and c.xunity_mode
         assert "Gỡ" in tray.mod_action.text()
+        tray._confirm = lambda text: False
+        tray.mod_action.trigger()
+        assert not c._mod_busy and game_mod.is_installed()
+        tray._confirm = lambda text: "BepInEx" in text
         tray.mod_action.trigger()
         wait(2)
         assert "Đã gỡ" in notes[1] and not c.xunity_mode

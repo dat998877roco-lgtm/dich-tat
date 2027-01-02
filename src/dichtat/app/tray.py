@@ -133,7 +133,11 @@ class TrayIcon(QObject):
 
     def _change_mod(self) -> None:
         if self._mod_installed:
-            self._controller.remove_mod()
+            if self._confirm(
+                "Gỡ mod khỏi Master Duel và tắt cổng dịch?\n\n"
+                "Thư mục BepInEx trong game bị xoá cả, kể cả mod khác anh tự thêm vào đó."
+            ):
+                self._controller.remove_mod()
         elif self._confirm(
             "Tải BepInEx (34 MB) và XUnity (0,8 MB) rồi thêm vào thư mục Master Duel?\n\n"
             "Konami cấm mod. Tài khoản có thể bị khoá và mất đồ đã mua."
