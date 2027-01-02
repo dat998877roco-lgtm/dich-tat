@@ -133,3 +133,11 @@ class _Quiet:
         pass
 
     stop = start
+
+
+def test_duel_screen_wording_is_used(server):
+    s, service = server
+    assert _get(s, "/translate?text=Turn%203") == (200, "Lượt 3")
+    prompt = quote("Select the <c>card</c> to send to the <c>Graveyard</c>.")
+    assert _get(s, f"/translate?text={prompt}")[1] == ("Chọn <c>lá bài</c> để gửi vào <c>Mộ</c>.")
+    assert service.asked == []

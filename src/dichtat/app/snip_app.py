@@ -1366,6 +1366,9 @@ class SnipController(QObject):
 
     def _start_xunity(self) -> None:
         name = self.settings.translator
+        for key in game_mod.installed_mods():
+            if game_mod.refresh(key):
+                log.info("Đã cập nhật mod %s theo cách dịch mới", key)
         self._xunity_ctx = self._mod_context()
         # Gemini cũng lùi về Ollama khi hết lượt, nếu người dùng bật dự phòng.
         local = name == "ollama" or (name == "gemini" and self.settings.local_fallback)

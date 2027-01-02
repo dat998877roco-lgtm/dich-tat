@@ -21,6 +21,7 @@ from dichtat.app.card_names import translate_keeping_names
 from dichtat.app.card_phrases import translate_phrases
 from dichtat.app.card_polish import translate_effect
 from dichtat.app.card_rules import rule_sentence, translate_card
+from dichtat.app.md_screen import same_terms, screen_dates, screen_line, translate_prompt
 from dichtat.app.mod_text import is_effect, translate_pieces
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
@@ -29,6 +30,7 @@ log = logging.getLogger("dichtat.xunity")
 
 PORT = 17860
 MAX_CHARS = 2500  # trần MaxCharactersPerTranslation của XUnity
+_PROMPT_CHARS = 250  # câu nhắc trong trận ngắn; dài hơn là mô tả lá bài
 _BROWSER_HEADERS = ("Origin", "Referer", "Sec-Fetch-Site")
 _LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
@@ -86,7 +88,18 @@ class XUnityServer:
         ).start()
 
     def translate(self, text: str) -> str:
+        """Chữ của Master Duel: nhãn có sẵn, câu nhắc có thẻ màu, rồi mới tới model."""
+        if (ready := screen_line(text)) is not None:
+            return ready
+        text = screen_dates(text)
         ctx = self._context()
+        if len(text) <= _PROMPT_CHARS and (
+            prompt := translate_prompt(text, lambda line: self._translate_fast(line, ctx))
+        ):
+            return prompt
+        return same_terms(text, self._translate_text(text, ctx))
+
+    def _translate_text(self, text: str, ctx: TranslationContext) -> str:
         card = is_effect(text) or rule_sentence(text) is not None
         if not card and (
             fast := translate_keeping_names(text, lambda line: self._translate_fast(line, ctx))
