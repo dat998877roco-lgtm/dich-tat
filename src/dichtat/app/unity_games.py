@@ -6,7 +6,6 @@ import os
 import re
 import struct
 import zlib
-from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -113,16 +112,3 @@ def steam_libraries(steam: Path | None) -> list[Path]:
     except OSError:
         pass
     return list({os.path.normcase(p): p for p in libraries}.values())
-
-
-def find_games(libraries: Iterable[Path]) -> list[UnityGame]:
-    games: dict[str, UnityGame] = {}
-    for library in libraries:
-        try:
-            folders = list((library / "steamapps" / "common").iterdir())
-        except OSError:
-            continue
-        for folder in folders:
-            if (game := inspect(folder)) is not None:
-                games.setdefault(os.path.normcase(folder), game)
-    return sorted(games.values(), key=lambda g: g.name.lower())

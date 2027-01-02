@@ -1,4 +1,4 @@
-"""Hộp thoại chọn game Unity để cài hoặc gỡ mod dịch chữ."""
+"""Hộp thoại chọn game Unity hay Ren'Py để cài hoặc gỡ mod dịch chữ."""
 
 from __future__ import annotations
 
@@ -20,8 +20,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from dichtat.app import game_mod
-from dichtat.app.unity_games import UnityGame, find_games, inspect, steam_libraries
+from dichtat.app import game_mod, renpy_mod, unity_games
+from dichtat.app.renpy_mod import RenpyGame
+from dichtat.app.unity_games import UnityGame
 
 LANGS = (
     ("en", "Tiếng Anh"),
@@ -30,11 +31,27 @@ LANGS = (
     ("zh", "Tiếng Trung giản thể"),
     ("zh-tw", "Tiếng Trung phồn thể"),
 )
+Game = UnityGame | RenpyGame
 _ROLE = Qt.ItemDataRole.UserRole
 
 
-def _is_master_duel(game: UnityGame) -> bool:
+def _is_master_duel(game: Game) -> bool:
     return game.name == game_mod.GAME
+
+
+def inspect(folder: Path) -> Game | None:
+    return renpy_mod.inspect(folder) or unity_games.inspect(folder)
+
+
+def find_games(steam: Path | None) -> list[Game]:
+    found: list[Game] = []
+    for library in unity_games.steam_libraries(steam):
+        try:
+            folders = list((library / "steamapps" / "common").iterdir())
+        except OSError:
+            continue
+        found += [game for folder in folders if (game := inspect(folder)) is not None]
+    return found
 
 
 class ModDialog(QDialog):
@@ -45,13 +62,13 @@ class ModDialog(QDialog):
     def __init__(self, controller, parent: QWidget | None = None) -> None:  # noqa: ANN001
         super().__init__(parent)
         self._controller = controller
-        self._games: dict[str, UnityGame] = {}
-        self.setWindowTitle("Cài mod dịch vào game Unity")
+        self._games: dict[str, Game] = {}
+        self.setWindowTitle("Cài mod dịch vào game")
         self.setMinimumSize(520, 420)
 
         intro = QLabel(
-            "Chữ được dịch ngay trong game, không cần đè lên màn hình. Chỉ dùng cho game làm bằng "
-            "Unity. Nên dùng với game chơi đơn: game online có thể khoá tài khoản khi thấy mod."
+            "Chữ được dịch ngay trong game, không cần đè lên màn hình. Dùng cho game Unity "
+            "và Ren'Py. Nên dùng với game chơi đơn: game online có thể khoá tài khoản vì mod."
         )
         intro.setWordWrap(True)
         self.list = QListWidget()
@@ -83,17 +100,21 @@ class ModDialog(QDialog):
         threading.Thread(target=self._search, daemon=True).start()
 
     def _search(self) -> None:
-        games = find_games(steam_libraries(game_mod.steam_dir()))
+        games = find_games(game_mod.steam_dir())
         try:
             self._found.emit(games)
         except RuntimeError:  # hộp thoại đã đóng
             pass
 
-    def _on_found(self, games: list[UnityGame]) -> None:
+    def _on_found(self, games: list[Game]) -> None:
         for game in games:
             if not _is_master_duel(game):
                 self._games.setdefault(game.key, game)
-        self.note.setText("" if self._games else "Không thấy game Unity nào trong Steam")
+        self.note.setText(
+            ""
+            if self._games
+            else "Không thấy game nào cài được mod trong Steam. Game ngoài Steam: chọn thư mục"
+        )
         self._refresh()
 
     def _refresh(self, pick: str = "") -> None:
@@ -136,7 +157,7 @@ class ModDialog(QDialog):
     def add_folder(self, folder: Path) -> None:
         game = inspect(folder)
         if game is None:
-            self.note.setText("Thư mục này không phải game Unity")
+            self.note.setText("Thư mục này không phải game Unity hay Ren'Py")
         elif _is_master_duel(game):
             self.note.setText("Master Duel có mục cài riêng ở biểu tượng dưới khay")
         else:
@@ -153,15 +174,19 @@ class ModDialog(QDialog):
         if mod is not None:
             if self._confirm(
                 f"Gỡ mod khỏi {mod.name}?\n\n"
-                "Thư mục BepInEx trong game bị xoá cả, kể cả mod khác anh tự thêm vào đó."
+                f"Các mục bị xoá: {', '.join(mod.added)}. Mod khác để trong đó cũng mất."
             ):
                 self._start("Đang gỡ mod...")
                 self._controller.remove_game(key)
             return
         game = self._games[key]
-        size = sum(p.size for p in game_mod.packages_for(game)) / 1e6
+        if isinstance(game, RenpyGame):
+            ask = f"Thêm một tệp mod vào thư mục {game.name}?"
+        else:
+            size = sum(p.size for p in game_mod.packages_for(game)) / 1e6
+            ask = f"Tải mod ({size:.0f} MB) rồi thêm vào thư mục {game.name}?"
         if self._confirm(
-            f"Tải mod ({size:.0f} MB) rồi thêm vào thư mục {game.name}?\n\n"
+            f"{ask}\n\n"
             "Lần đầu dùng một ngôn ngữ thì tải thêm model dịch. Nếu đây là game online, tài khoản "
             "có thể bị khoá."
         ):

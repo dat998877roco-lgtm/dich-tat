@@ -12,6 +12,7 @@ import pytest
 
 from dichtat.app import game_mod, mod_games, unity_games
 from dichtat.app.game_mod import ModError
+from dichtat.app.mod_dialog import find_games
 from dichtat.app.mod_games import ModGames
 from dichtat.app.xunity_server import XUnityServer
 from dichtat.core.models import Translation, TranslationContext
@@ -90,8 +91,13 @@ def test_steam_search_and_stable_keys(tmp_path):
     _game(common, "B Game")
     _game(common, "A Game")
     (common / "Not Unity").mkdir()
-    games = unity_games.find_games([tmp_path, tmp_path / "gone"])
-    assert [g.name for g in games] == ["A Game", "B Game"]
+    vn = common / "My Novel"
+    (vn / "renpy").mkdir(parents=True)
+    (vn / "game").mkdir()
+    (vn / "novel.exe").write_bytes(b"x")
+    games = sorted(find_games(tmp_path), key=lambda g: g.name)
+    assert [g.name for g in games] == ["A Game", "B Game", "novel"]
+    assert find_games(None) == []
     assert games[0].key != games[1].key
     assert games[0].key == unity_games.inspect(common / "A Game").key
 
@@ -215,6 +221,17 @@ def test_dialog_installs_then_removes(qapp, tmp_path, packages, monkeypatch):
         d.action_button.click()
         _wait(qapp, lambda: d.action_button.text() == "Cài mod" and d.action_button.isEnabled())
         assert not c.xunity_mode and not (folder / "BepInEx").exists()
+        vn = tmp_path / "Novel"
+        (vn / "renpy").mkdir(parents=True)
+        (vn / "game").mkdir()
+        (vn / "novel.exe").write_bytes(b"x")
+        d.add_folder(vn)
+        d.action_button.click()
+        _wait(qapp, lambda: d.action_button.text() == "Gỡ mod" and d.action_button.isEnabled())
+        assert (vn / "game" / "zz_dichtat.rpy").is_file()
+        d.action_button.click()
+        _wait(qapp, lambda: d.action_button.text() == "Cài mod" and d.action_button.isEnabled())
+        assert list((vn / "game").iterdir()) == []
         d.add_folder(tmp_path)
         assert "không phải" in d.note.text()
     finally:

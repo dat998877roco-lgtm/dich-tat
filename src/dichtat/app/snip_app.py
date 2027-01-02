@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from dichtat.app import game_mod, mod_games
+from dichtat.app import game_mod, mod_games, renpy_mod
 from dichtat.app.card_polish import CardPolisher
 from dichtat.app.clipboard_mode import ClipboardWatcher
 from dichtat.app.history_dialog import HistoryDialog
@@ -57,6 +57,7 @@ from dichtat.app.overlay_items import (
     items_for_regions,
 )
 from dichtat.app.profile_dialog import ProfileDialog
+from dichtat.app.renpy_mod import RenpyGame
 from dichtat.app.result_window import ResultWindow, exclude_widget_from_capture
 from dichtat.app.settings import Settings, load_settings, save_settings
 from dichtat.app.settings_dialog import SettingsDialog
@@ -1464,14 +1465,18 @@ class SnipController(QObject):
 
         self._run_mod("Đang gỡ mod...", work)
 
-    def install_game(self, game: UnityGame, lang: str) -> None:
-        """Game Unity khác. Gọi sau khi người dùng đã đồng ý ở hộp thoại."""
+    def install_game(self, game: UnityGame | RenpyGame, lang: str) -> None:
+        """Game Unity hay Ren'Py. Gọi sau khi người dùng đã đồng ý ở hộp thoại."""
         port = self.settings.xunity_port
 
         def work() -> str:
             mod_games.prepare(self._load_draft(lang), lang)
-            packages = game_mod.fetch_packages(data_dir() / "mods", game_mod.packages_for(game))
-            game_mod.install_unity(game, packages, port, lang)
+            if isinstance(game, RenpyGame):
+                renpy_mod.install(game, port, lang)
+            else:
+                wanted = game_mod.packages_for(game)
+                packages = game_mod.fetch_packages(data_dir() / "mods", wanted)
+                game_mod.install_unity(game, packages, port, lang)
             return f"Đã cài mod. Mở {game.name} để dùng, lần đầu game mở lâu hơn"
 
         self._run_mod(f"Đang tải và cài mod cho {game.name}...", work)

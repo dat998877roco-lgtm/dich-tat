@@ -77,7 +77,7 @@ class TrayIcon(QObject):
         controller.mod_changed.connect(self._on_mod_changed)
         self._show_mod(game_mod.is_installed())
         self._mod_dialog: ModDialog | None = None
-        self.mod_games_action = QAction("Cài mod dịch vào game Unity khác...", menu)
+        self.mod_games_action = QAction("Cài mod dịch vào game khác...", menu)
         self.mod_games_action.triggered.connect(self._open_mod_dialog)
         self.overlay_action = QAction("Hiện bản dịch đè lên chữ", menu)
         self.overlay_action.setCheckable(True)
