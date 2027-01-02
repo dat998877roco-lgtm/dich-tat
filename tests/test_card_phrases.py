@@ -46,11 +46,11 @@ def test_dropped_code_falls_back_without_showing_codes():
 
 
 def test_wording_after_the_model():
-    said = {"Draw until you banish it.": "Vẽ cho đến khi cậu trục xuất nó."}
-    assert translate_phrases("Draw until you banish it.", said.get) == (
+    said = {"Draw until you banish half.": "Vẽ cho đến khi cậu trục xuất nó."}
+    assert translate_phrases("Draw until you banish half.", said.get) == (
         "Rút cho đến khi bạn loại khỏi trận nó."
     )
-    assert translate_phrases("Draw until you banish it.", lambda t: "") == ""
+    assert translate_phrases("Draw until you banish half.", lambda t: "") == ""
 
 
 def test_battle_positions_keep_vietnamese_order():
@@ -70,3 +70,26 @@ def test_zones_spell_kinds_counts_and_token_stats():
     assert "(Fiend/DARK/Level 1/ATK 0/DEF 0)" in same(
         'Get 1 "Metal Fiend Token" (Fiend/DARK/Level 1/ATK 0/DEF 0) now.'
     )
+
+
+def _echo(text: str) -> str:
+    return text
+
+
+@pytest.mark.parametrize(
+    ("english", "vietnamese"),
+    [
+        ("banish cards from their field face-down until", "Loại úp lá bài khỏi sân của họ until"),
+        ("If you control no cards,", "If bạn không điều khiển lá bài nào,"),
+        (
+            "Target 1 monster your opponent controls;",
+            "Chọn 1 quái thú đối thủ điều khiển làm mục tiêu;",
+        ),
+        ("if you do", "Nếu làm vậy"),
+        ("At resolution,", "Khi hiệu ứng được xử lý,"),
+        ("Activate 1 of these effects;", "Kích hoạt 1 trong các hiệu ứng sau;"),
+        ("1000 or less ATK", "ATK từ 1000 trở xuống"),
+    ],
+)
+def test_verbs_and_set_phrases(english: str, vietnamese: str) -> None:
+    assert translate_phrases(english, _echo) == vietnamese

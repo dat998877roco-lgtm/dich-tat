@@ -79,6 +79,23 @@ _PHRASE = re.compile(
     rf"(?P<head>(?:{_HEAD})(?:\(s\))?(?![\w-]| Zones?\b)|{_NAME})"
     rf"(?: (?P<tail>{'|'.join(p for p, _ in _TAILS)})(?![\w-]))?"
 )
+# Cụm động từ che cả câu chữ: che riêng danh từ thì model ghép động từ sai ("thêm loại khỏi trận",
+# "nhắm mục ... tiêu nó", "từ sân úp của họ").
+_VERB = re.compile(
+    r"(?<![\w-])(?P<verb>[Bb]anish(?:es)?|[Tt]argets?) "
+    rf"(?:(?P<pron>it|them)(?![\w-])|{_PHRASE.pattern})"
+    r"(?: from (?P<who>their|your) (?P<zone>field|hand|Deck|GY))?"
+    r"(?P<down>,? face-down(?! (?:Defense|Attack)))?"
+)
+_NONE = re.compile(
+    r"(?<![\w-])(?P<owner>[Yy]ou|[Yy]our opponent|[Tt]hey) controls? no " + _PHRASE.pattern
+)
+# "1000 or less ATK" -> "ATK từ 1000 trở xuống"; "the top 3 cards of your Deck".
+_STAT = re.compile(r"(\d+) or (less|lower|more|higher) (ATK|DEF)\b")
+_TOP = re.compile(r"the top (?:(\d+) )?cards? of (your|their|your opponent's) Deck")
+_DECKS = {"your": "bạn", "their": "họ", "your opponent's": "đối thủ"}
+_ZONES = {"field": "sân", "hand": "tay", "Deck": "Deck", "GY": "Mộ"}
+_OWNERS = {"you": "bạn", "your opponent": "đối thủ", "they": "họ"}
 _MOD = re.compile(
     rf"(?P<state>{_STATE})|Level (?P<level>\d+)(?P<lv> or (?:lower|higher))?|"
     rf"Rank (?P<rank>\d+)(?P<rk> or (?:lower|higher))?|(?P<attr>{_ATTR})|"
@@ -123,6 +140,11 @@ _FIXED = (
     ("face-up Defense Position", "thế thủ ngửa"),
     ("face-up Attack Position", "thế công ngửa"),
     (r"Normal or Special Summons?", "Triệu hồi thường hoặc đặc biệt"),
+    ("[Aa]ctivate 1 of these effects", "kích hoạt 1 trong các hiệu ứng sau"),
+    ("[Ii]f you do", "nếu làm vậy"),
+    ("[Aa]t resolution", "khi hiệu ứng được xử lý"),
+    ("(?:that|those) targets?", "mục tiêu đó"),
+    ("Link Rating", "Link Rating"),
     ("[Bb]oth players", "cả hai người chơi"),
     ("[Ee]ach player", "mỗi người chơi"),
     ("Field Zone", "Ô Môi Trường"),
@@ -151,6 +173,8 @@ _WORDING = (
     (r"\bSet\b", "Set|Đặt ra|Thiết lập|thiết lập", "úp"),
     (r"\bTribut", "Tribut(?:e|ed|ing)?|cống nạp|cống hiến", "hiến tế"),
     (r"\bLevel", "Level", "Cấp"),
+    (r"\bexcavat", "khai quật", "lật xem"),
+    (r"\bmaterial", "vật liệu|tài liệu", "nguyên liệu"),
     (r"\bcontrol", "kiểm soát", "điều khiển"),
     (r"\bopponent", "đối phương", "đối thủ"),
     (r"\bdestr", "tiêu diệt|phá hủy", "phá huỷ"),
@@ -220,6 +244,36 @@ def _name_phrase(m: re.Match[str]) -> str | None:
     return out[:1].upper() + out[1:] if m[0][0].isupper() and noun else out
 
 
+def _noun(m: re.Match[str]) -> str:
+    """Cụm danh từ đứng giữa câu tiếng Việt (chữ đầu không viết hoa theo động từ tiếng Anh)."""
+    out = _name_phrase(m) or next(vi for p, vi in _HEADS if re.fullmatch(p, m["head"]))
+    return out[:1].lower() + out[1:] if out.startswith(("Tất", "Tối", "Mỗi", "Từ")) else out
+
+
+def _none_phrase(m: re.Match[str]) -> str:
+    """ "you control no cards" -> "bạn không điều khiển lá bài nào"."""
+    out = f"{_OWNERS[m['owner'].lower()]} không điều khiển {_noun(m)} nào"
+    return out[:1].upper() + out[1:] if m[0][0].isupper() else out
+
+
+def _verb_phrase(m: re.Match[str]) -> str:
+    obj = {"it": "nó", "them": "chúng"}[m["pron"]] if m["pron"] else _noun(m)
+    zone = ""
+    if m["who"]:
+        owner = "họ" if m["who"] == "their" else "bạn"
+        zone = f" khỏi {_ZONES[m['zone']]} của {owner}"
+    if m["verb"].lower().startswith("banish"):
+        down = "úp " if m["down"] else ""
+        out = f"loại {down}{obj.replace(' từ ', ' khỏi ')}{zone}"
+    else:
+        # "Chọn 1 quái thú làm mục tiêu"; còn vế bổ nghĩa phía sau thì "chọn mục tiêu là ...".
+        more = re.match(r" (?:with|that|whose|except|of|in|on|or|and)\b", m.string[m.end() :])
+        out = f"chọn mục tiêu là {obj}{zone}" if more else f"chọn {obj}{zone} làm mục tiêu"
+        if m["down"]:
+            out += " úp"
+    return out[:1].upper() + out[1:] if m["verb"][0].isupper() else out
+
+
 def _mask(text: str) -> tuple[str, list[str]]:
     found: list[str] = []
 
@@ -232,6 +286,15 @@ def _mask(text: str) -> tuple[str, list[str]]:
         return m[0] if vi is None else code(vi)
 
     text = _TOKEN_STATS.sub(lambda m: code(m[0]), text)
+    text = _STAT.sub(
+        lambda m: code(f"{m[3]} từ {m[1]} trở {'xuống' if m[2] in ('less', 'lower') else 'lên'}"),
+        text,
+    )
+    text = _TOP.sub(
+        lambda m: code(f"{m[1] or ''} lá bài trên cùng của Deck {_DECKS[m[2]]}".strip()), text
+    )
+    text = _NONE.sub(lambda m: code(_none_phrase(m)), text)
+    text = _VERB.sub(lambda m: code(_verb_phrase(m)), text)
     text = _PHRASE.sub(phrase, text)
     text = _FIXED_RE.sub(lambda m: code(_FIXED[m.lastindex - 1][1]), text)
     return text, found
