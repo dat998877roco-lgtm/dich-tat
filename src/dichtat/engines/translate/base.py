@@ -39,7 +39,9 @@ class Translator(Protocol):
         """Tên model, đưa vào khóa cache để đổi model không dùng nhầm bản dịch cũ."""
         ...
 
-    def translate(self, segments: Sequence[Segment], ctx: TranslationContext) -> dict[int, str]:
+    def translate(
+        self, segments: Sequence[Segment], ctx: TranslationContext
+    ) -> dict[int, str]:
         """Dịch một lô đoạn. Trả về {region_id: bản dịch}.
 
         Được phép thiếu id (model bỏ sót); bên gọi sẽ xử lý. Không được trả id lạ.
