@@ -6,8 +6,10 @@ import configparser
 import hashlib
 import re
 import socket
+import sys
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -214,3 +216,11 @@ def test_busy_port_is_reported_after_install(qapp, game, packages):
             assert "đang bận" in notes[0] and not c.xunity_mode
         finally:
             c.stop()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="hỏi danh sách tiến trình của Windows")
+def test_running_process_is_found_by_name():
+    from dichtat.platform.win32 import process_running
+
+    assert process_running(Path(sys.executable).name.upper())
+    assert not process_running("khong-co-chuong-trinh-nay.exe")

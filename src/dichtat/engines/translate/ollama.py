@@ -143,6 +143,9 @@ class OllamaTranslator:
                         cut.set()
                         with contextlib.suppress(OSError):
                             sock.shutdown(socket.SHUT_RDWR)
+                        # Trên Windows, shutdown không đánh thức lệnh đọc đang chờ: đóng hẳn.
+                        with contextlib.suppress(OSError):
+                            socket.close(sock.detach())
                         return
 
             threading.Thread(target=watch, daemon=True).start()

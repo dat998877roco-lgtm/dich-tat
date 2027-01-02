@@ -29,6 +29,7 @@ log = logging.getLogger("dichtat.mod")
 
 GAME = "Yu-Gi-Oh! Master Duel"
 _GAME_DLL = "GameAssembly.dll"
+_GAME_EXE = "masterduel.exe"
 
 # Dùng khi người dùng chưa chọn hồ sơ riêng. Model nhỏ dịch "face-up" thành "úp mặt", ngược nghĩa.
 CARD_PROFILE = GameProfile(
@@ -262,9 +263,15 @@ def text_dir() -> Path | None:
 
 
 def is_open() -> bool:
+    """Hỏi danh sách tiến trình: gọi hai lần mỗi giây, mở tệp DLL như `_check_closed` có thể vướng
+    đúng lúc game đang nạp tệp."""
     found = _read_record()
     if found is None:
         return False
+    if sys.platform == "win32":
+        from dichtat.platform.win32 import process_running
+
+        return process_running(_GAME_EXE)
     try:
         _check_closed(found[0])
     except ModError:
