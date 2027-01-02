@@ -76,7 +76,7 @@ _ONE_MOD = "|".join(
 _PHRASE = re.compile(
     rf"(?<![\w-])(?:(?P<qty>{_QTY}) )?"
     rf"(?P<mods>(?:(?:{_ONE_MOD}),? )*)"
-    rf"(?P<head>(?:{_HEAD})(?:\(s\))?(?![\w-])|{_NAME})"
+    rf"(?P<head>(?:{_HEAD})(?:\(s\))?(?![\w-]| Zones?\b)|{_NAME})"
     rf"(?: (?P<tail>{'|'.join(p for p, _ in _TAILS)})(?![\w-]))?"
 )
 _MOD = re.compile(
@@ -92,6 +92,13 @@ _STATES = {
     "destroyed": "bị phá huỷ",
     "equipped": "được trang bị",
     "other": "khác",
+}
+_SPELL_KINDS = {
+    "Normal": "Thường",
+    "Continuous": "Duy trì",
+    "Quick-Play": "Nhanh",
+    "Equip": "Trang bị",
+    "Field": "Môi Trường",
 }
 _BOUND = {" or lower": " trở xuống", " or higher": " trở lên", None: ""}
 # Cụm cố định model dịch sai ("cầu thủ", "lĩnh vực", "Vùng con lắc"): che như cụm danh từ.
@@ -112,6 +119,9 @@ _FIXED = (
             ("Pendulum", "Pendulum"),
         )
     ),
+    ("face-down Defense Position", "thế thủ úp"),
+    ("face-up Defense Position", "thế thủ ngửa"),
+    ("face-up Attack Position", "thế công ngửa"),
     (r"Normal or Special Summons?", "Triệu hồi thường hoặc đặc biệt"),
     ("[Bb]oth players", "cả hai người chơi"),
     ("[Ee]ach player", "mỗi người chơi"),
@@ -130,6 +140,8 @@ _FIXED = (
 _FIXED_RE = re.compile(r"(?<![\w-])(?:" + "|".join(f"({p})" for p, _ in _FIXED) + r")(?![\w-])")
 # Xuống dòng, ●, thẻ định dạng và ranh giới câu: giữ nguyên, dịch từng mẩu ở giữa.
 _BREAK = re.compile(r"(\s*\r?\n\s*|\s*●\s*|</?[a-zA-Z#][^<>]*>|(?<=[.;:])[ \t]+(?=[A-Z(\"“]))")
+# "(Fiend/DARK/Level 1/ATK 0/DEF 0)" sau tên Token: giữ nguyên như dòng tộc/loại quái.
+_TOKEN_STATS = re.compile(r"\([A-Za-z -]+/[A-Z]+/[^()\n]*\)")
 _CODE = re.compile(r"X(\d+)Z", re.IGNORECASE)
 # (có trong câu gốc, model viết, cách viết đúng)
 _WORDING = (
@@ -177,6 +189,8 @@ def _name_phrase(m: re.Match[str]) -> str | None:
     else:
         word = head.removesuffix("(s)")
         noun = next(vi for p, vi in _HEADS if re.fullmatch(p, word))
+        if noun not in ("quái thú", "Token", "lá bài"):  # cùng cách gọi với MD_WORDS
+            kinds = [_SPELL_KINDS.get(k, k) for k in kinds]
     count, after = "", ""
     if qty:
         low = qty.lower()
@@ -199,7 +213,7 @@ def _name_phrase(m: re.Match[str]) -> str | None:
         elif low == "these":
             after = "này"
     if "or more" in (qty or ""):
-        count = f"{qty.split()[0]} trở lên"
+        count, after = f"từ {qty.split()[0]}", "trở lên"
     rest = " ".join(x for x in (noun, *kinds, *names, *detail, *state) if x)
     end = next((vi for p, vi in _TAILS if tail and re.fullmatch(p, tail)), "")
     out = " ".join(x for x in (count, rest, after, end) if x)
@@ -217,6 +231,7 @@ def _mask(text: str) -> tuple[str, list[str]]:
         vi = _name_phrase(m)
         return m[0] if vi is None else code(vi)
 
+    text = _TOKEN_STATS.sub(lambda m: code(m[0]), text)
     text = _PHRASE.sub(phrase, text)
     text = _FIXED_RE.sub(lambda m: code(_FIXED[m.lastindex - 1][1]), text)
     return text, found

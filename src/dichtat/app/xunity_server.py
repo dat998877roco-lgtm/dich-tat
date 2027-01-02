@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from dichtat.app.card_names import translate_keeping_names
+from dichtat.app.card_phrases import translate_phrases
 from dichtat.app.card_rules import card_wording, rule_sentence, translate_card
 from dichtat.app.mod_text import is_effect, translate_pieces
 from dichtat.core.models import ContentKind, Segment, TranslationContext
@@ -87,9 +88,14 @@ class XUnityServer:
         ):
             return fast
 
+        if self._light_only():
+
+            def light(chunk: str) -> str:
+                return translate_phrases(chunk, lambda line: self._translate_fast(line, ctx))
+
+            return translate_card(text, light)
+
         def main(line: str) -> str:
-            if self._light_only():
-                return self._translate_fast(line, ctx)
             if self._service is None:  # câu khuôn không cần model
                 self._service = self._make_service()
             service = self._service

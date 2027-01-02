@@ -51,3 +51,22 @@ def test_wording_after_the_model():
         "Rút cho đến khi bạn loại khỏi trận nó."
     )
     assert translate_phrases("Draw until you banish it.", lambda t: "") == ""
+
+
+def test_battle_positions_keep_vietnamese_order():
+    done = translate_phrases("Change it to face-down Defense Position.", lambda s: s)
+    assert done == "Change it to thế thủ úp."
+
+
+def test_zones_spell_kinds_counts_and_token_stats():
+    def same(text):
+        return translate_phrases(text, lambda s: s)
+
+    assert same("Move it to a Monster Zone.") == "Move it to a Ô Quái Thú."
+    assert same("Add 1 Field Spell from your Deck.") == "Add 1 Phép Môi Trường từ Deck của bạn."
+    assert same('If you have 3 or more "Batteryman" monsters.') == (
+        'If you have từ 3 quái thú "Batteryman" trở lên.'
+    )
+    assert "(Fiend/DARK/Level 1/ATK 0/DEF 0)" in same(
+        'Get 1 "Metal Fiend Token" (Fiend/DARK/Level 1/ATK 0/DEF 0) now.'
+    )
