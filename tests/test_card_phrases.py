@@ -245,6 +245,9 @@ def test_quoted_effects_are_translated_but_names_are_kept():
         ("1 card from your hand or GY", "1 lá bài từ tay hoặc Mộ của bạn"),
         ("twice each, this turn", "Mỗi quái thú hai lần trong lượt này"),
         ("● DARK & EARTH", "● DARK & EARTH"),
+        ("2 LIGHT and/or DARK monsters", "2 quái thú hệ LIGHT và/hoặc DARK"),
+        ('linked "Codebreaker" monsters', 'Quái thú "Codebreaker" đang Link'),
+        ("on the field or in either GY", "Trên sân hoặc trong Mộ của một trong hai bên"),
     ],
 )
 def test_faults_seen_in_the_game_on_2_january(english, vietnamese):

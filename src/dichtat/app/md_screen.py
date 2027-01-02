@@ -349,6 +349,7 @@ _TERMS = tuple(
         (r"\blevel", "cấp độ|mức độ", "Cấp"),
         (r"\bdestroy", "phá hủy", "phá huỷ"),
         (r"\branks?\b", "thứ hạng|cấp bậc|hàng ngũ", "hạng"),
+        (r"\banimations?\b.*\bplay\b", "chơi", "phát"),
         (r"\breset\b", "thiết lập lại", "đặt lại"),
         (r"\bSet$", "thiết lập", "Set"),
         (r"\bStructure Deck", "cấu trúc (?:deck|bộ bài)", "Structure Deck"),
