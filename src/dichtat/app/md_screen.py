@@ -1,0 +1,224 @@
+"""Chữ trên màn đấu và menu Master Duel: câu có sẵn, câu nhắc có thẻ màu, và một cách gọi chung.
+
+Model nhanh dịch nhãn ngắn không có ngữ cảnh ("Turn 3" thành "Bước sang tuổi 3", "Save Duel"
+thành "Cứu Duel"), còn câu nhắc bị cắt ở từng thẻ màu thì mỗi mẩu một nghĩa.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+from dichtat.app.card_phrases import translate_phrases
+
+# Tên Phase giữ tiếng Anh như viết trên lá bài.
+_LINES = {
+    "draw phase": "Draw Phase",
+    "standby phase": "Standby Phase",
+    "main phase 1": "Main Phase 1",
+    "main1 phase": "Main Phase 1",
+    "battle phase": "Battle Phase",
+    "main phase 2": "Main Phase 2",
+    "main2 phase": "Main Phase 2",
+    "end phase": "End Phase",
+    "standby": "Standby",
+    "battle": "Battle",
+    "end": "End",
+    "select phase to change to": "Chọn Phase muốn chuyển đến",
+    "going first": "Đi trước",
+    "going second": "Đi sau",
+    "please choose to go first or second": "Hãy chọn đi trước hoặc đi sau",
+    "effect resolution": "Xử lý hiệu ứng",
+    "chain": "Chain",
+    "pay": "Trả",
+    "cost": "Cost",
+    "send": "Gửi",
+    "battle damage": "Sát thương chiến đấu",
+    "activated spell": "Phép được kích hoạt",
+    "activated trap": "Bẫy được kích hoạt",
+    "face-up attack position": "Thế công ngửa",
+    "face-up defense position": "Thế thủ ngửa",
+    "face-down defense position": "Thế thủ úp",
+    "save duel": "Lưu Duel",
+    "duel menu": "Menu Duel",
+    "free duel": "Duel tự do",
+    "event duel": "Duel sự kiện",
+    "rating duels": "Duel tính điểm",
+    "enter rating duels": "Vào Duel tính điểm",
+    "copy from my deck": "Chép từ Deck của tôi",
+    "master duel proficiency test": "Bài kiểm tra trình độ Master Duel",
+    "rank up": "Lên hạng",
+    "grade": "Grade",
+    "rookie": "ROOKIE",
+    "bronze": "BRONZE",
+    "silver": "SILVER",
+    "gold": "GOLD",
+    "platinum": "PLATINUM",
+    "diamond": "DIAMOND",
+}
+_RANKS = "ROOKIE|BRONZE|SILVER|GOLD|PLATINUM|DIAMOND|MASTER"
+_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"Turn (\d+)", re.I), r"Lượt \1"),
+    (
+        re.compile(rf"(\d+) more Duels? until ({_RANKS}) Tier (\d+)", re.I),
+        r"Còn \1 Duel nữa để lên \2 Bậc \3",
+    ),
+    (re.compile(r"(\d+) LP Held", re.I), r"Đang giữ \1 LP"),
+)
+_MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_MONTH = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
+# "29 Dec 11:00": phải có giờ theo sau, để "2 May" trong câu thường không thành ngày.
+_DAY_MONTH = re.compile(rf"\b(\d{{1,2}}) ({_MONTH})[a-z]*\.?(?=,? \d{{1,2}}:\d{{2}})")
+
+
+def screen_dates(text: str) -> str:
+    """ "29 Dec 11:00 - 04 Jan 10:59" -> "29/12 11:00 - 4/1 10:59"."""
+    return _DAY_MONTH.sub(lambda m: f"{int(m[1])}/{_MONTHS[m[2].lower()]}", text)
+
+
+def screen_line(text: str) -> str | None:
+    """Bản dịch có sẵn của một nhãn hay một dòng màn hình. None khi chưa có."""
+    lines = text.strip().split("\n")
+    body = " ".join(x.strip() for x in lines)
+    bare = body.rstrip(".!")
+    tail = body[len(bare) :]
+    if (vi := _LINES.get(bare.lower())) is not None:
+        if bare.isupper() and bare.upper() != vi.upper():
+            vi = vi.upper()
+        # Nhãn xếp nhiều dòng ("Face-Up / Defense / Position"): ngắt đôi cho vừa ô.
+        if len(lines) > 1 and " " in vi:
+            words = vi.split()
+            half = (len(words) + 1) // 2
+            vi = " ".join(words[:half]) + "\n" + " ".join(words[half:])
+        return vi + tail
+    for pattern, out in _PATTERNS:
+        if m := pattern.fullmatch(bare):
+            return m.expand(out) + tail
+    dated = screen_dates(body)
+    if dated != body and not re.search(r"[^\W\d_]", dated):
+        return dated
+    return None
+
+
+# ----- câu nhắc có thẻ màu -----
+_SPAN = re.compile(r"<(c|color)(=[^<>]*)?>([^<>]*)</\1>")
+_ANY_TAG = re.compile(r"</?(?:c|color)(?:=[^<>]*)?>")
+_INSIDE = {
+    "card": "lá bài",
+    "cards": "lá bài",
+    "card(s)": "lá bài",
+    "monster": "quái thú",
+    "monster(s)": "quái thú",
+    "xyz material": "nguyên liệu Xyz",
+    "xyz material(s)": "nguyên liệu Xyz",
+    "graveyard": "Mộ",
+    "gy": "Mộ",
+    "deck": "Deck",
+    "extra deck": "Extra Deck",
+    "hand": "tay",
+    "field": "sân",
+    "activated": "được kích hoạt",
+    "activate": "kích hoạt",
+    "chain": "Chain",
+    "spell": "Phép",
+    "trap": "Bẫy",
+}
+# Câu nhắc gặp thật trong game, dịch bằng tay. X1Z, X2Z là chữ trong thẻ theo thứ tự.
+_PROMPTS = {
+    "select the x1z to send to the x2z.": "Chọn X1Z để gửi vào X2Z.",
+    "select the x1z to add from your x2z to your x3z.": (
+        "Chọn X1Z để thêm từ X2Z của bạn lên X3Z."
+    ),
+    "select x1z to be detached.": "Chọn X1Z để tách ra.",
+    "select x1z to be detached": "Chọn X1Z để tách ra.",
+}
+
+
+def _inside(text: str) -> str | None:
+    """Cụm tiếng Việt cho chữ trong một thẻ. None khi không chắc."""
+    low = text.strip().lower()
+    if (vi := _INSIDE.get(low)) is not None:
+        return vi
+    if text[:1] in '"“' or not re.search(r"[a-z]", text):  # tên lá, số, chữ hoa hết
+        return text
+    found = translate_phrases(text, lambda masked: masked)
+    return found if found.lower() != low else None
+
+
+def translate_prompt(text: str, translate: Callable[[str], str]) -> str:
+    """Dịch cả câu nhắc một lượt, chữ trong thẻ màu được che rồi trả về đúng thẻ.
+
+    Rỗng khi không có thẻ, thẻ lồng nhau, chữ trong thẻ chưa biết hay model làm rơi mã: nơi gọi
+    dùng cách cũ."""
+    spans: list[str] = []
+    known = True
+
+    def hide(m: re.Match[str]) -> str:
+        nonlocal known
+        # Chữ trong ngoặc kép là tên lá: giữ nguyên.
+        named = text[: m.start()].endswith(('"', "“"))
+        vi = m[3] if named else _inside(m[3])
+        known = known and vi is not None
+        spans.append(f"<{m[1]}{m[2] or ''}>{vi}</{m[1]}>")
+        return f"X{len(spans)}Z"
+
+    masked = _SPAN.sub(hide, text)
+    if not spans or not known or _ANY_TAG.search(masked):
+        return ""
+    body = " ".join(masked.split())
+    out = _PROMPTS.get(body.lower()) or same_terms(text, translate(masked))
+    if sorted(int(n) for n in re.findall(r"X(\d+)Z", out)) != list(range(1, len(spans) + 1)):
+        return ""
+    # "X is activated": "là được kích hoạt" đọc không ra tiếng Việt.
+    for i, span in enumerate(spans, 1):
+        if "được kích hoạt" in span:
+            out = out.replace(f"là X{i}Z", f"đã X{i}Z")
+    return re.sub(r"X(\d+)Z", lambda m: spans[int(m[1]) - 1], out)
+
+
+# ----- một cách gọi trên mọi màn hình -----
+# (có trong câu gốc, model viết, cách viết chung)
+_TERMS = tuple(
+    (re.compile(source, re.I), re.compile(rf"(?<!\w)(?:{said})(?!\w)", re.I), right)
+    for source, said, right in (
+        (r"\bdecks?\b", "bộ bài", "Deck"),
+        (r"\b(?:graveyard|GY)\b", "nghĩa địa|nghĩa trang", "Mộ"),
+        (r"\bduel", "(?:trận |cuộc )?đấu tay đôi|quyết đấu", "Duel"),
+        (r"\bfield\b", "lĩnh vực|sân trường|chiến trường", "sân"),
+        (r"\blevel", "cấp độ|mức độ", "Cấp"),
+        (r"\beffects?\b", "ảnh hưởng|tác dụng", "hiệu ứng"),
+    )
+)
+_YOU = re.compile(r"\byou(?:r|rs|rself)?\b", re.I)
+_RANK_VI = {
+    "ROOKIE": "tân binh",
+    "BRONZE": "đồng",
+    "SILVER": "bạc",
+    "GOLD": "vàng",
+    "PLATINUM": "bạch kim",
+    "DIAMOND": "kim cương",
+}
+
+
+def same_terms(source: str, vi: str) -> str:
+    """Thống nhất cách gọi trong bản dịch: Deck, Mộ, Duel, sân, bạn, Cấp, Bậc, tên hạng."""
+
+    def keep_case(right: str) -> Callable[[re.Match[str]], str]:
+        return lambda m: right[:1].upper() + right[1:] if m[0][:1].isupper() else right
+
+    for has, said, right in _TERMS:
+        if has.search(source):
+            vi = said.sub(keep_case(right), vi)
+    vi = re.sub(r"(?<=\w) ?\(s\)", "", vi)
+    if _YOU.search(source):
+        # "anh ấy" là người thứ ba, "tiếng Anh" là tiếng.
+        vi = re.sub(r"(?<!tiếng )(?<!\w)([Aa]nh|[Cc]ậu)(?!\w)(?! ấy| ta| hùng)",
+                    lambda m: "Bạn" if m[1][0].isupper() else "bạn", vi)  # fmt: skip
+    if re.search(r"\bTier\b", source, re.I):
+        words = "tầng|bậc" if re.search(r"\blevel\b", source, re.I) else "tầng|bậc|cấp"
+        vi = re.sub(rf"(?<!\w)(?:{words})(?= \d)", keep_case("bậc"), vi, flags=re.I)
+    for rank, said in _RANK_VI.items():
+        # Chỉ khi câu gốc viết hoa hết: "Gold" đứng riêng còn là vàng thật.
+        if re.search(rf"\b{rank}\b", source):
+            vi = re.sub(rf"(?<!\w){said}(?!\w)", rank, vi, flags=re.I)
+    return vi
