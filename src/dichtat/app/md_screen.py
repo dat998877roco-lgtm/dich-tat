@@ -341,6 +341,8 @@ def same_terms(source: str, vi: str) -> str:
         if has.search(source):
             vi = said.sub(keep_case(right), vi)
     vi = re.sub(r"(?<=\w) ?\(s\)", "", vi)
+    vi = re.sub(r"\bKiểm tra (.{2,60}?) là tốt\b", r"Xem thêm \1 nữa nhé", vi)
+    vi = re.sub(r"\b(\d) ?\+ ?(\d) URS\b", r"\1+\2 UR", vi)
     if _YOU.search(source):
         # "anh ấy" là người thứ ba, "tiếng Anh" là tiếng.
         vi = re.sub(r"(?<!tiếng )(?<!\w)([Aa]nh|[Cc]ậu)(?!\w)(?! ấy| ta| hùng)",

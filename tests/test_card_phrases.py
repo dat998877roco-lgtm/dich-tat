@@ -162,6 +162,7 @@ def test_link_arrows_and_damage_causes_stay_in_one_piece(source, phrase):
 @pytest.mark.parametrize(
     ("source", "phrase"),
     [
+        ("Must first be Fusion Summoned now", "Trước tiên phải được Triệu hồi Fusion"),
         ("Must be Ritual Summoned now", "Phải được Triệu hồi Ritual"),
         ("a monster(s) would be Special Summoned now", "1 quái thú sẽ được Triệu hồi đặc biệt"),
         ("x; negate that effect now", "vô hiệu hiệu ứng đó"),

@@ -83,3 +83,11 @@ def test_same_terms(source: str, said: str, right: str) -> None:
 def test_card_name_in_quotes_stays() -> None:
     found = translate_prompt('"<c>Ash Blossom</c>" is <c>activated</c>.', lambda masked: masked)
     assert found == '"<c>Ash Blossom</c>" is <c>được kích hoạt</c>.'
+
+
+def test_phrases_inside_a_longer_line_are_tidied():
+    vi = 'Chỉ trong thời gian ngắn! Kiểm tra "S-Force" là tốt! 2 + 1 URS!'
+    out = same_terms("For a limited time! Check out it as well! 2+1 URs!", vi)
+    assert out == 'Chỉ trong thời gian ngắn! xem thêm "S-Force" nữa nhé! 2+1 UR!'.replace(
+        "xem", "Xem"
+    )

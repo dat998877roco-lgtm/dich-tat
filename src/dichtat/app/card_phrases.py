@@ -221,7 +221,8 @@ _FIXED = (
     *(
         (rf"{before}{en} Summoned", f"{start} Triệu hồi {vi}")
         for before, start in (
-            ("[Mm]ust (?:first )?be ", "phải được"),
+            ("[Mm]ust first be ", "trước tiên phải được"),
+            ("[Mm]ust be ", "phải được"),
             ("(?:would|will) be ", "sẽ được"),
             ("(?:is |was |are |be )?", "được"),
         )
@@ -255,6 +256,8 @@ _FIXED = (
     ("that effect", "hiệu ứng đó"),
     ("those effects", "các hiệu ứng đó"),
     ("from either (?:GY|Graveyard)", "từ Mộ của một trong hai bên"),
+    ("returns? that target to", "trả mục tiêu đó về"),
+    ("the Extra Deck", "Extra Deck"),
     ("its controller", "người điều khiển nó"),
     ("the turn it was Set", "ngay trong lượt nó được úp"),
     ("twice each", "mỗi quái thú hai lần"),

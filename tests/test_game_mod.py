@@ -244,7 +244,13 @@ def test_old_install_gets_the_new_font_and_asks_again(game, packages, monkeypatc
     ready = seen.with_name("dich-tat.txt")
     ready.write_text("DECK=BỘ BÀI\n", encoding="utf-8")
     polished = seen.with_name("dich-tat-la-bai.txt")
-    polished.write_text("Destroy 1 card.\\nA\\=B=Hủy 1 lá bài.\\nA\\=B\n", encoding="utf-8")
+    story = (
+        "Long ago this dragon swore to destroy the whole valley, and nobody came back since then."
+    )
+    polished.write_text(
+        f"{story}\\nA\\=B=Rồng thề hủy cả thung lũng.\\nA\\=B\nDestroy 1 card.=Hủy 1 lá.\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(game_mod, "WORDING", 99)
 
     def busy(*_args):
@@ -255,7 +261,9 @@ def test_old_install_gets_the_new_font_and_asks_again(game, packages, monkeypatc
         assert not game_mod.refresh("master-duel") and seen.is_file()
     assert game_mod.refresh("master-duel")
     assert "DECK=DECK\n" in ready.read_text("utf-8")
-    assert polished.read_text("utf-8") == ("Destroy 1 card.\\nA\\=B=Phá hủy 1 lá bài.\\nA\\=B\n")
+    assert polished.read_text("utf-8") == (
+        f"{story}\\nA\\=B=Rồng thề phá hủy cả thung lũng.\\nA\\=B\n"
+    )
     assert not seen.exists() and seen.with_suffix(".cu").is_file()
     ini = configparser.ConfigParser()
     ini.read(config, encoding="utf-8")

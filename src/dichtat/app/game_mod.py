@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from dichtat.app.card_names import escape_line, load_names, xunity_preload
-from dichtat.app.card_polish import POLISHED, REFUSED, card_keeps_rules, read_line
+from dichtat.app.card_polish import POLISHED, REFUSED, card_keeps_rules, is_prose, read_line
 from dichtat.app.card_rules import MD_WORDS, card_wording
 from dichtat.app.md_screen import SCREEN_LINES, safe_letters, same_terms
 from dichtat.app.unity_games import UnityGame, steam_libraries
@@ -379,7 +379,7 @@ def config_text(port: int, key: str = MASTER_DUEL, lang: str = "en") -> str:
 # lỗi liên tục trong game IL2CPP.
 FONT = "Bahnschrift"
 # Đổi khi cách dịch hay phông đổi: câu game đã nhớ bằng bản cũ được hỏi lại.
-WORDING = 9
+WORDING = 10
 # Ngôn ngữ chữ trong game -> mã của XUnity: nó bỏ qua câu không có chữ của tiếng đó.
 _XUNITY_LANGS = {"en": "en", "ja": "ja", "ko": "ko", "zh": "zh-CN", "zh-tw": "zh-TW"}
 GAME_LANGS = tuple(_XUNITY_LANGS)
@@ -503,7 +503,7 @@ def _reword(path: Path) -> None:
     for line in path.read_text("utf-8").splitlines():
         if (pair := read_line(line)) is not None:
             vi = safe_letters(same_terms(pair[0], card_wording(*pair)))
-            if not card_keeps_rules(pair[0], vi):
+            if not is_prose(pair[0]) or not card_keeps_rules(pair[0], vi):
                 continue  # bản cũ lưu khi chưa soát luật: game hỏi lại model nhanh
             line = f"{escape_line(pair[0])}={escape_line(vi)}"
         lines.append(line)
