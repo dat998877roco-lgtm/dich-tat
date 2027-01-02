@@ -22,7 +22,10 @@ _RULES = re.compile(
 )
 _EFFECT_CHARS = 60
 # Thẻ định dạng của TextMesh Pro, chỗ trống {0} và xuống dòng: giữ nguyên, chỉ dịch phần ở giữa.
-_MARKUP = re.compile(r"(</?[a-zA-Z#][^<>]*>|\{[^{}]*\}|\r?\n)")
+# "%s", "%02d": chỗ điền của printf, model chèn dấu cách vào là game hỏng. Không có cờ dấu cách để
+# "50% damage" không thành chỗ điền.
+_PRINTF = r"%(?:\d+\$)?[-+#0]*\d*(?:\.\d+)?[sdif](?![a-zA-Z])"
+_MARKUP = re.compile(r"(</?[a-zA-Z#][^<>]*>|\{[^{}]*\}|" + _PRINTF + r"|\r?\n)")
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
 _NAME = "(?P<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?"
 # "Jan 14", "Jan 14, 2027", "2027 Jan 14", "31 Dec 2026". Chỉ chữ hoa đầu: "may 2" không phải ngày.
@@ -59,9 +62,11 @@ _LINE = re.compile(r"(\r?\n|<br ?/?>)")
 _PAIRED = re.compile(
     r"(<([a-zA-Z]+)(?:=[^<>]*)?>|\{([a-zA-Z]+)(?:=[^{}]*)?\})([^<>{}]*)(</\2>|\{/\3\})"
 )
-_LONE = re.compile(r"<[a-zA-Z#/][^<>]*>|\{[^{}]*\}")
+_LONE = re.compile(r"<[a-zA-Z#/][^<>]*>|\{[^{}]*\}|" + _PRINTF)
+_VALUE = re.compile(r"\{[^{}]*\}|" + _PRINTF)  # chỗ điền tên hay số: là một phần của câu
 _CODE = re.compile(r"X(\d+)Z")
 _LETTER = re.compile(r"[^\W\d_]")
+_JOINED = re.compile(r"(X\d+Z)\s?([:/-])\s?(?=X\d+Z)")
 
 
 def _tagged(
@@ -81,13 +86,20 @@ def _tagged(
 
     masked = _LONE.sub(hide, _PAIRED.sub(hide, line)).strip()
     outer = _CODE.sub("", masked)
-    # Thẻ chỉ ở đầu hay cuối câu thì cắt ra như cũ là đủ; thẻ lồng nhau thì không ghép lại được.
+    # Thẻ đơn chỉ ở đầu hay cuối câu thì cắt ra như cũ là đủ; chữ trong thẻ và chỗ điền là một phần
+    # của câu ("{0}を手に入れた"). Thẻ lồng nhau thì không ghép lại được.
+    # Chữ trong thẻ đã có bản dịch sẵn ("<b>29 day(s) left</b> LOG") là nhãn riêng của nó.
+    part = any(
+        _VALUE.fullmatch(opening) or (inner.strip() and ready(inner.strip()) is None)
+        for opening, inner, _ in spans
+    )
     middle = re.sub(r"^(?:X\d+Z\s*)+|(?:\s*X\d+Z)+[.!?:]*$", "", masked)
-    if not _LETTER.search(outer) or not _CODE.search(middle):
+    if not _LETTER.search(outer) or not (part or _CODE.search(middle)):
         return None
     if any(_CODE.search(inner) for _, inner, _ in spans):
         return None
-    todo = [Segment(0, 1, masked, ContentKind.DIALOGUE)]
+    sentence = ready(masked)
+    todo = [] if sentence is not None else [Segment(0, 1, masked, ContentKind.DIALOGUE)]
     inners: list[str | None] = []
     for i, (_, inner, _) in enumerate(spans, 1):
         body = inner.strip()
@@ -95,14 +107,18 @@ def _tagged(
         inners.append(known)
         if known is None:
             todo.append(Segment(i, 1, body, ContentKind.DIALOGUE))
-    found = translate(todo)
-    out = found.get(0, "")
+    found = translate(todo) if todo else {}
+    out = sentence if sentence is not None else found.get(0, "")
+    # "%02d:%02d": model thêm dấu cách giữa hai chỗ điền.
+    out = _JOINED.sub(r"\1\2", out) if _JOINED.search(masked) else out
     if sorted(int(n) for n in _CODE.findall(out)) != list(range(1, len(spans) + 1)):
         return None
     for i, (opening, inner, closing) in enumerate(spans, 1):
         body = inners[i - 1] if inners[i - 1] is not None else found.get(i, "")
         if inner.strip() and not body:
             return None
+        if body and inner.strip()[-1:] not in ".。":
+            body = body.rstrip(".")  # model coi tên trong thẻ là cả câu, thêm dấu chấm
         whole = opening + (inner.replace(inner.strip(), body) if inner.strip() else inner) + closing
         out = out.replace(f"X{i}Z", whole)
     return line.replace(line.strip(), out)
@@ -110,6 +126,11 @@ def _tagged(
 
 # Bộ đếm nhiệm vụ "(0/15)": tách ra để câu tra được bảng, và một câu chỉ dịch một lần.
 _COUNTER = re.compile(r"\s*\(\d+/\d+\)$")
+
+
+def strip_markup(text: str) -> str:
+    """Bỏ thẻ định dạng, giữ chỗ điền và xuống dòng."""
+    return re.sub(r"</?[a-zA-Z#][^<>]*>|\{/?(?:b|i|u|s|color|size|font|a)(?:=[^{}]*)?\}", "", text)
 
 
 def translate_pieces(

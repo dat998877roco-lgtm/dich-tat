@@ -25,3 +25,18 @@ from dichtat.app.game_lines import system_line
 )
 def test_system_line(text: str, lang: str, vi: str | None) -> None:
     assert system_line(text, lang) == vi
+
+
+@pytest.mark.parametrize(
+    ("text", "lang", "vi"),
+    [
+        ("남은 적 {0}", "ko", "Còn {0} con"),
+        ("{0}을(를) 획득했습니다!", "ko", "Nhận được {0}!"),
+        ("골드가 부족합니다.", "ko", "Không đủ tiền."),
+        ("生命值 120/300", "zh", "HP 120/300"),
+        ("暴击！", "zh", "Đòn chí mạng!"),
+        ("残り{0}体", "ja", "Còn {0} con"),
+    ],
+)
+def test_unity_game_lines(text: str, lang: str, vi: str) -> None:
+    assert system_line(text, lang) == vi

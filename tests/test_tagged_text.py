@@ -48,3 +48,21 @@ def test_tag_around_the_whole_line_is_not_masked() -> None:
 def test_lines_stay_lines() -> None:
     found, _ = run("A <i>big</i> dog\nRun", {"A X1Z dog": "Một con chó X1Z"})
     assert found == "Một con chó <i>BIG</i>\nRUN"
+
+
+@pytest.mark.parametrize("text", ["Time left: %02d:%02d", "Got %s and {0} now"])
+def test_printf_slots_are_not_touched(text: str) -> None:
+    found, asked = run(text, {})
+    assert all("%" not in piece and "{" not in piece for piece in asked)
+    for slot in ("%02d", "%s", "{0}"):
+        assert found.count(slot) == text.count(slot)
+
+
+def test_percent_sign_is_not_a_slot() -> None:
+    _, asked = run("50% damage", {})
+    assert asked == ["50% damage"]
+
+
+def test_tag_at_the_start_is_part_of_the_sentence() -> None:
+    found, _ = run("<b>Sword</b> found here", {"X1Z found here": "Tìm thấy X1Z ở đây"})
+    assert found == "Tìm thấy <b>SWORD</b> ở đây"

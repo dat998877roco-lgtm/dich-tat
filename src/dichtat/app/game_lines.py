@@ -23,7 +23,8 @@ _ROWS: tuple[tuple[str, str, str, str, str], ...] = (
         "Nhận được {x}!",
         "You obtained {x}/Obtained {x}",
         "{x}を手に入れた/{x}を入手した/{x}を獲得した",
-        "{x}을 획득했습니다/{x}를 획득했습니다/{x}을 얻었다/{x}를 얻었다",
+        "{x}을 획득했습니다/{x}를 획득했습니다/{x}을 얻었다/{x}를 얻었다"
+        "/{x}을 획득했다/{x}를 획득했다",
         "获得了{x}/獲得了{x}",
     ),
     ("Lên cấp!", "Level up", "レベルアップ", "레벨 업/레벨업", "升级/等级提升/升級"),
@@ -87,7 +88,7 @@ _ROWS: tuple[tuple[str, str, str, str, str], ...] = (
         "Không đủ tiền.",
         "Not enough money/Not enough gold",
         "お金が足りません/所持金が足りません",
-        "돈이 부족합니다/소지금이 부족합니다",
+        "돈이 부족합니다/소지금이 부족합니다/골드가 부족합니다",
         "金钱不足/金币不足",
     ),
     (
@@ -181,11 +182,38 @@ _ROWS: tuple[tuple[str, str, str, str, str], ...] = (
         "여기서부터는 못 지나간다",
         "休想从这里过去",
     ),
+    ("Trượt!", "Miss/Missed", "ミス", "빗나감", "未命中"),
+    ("Đòn chí mạng!", "Critical hit", "会心の一撃", "치명타", "暴击/暴擊/会心一击"),
+    ("Trùm", "Boss", "ボス", "보스", "首领/頭目"),
+    ("Có", "Yes", "はい", "예/네", "是"),
+    ("Không", "No", "いいえ", "아니오/아니요", "否"),
+    ("Âm lượng chung", "Master Volume", "全体音量/マスター音量", "전체 음량/마스터 볼륨", "主音量"),
+    (
+        "Đã hồi máu.",
+        "Health restored/HP restored",
+        "HPが回復した",
+        "체력이 회복되었다",
+        "生命值已恢复",
+    ),
+    (
+        "Đã tới điểm lưu.",
+        "Checkpoint reached",
+        "チェックポイントに到達した",
+        "체크포인트에 도달했습니다",
+        "到达检查点",
+    ),
+    ("Tháo ra", "Unequip", "外す", "해제", "卸下"),
+    ("{x} đã gia nhập!", "", "{x}が加入した", "{x}이 합류했다/{x}가 합류했다", "{x}加入了"),
+    ("Còn {x} con", "", "残り{x}体", "남은 적 {x}", "剩余{x}个敌人"),
+    ("Tiền đang có: {x}", "", "所持金:{x}", "소지금:{x}", "持有金钱:{x}"),
+    ("HP {x}", "", "", "", "生命值 {x}"),
+    ("Cấp {n}", "", "レベル{n}", "레벨 {n}", "等级{n}"),
 )
 _NUMBER = r"(?P<n>\d[\d,.]*)"
 # Tên không được vắt qua hai câu.
 _NAME = r"(?P<x>(?:(?![.!?](?:\s|$)|[。！？])[^\n]){1,40}?)"
 _END = " .!?。！？…~～"
+_BOTH = re.compile(r"([을이은과])\((?:를|가|는|와)\)")
 _LANGS = ("en", "ja", "ko", "zh")
 
 
@@ -200,7 +228,7 @@ def _compile() -> dict[str, tuple[dict[str, str], list[tuple[re.Pattern[str], st
     for vi, *columns in _ROWS:
         for lang, column in zip(_LANGS, columns, strict=True):
             exact, patterns = tables[lang]
-            for form in column.split("/"):
+            for form in filter(None, column.split("/")):
                 key = _key(form)
                 if "{" not in key:
                     exact[key] = vi
@@ -219,7 +247,9 @@ def system_line(text: str, lang: str) -> str | None:
     if table is None:
         return None
     exact, patterns = table
-    shown = " ".join(unicodedata.normalize("NFKC", text).split()).rstrip(_END)
+    # "을(를)", "이(가)": tiếng Hàn viết cả hai trợ từ khi tên điền vào lúc chạy.
+    text = _BOTH.sub(r"\1", unicodedata.normalize("NFKC", text))
+    shown = " ".join(text.split()).rstrip(_END)
     key = shown.lower()
     if (vi := exact.get(key)) is not None:
         return vi
