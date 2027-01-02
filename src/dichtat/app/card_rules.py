@@ -99,6 +99,43 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 # thành "Lá bài trong boong", "Counter" thành "Quầy"). Tộc và hệ giữ tiếng Anh như người chơi gọi.
 MD_WORDS = {
     "Draw": "Rút",
+    "Game Start": "Bắt đầu",
+    "Log": "Nhật ký",
+    "Auto": "Tự động",
+    "Duel Live": "Duel Live",
+    "Friend": "Bạn bè",
+    "Submenu": "Menu phụ",
+    "Item Obtained": "Vật phẩm nhận được",
+    "Cards Obtained": "Lá bài nhận được",
+    "Draw a Pack": "Mở gói",
+    "Show Number Owned": "Hiện số lá đang có",
+    "Card Pack Open Results": "Kết quả mở gói",
+    "Odds": "Tỉ lệ ra bài",
+    "Issues": "Sự cố",
+    "Campaign": "Sự kiện",
+    "Spell": "Phép",
+    "Trap": "Bẫy",
+    "All New!": "Hoàn toàn mới!",
+    "New season!": "Mùa giải mới!",
+    "The new season is here": "Mùa giải mới đã bắt đầu",
+    "Check out the deals!": "Xem các ưu đãi!",
+    "Limited Time Offer :": "Ưu đãi có thời hạn:",
+    "New Accessories Added!": "Đã thêm phụ kiện mới!",
+    "New Selection Pack": "Selection Pack mới",
+    "A new Selection Pack is here!": "Đã có Selection Pack mới!",
+    "New Cards are available at the Shop!": "Đã có lá bài mới trong Cửa hàng!",
+    "New Accessories are available at the Shop!": "Đã có phụ kiện mới trong Cửa hàng!",
+    "Alternate art cards are here!": "Đã có lá bài tranh minh hoạ khác!",
+    "Uncover the stories behind the cards!": "Khám phá câu chuyện đằng sau các lá bài!",
+    "Create powerful Decks and Cards.": "Tạo Deck và lá bài mạnh.",
+    "Collect new Cards and Items.": "Thu thập lá bài và vật phẩm mới.",
+    "Protector": "Bọc bài",
+    "[Spell Card]": "[Bài Phép]",
+    "[Trap Card]": "[Bài Bẫy]",
+    "Tryout Duels": "Duel dùng thử",
+    "Compete in a Duel": "Tham gia Duel",
+    "Featured Item!": "Vật phẩm nổi bật!",
+    "Icon": "Biểu tượng",
     "Set": "Úp",
     "Cards in Deck": "Số lá trong Deck",
     "Deck Edit": "Sửa Deck",
@@ -134,6 +171,18 @@ MD_WORDS = {
         )
     },
 }
+_LINES = {en.lower(): vi for en, vi in MD_WORDS.items()}
+_DAYS_LEFT = re.compile(r"(\d+) day\(s\) left", re.IGNORECASE)
+
+
+def md_line(text: str) -> str | None:
+    """Chữ màn hình có sẵn bản dịch, không kể hoa thường. None khi chưa có."""
+    if m := _DAYS_LEFT.fullmatch(text):
+        return f"Còn {m[1]} ngày"
+    vi = _LINES.get(text.lower())
+    return vi.upper() if vi and len(text) > 1 and text.isupper() else vi
+
+
 _UNITS = {"turn": "lượt", "Duel": "trận"}
 # Hết câu: dấu chấm (kể cả trong ngoặc đơn) hay ";" rồi tới câu mới, hoặc xuống dòng.
 _BREAK = re.compile(r'(\s*\n\s*|(?:(?<=\.)|(?<=\.\))|(?<=;))[ \t]+(?=[A-Z"“●(\[]))')
@@ -151,6 +200,10 @@ def rule_sentence(sentence: str) -> str | None:
     return None
 
 
+# "[Dragon/Tuner/Effect]" ở đầu mô tả: tộc và loại quái giữ tiếng Anh như người chơi gọi.
+_TYPE_LINE = re.compile(r"(?:<[^<>]+>)?\[[A-Za-z -]+(?:/[A-Za-z -]+)+\](?:</[^<>]+>)?\s*")
+
+
 def _split(text: str) -> list[str]:
     """[câu, khoảng giữa, câu, ...]. Dấu chấm trong tên lá ("Dr. X") không tính là hết câu."""
     hidden = re.sub(N, lambda m: "x" * len(m[0]), text)
@@ -164,6 +217,9 @@ def _split(text: str) -> list[str]:
 def translate_card(text: str, translate: Callable[[str], str]) -> str:
     """Câu khuôn dịch bằng luật, đoạn còn lại đưa cho `translate`. Không câu nào khớp thì
     `translate` nhận nguyên văn. `translate` trả rỗng (dịch lỗi) thì cả kết quả rỗng."""
+    if (head := _TYPE_LINE.match(text)) and head.end() < len(text):
+        found = translate_card(text[head.end() :], translate)
+        return head[0] + found if found else ""
     parts = _split(text)
     done = [rule_sentence(s) for s in parts[::2]]
     if not any(done):

@@ -55,7 +55,10 @@ def test_markup_placeholders_and_line_breaks_stay():
     [
         ("- Jan 14 11:59", "- 14/1 11:59"),
         ("Jan 08 10:59 - Jan 14, 2027", "8/1 10:59 - 14/1/2027"),
-        ("May 5 Event", "MAY 5 EVENT"),
+        ("31 Dec 2026 22:00", "31/12/2026 22:00"),
+        ("Ends 2027 Jan 06 10:59", "ENDS 6/1/2027 10:59"),
+        ("You may 2", "YOU MAY 2"),
+        ("<b>29 day(s) left</b> LOG", "<b>Còn 29 ngày</b> NHẬT KÝ"),
     ],
 )
 def test_dates_keep_their_numbers(text, vi):

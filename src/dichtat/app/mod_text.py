@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from dichtat.app.card_rules import md_line
 from dichtat.core.models import ContentKind, Segment
 
 _RULES = re.compile(
@@ -24,9 +25,12 @@ _EFFECT_CHARS = 60
 _MARKUP = re.compile(r"(</?[a-zA-Z#][^<>]*>|\{[^{}]*\}|\r?\n)")
 _QUOTED = re.compile(r'"([^"\n]{2,60})"')
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
-_DATE = re.compile(
-    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2})\b(?:, (\d{4})\b)?",
-    re.IGNORECASE,
+_NAME = "(?P<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?"
+# "Jan 14", "Jan 14, 2027", "2027 Jan 14", "31 Dec 2026". Chỉ chữ hoa đầu: "may 2" không phải ngày.
+_DATES = (
+    re.compile(rf"\b(?P<d>\d{{1,2}}) {_NAME} (?P<y>\d{{4}})\b"),
+    re.compile(rf"\b(?P<y>\d{{4}}) {_NAME} (?P<d>\d{{1,2}})\b"),
+    re.compile(rf"\b{_NAME} (?P<d>\d{{1,2}})\b(?:, (?P<y>\d{{4}})\b)?"),
 )
 
 
@@ -43,15 +47,16 @@ def quoted_names(text: str) -> dict[str, str]:
     return {name: name for name in _QUOTED.findall(text)}
 
 
-def _plain_date(text: str) -> str | None:
-    """ "- Jan 14 11:59" -> "- 14/1 11:59". None nếu còn chữ khác ngoài ngày giờ."""
+def plain_dates(text: str) -> str:
+    """Ngày viết kiểu Anh thành ngày/tháng: "Jan 14 11:59" -> "14/1 11:59"."""
 
     def swap(m: re.Match[str]) -> str:
-        year = f"/{m[3]}" if m[3] else ""
-        return f"{int(m[2])}/{_MONTHS[m[1].lower()]}{year}"
+        year = f"/{m['y']}" if m["y"] else ""
+        return f"{int(m['d'])}/{_MONTHS[m['m'].lower()]}{year}"
 
-    out, found = _DATE.subn(swap, text)
-    return out if found and not re.search(r"[^\W\d_]", out) else None
+    for pattern in _DATES:
+        text = pattern.sub(swap, text)
+    return text
 
 
 def translate_pieces(text: str, translate: Callable[[list[Segment]], dict[int, str]]) -> str:
@@ -59,12 +64,13 @@ def translate_pieces(text: str, translate: Callable[[list[Segment]], dict[int, s
     pieces = _MARKUP.split(text)
     todo = []
     for i in range(0, len(pieces), 2):  # vị trí lẻ là thẻ
+        pieces[i] = plain_dates(pieces[i])
         body = pieces[i].strip()
         if not re.search(r"[^\W\d_]", body):
             continue
-        date = _plain_date(body)
-        if date is not None:
-            pieces[i] = pieces[i].replace(body, date)
+        ready = md_line(body)
+        if ready is not None:
+            pieces[i] = pieces[i].replace(body, ready)
         else:
             todo.append(Segment(i, 1, body, ContentKind.DIALOGUE))
     found = translate(todo) if todo else {}

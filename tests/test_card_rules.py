@@ -64,3 +64,11 @@ def test_template_line_is_answered_without_loading_any_model():
         no_model, lambda: TranslationContext(source_lang="en"), make_fast=no_model
     )
     assert server.translate("Cannot be Special Summoned.") == "Không thể Triệu hồi đặc biệt."
+
+
+def test_monster_type_line_stays_in_english():
+    text = "<size=110%>[Dragon/Tuner/Effect]</size>\nDraw 1 card."
+    assert translate_card(text, str.upper) == (
+        "<size=110%>[Dragon/Tuner/Effect]</size>\nDRAW 1 CARD."
+    )
+    assert translate_card("[Dragon/Effect]\nDraw.", lambda t: "") == ""

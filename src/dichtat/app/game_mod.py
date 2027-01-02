@@ -38,6 +38,16 @@ CARD_PROFILE = GameProfile(
     # Chỉ thuật ngữ của trò bài; từ thông dụng (set, draw, control) để model dịch theo câu.
     glossary={
         "Duel Pass": "Duel Pass",
+        "Ranked Duel": "Duel xếp hạng",
+        "Tryout Duel": "Duel dùng thử",
+        "Black Friday": "Black Friday",
+        "Login Bonus": "Thưởng đăng nhập",
+        "Card Pack": "Gói bài",
+        "Selection Pack": "Selection Pack",
+        "Structure Deck": "Structure Deck",
+        "Pack Ticket": "Vé mở gói",
+        "deck": "Deck",
+        "card": "lá bài",
         "Monster Card": "Bài Quái Thú",
         "Effect Monster": "Quái Thú Hiệu Ứng",
         "Received Items": "Vật phẩm đã nhận",
