@@ -41,9 +41,13 @@ class XUnityServer:
         context: Callable[[], TranslationContext],
         port: int = PORT,
         make_fast: Callable[[], TranslationService | None] = lambda: None,
+        light_only: Callable[[], bool] = lambda: False,
     ) -> None:
+        """`light_only`: chỉ dùng model nhanh. Game và Ollama cùng chiếm card đồ hoạ thì mỗi lá bài
+        mất hơn 10 giây, và máy thử đã treo một lần (02/01/2027)."""
         self._make_service = make_service
         self._make_fast = make_fast
+        self._light_only = light_only
         self._fast: TranslationService | None = None
         self._fast_tried = False
         self._context = context
@@ -84,6 +88,8 @@ class XUnityServer:
             return fast
 
         def main(line: str) -> str:
+            if self._light_only():
+                return self._translate_fast(line, ctx)
             if self._service is None:  # câu khuôn không cần model
                 self._service = self._make_service()
             service = self._service

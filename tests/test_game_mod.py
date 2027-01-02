@@ -76,6 +76,10 @@ def test_install_then_uninstall_leaves_the_game_as_it_was(game, packages):
     ini.read(game / "BepInEx/config/AutoTranslatorConfig.ini", encoding="utf-8")
     assert ini["Service"]["Endpoint"] == "CustomTranslate"
     assert ini["Custom"]["EnableShortDelay"] == "True"
+    assert ini["Behaviour"]["IgnoreWhitespaceInDialogue"] == "False"
+    loader = configparser.ConfigParser()
+    loader.read(game / "BepInEx/config/BepInEx.cfg", encoding="utf-8")
+    assert loader["Logging.Console"]["Enabled"] == "false"
     assert ini["Custom"]["Url"] == "http://127.0.0.1:17860/translate"
     ready = (game / "BepInEx/Translation/vi/Text/dich-tat.txt").read_text("utf-8").splitlines()
     assert "CLOSE=ĐÓNG" in ready and "Close=Đóng" in ready

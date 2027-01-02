@@ -77,3 +77,32 @@ def test_fast_model_for_interface_main_model_for_effects():
 @pytest.mark.parametrize("fast", [None, _Service("fast", fail=True)])
 def test_main_model_takes_over_without_the_fast_one(fast):
     assert _server(_Service("main"), fast).translate("New pack") == "main:New pack"
+
+
+def test_light_mode_never_reaches_the_main_model():
+    def no_main():
+        raise AssertionError("game đang mở mà vẫn gọi model trên card đồ hoạ")
+
+    ctx = TranslationContext(source_lang="en", glossary={})
+    fast = _Service("fast")
+    server = XUnityServer(no_main, lambda: ctx, 0, lambda: fast, light_only=lambda: True)
+    assert server.translate("New pack") == "fast:New pack"
+    assert "fast:" in server.translate(EFFECT) and '"Dark Magician"' in server.translate(EFFECT)
+    for broken in (None, _Service("fast", fail=True)):
+        dead = XUnityServer(no_main, lambda: ctx, 0, lambda b=broken: b, light_only=lambda: True)
+        assert dead.translate("New pack") == "" and dead.translate(EFFECT) == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "vi"),
+    [
+        ("【Spell】", "【Phép】"),
+        ("【Trap】", "【Bẫy】"),
+        ("[SPELL CARD    ]", "[BÀI PHÉP    ]"),
+        ("【Cyberse/Effect】", "【Cyberse/Effect】"),
+        ("[Cyberse/Link/Effect]", "[Cyberse/Link/Effect]"),
+        ("Normal Trap", "Bẫy Thường"),
+    ],
+)
+def test_card_type_lines(text, vi):
+    assert translate_pieces(text, lambda segs: {}) == vi

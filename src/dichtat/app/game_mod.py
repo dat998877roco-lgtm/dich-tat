@@ -276,11 +276,16 @@ def config_text(port: int) -> str:
     return (
         "[Service]\nEndpoint=CustomTranslate\nFallbackEndpoint=\n\n"
         "[General]\nLanguage=vi\nFromLanguage=en\n\n"
-        "[Behaviour]\nMaxCharactersPerTranslation=2500\nFallbackFontTextMeshPro=Arial\n\n"
+        "[Behaviour]\nMaxCharactersPerTranslation=2500\nFallbackFontTextMeshPro=Arial\n"
+        "IgnoreWhitespaceInDialogue=False\n\n"  # giữ xuống dòng giữa các hiệu ứng
         # Cổng ở ngay trên máy: bỏ quãng nghỉ 0,9 giây giữa hai câu và phanh chống gửi dồn.
         f"[Custom]\nUrl=http://127.0.0.1:{port}/translate\n"
         "EnableShortDelay=True\nDisableSpamChecks=True\n"
     )
+
+
+# BepInEx mặc định mở kèm một cửa sổ dòng lệnh đen. Nhật ký vẫn có trong BepInEx/LogOutput.log.
+_LOADER_CONFIG = "[Logging.Console]\nEnabled = false\n"
 
 
 def ready_lines(cards: Path | None) -> str:
@@ -316,6 +321,7 @@ def install(game: Path, packages: list[Path], port: int, cards: Path | None = No
         config = game / "BepInEx" / "config" / "AutoTranslatorConfig.ini"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text(config_text(port), encoding="utf-8")
+        (config.parent / "BepInEx.cfg").write_text(_LOADER_CONFIG, encoding="utf-8")
         ready = game / "BepInEx" / "Translation" / "vi" / "Text" / "dich-tat.txt"
         ready.parent.mkdir(parents=True, exist_ok=True)
         ready.write_text(ready_lines(cards), encoding="utf-8")

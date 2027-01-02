@@ -107,3 +107,29 @@ def test_switching_the_port_on_and_off_from_the_app(qapp):
     assert not c.xunity_mode and not c.settings.xunity_server
     assert seen == [True, False]
     c.stop()
+
+
+def test_ollama_is_not_used_while_the_game_is_open(qapp, monkeypatch):
+    from dichtat.app import snip_app
+    from tests.test_settings_dialog import _controller
+
+    made = {}
+    monkeypatch.setattr(snip_app, "XUnityServer", lambda *a, **kw: made.update(kw) or _Quiet())
+    c = _controller(qapp, [])
+    try:
+        for name, light in (("ollama", True), ("gemini", False)):
+            c.settings.translator = name
+            c._start_xunity()
+            c._xunity_ctx = TranslationContext(source_lang="en")
+            assert made["light_only"]() is light
+    finally:
+        c.stop()
+
+
+class _Quiet:
+    port = 0
+
+    def start(self):
+        pass
+
+    stop = start

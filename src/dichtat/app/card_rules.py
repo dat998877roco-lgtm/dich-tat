@@ -152,6 +152,19 @@ MD_WORDS = {
     "Continuous": "Duy trì",
     "Quick-Play": "Nhanh",
     "Normal Monster": "Quái Thú Thường",
+    "Spell Card": "Bài Phép",
+    "Trap Card": "Bài Bẫy",
+    "Normal Spell": "Phép Thường",
+    "Continuous Spell": "Phép Duy trì",
+    "Quick-Play Spell": "Phép Nhanh",
+    "Equip Spell": "Phép Trang bị",
+    "Field Spell": "Phép Môi Trường",
+    "Ritual Spell": "Phép Ritual",
+    "Normal Trap": "Bẫy Thường",
+    "Continuous Trap": "Bẫy Duy trì",
+    "Counter Trap": "Bẫy Counter",
+    "Deck Description": "Mô tả Deck",
+    "Copy Deck": "Sao chép Deck",
     **{
         name: name
         for name in (
@@ -176,6 +189,8 @@ MD_WORDS = {
     },
 }
 _LINES = {en.lower(): vi for en, vi in MD_WORDS.items()}
+# "【Spell】", "[SPELL CARD    ]", "【Cyberse/Effect】": dòng loại bài, game đệm thêm dấu cách.
+_BRACKETS = re.compile(r"([\[【]\s*)([A-Za-z][A-Za-z /-]*?)(\s*[\]】])")
 _DAYS_LEFT = re.compile(r"(\d+) day\(s\) left", re.IGNORECASE)
 
 
@@ -188,6 +203,11 @@ _PATTERNS = (
 
 def md_line(text: str) -> str | None:
     """Chữ màn hình có sẵn bản dịch, không kể hoa thường. None khi chưa có."""
+    if m := _BRACKETS.fullmatch(text):
+        if "/" in m[2]:  # tộc và loại quái: giữ nguyên
+            return text
+        vi = md_line(m[2])
+        return None if vi is None else f"{m[1]}{vi}{m[3]}"
     if m := _DAYS_LEFT.fullmatch(text):
         return f"Còn {m[1]} ngày"
     for pattern, out in _PATTERNS:
@@ -215,7 +235,7 @@ def rule_sentence(sentence: str) -> str | None:
 
 
 # "[Dragon/Tuner/Effect]" ở đầu mô tả: tộc và loại quái giữ tiếng Anh như người chơi gọi.
-_TYPE_LINE = re.compile(r"(?:<[^<>]+>)?\[[A-Za-z -]+(?:/[A-Za-z -]+)+\](?:</[^<>]+>)?\s*")
+_TYPE_LINE = re.compile(r"(?:<[^<>]+>)?[\[【][A-Za-z -]+(?:/[A-Za-z -]+)+[\]】](?:</[^<>]+>)?\s*")
 
 
 def _split(text: str) -> list[str]:
