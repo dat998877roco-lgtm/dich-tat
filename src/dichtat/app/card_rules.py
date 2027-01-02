@@ -145,6 +145,7 @@ MD_WORDS = {
     "Room Match": "Đấu theo phòng",
     "Go first": "Đi trước",
     "Go second": "Đi sau",
+    "Structure Deck Giveaway!": "Tặng Structure Deck!",
     "Rookie and Returner Mutual Follower CP": (
         "Sự kiện theo dõi nhau cho người mới và người quay lại"
     ),
@@ -225,6 +226,32 @@ def _split(text: str) -> list[str]:
         parts += [text[start : m.start()], text[m.start() : m.end()]]
         start = m.end()
     return [*parts, text[start:]]
+
+
+# Model nhỏ đổi từ giữa các lá. (từ có trong câu gốc, cách viết của model, cách viết thống nhất)
+_WORDING = (
+    (r"\bcontrol", "kiểm soát", "điều khiển"),
+    (r"\bopponent", "đối phương", "đối thủ"),
+    (r"\bdestroy", "tiêu diệt|phá hủy", "phá huỷ"),
+    (r"\b(?:these|following) effects", "(?:các|những) hiệu ứng này", "các hiệu ứng sau"),
+)
+
+
+def card_wording(source: str, vi: str) -> str:
+    """Thống nhất thuật ngữ trong bản dịch hiệu ứng, và bỏ chữ "Main" model tự thêm trước "Deck"."""
+
+    def keep_case(new: str) -> Callable[[re.Match[str]], str]:
+        return lambda m: new[:1].upper() + new[1:] if m[0][0].isupper() else new
+
+    for word, found, new in _WORDING:
+        if re.search(word, source, re.I):
+            vi = re.sub(rf"\b(?:{found})\b", keep_case(new), vi, flags=re.I)
+    low = source.lower()
+    if "destroy" in low and "negat" not in low:  # "cannot be destroyed" thành "bị vô hiệu"
+        vi = re.sub(r"vô hiệu(?: hoá| hóa)?", "phá huỷ", vi)
+    if "main deck" not in low:
+        vi = vi.replace("Main Deck", "Deck")
+    return vi
 
 
 def translate_card(text: str, translate: Callable[[str], str]) -> str:

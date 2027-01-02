@@ -14,13 +14,12 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from dichtat.app.card_names import translate_keeping_names
-from dichtat.app.card_rules import rule_sentence, translate_card
-from dichtat.app.mod_text import is_effect, quoted_names, translate_pieces
+from dichtat.app.card_rules import card_wording, rule_sentence, translate_card
+from dichtat.app.mod_text import is_effect, translate_pieces
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 
@@ -78,7 +77,6 @@ class XUnityServer:
 
     def translate(self, text: str) -> str:
         ctx = self._context()
-        ctx = replace(ctx, glossary={**quoted_names(text), **ctx.glossary})
         card = is_effect(text) or rule_sentence(text) is not None
         if not card and (
             fast := translate_keeping_names(text, lambda line: self._translate_fast(line, ctx))
@@ -92,7 +90,12 @@ class XUnityServer:
             found = service.translate([Segment(0, 1, line, ContentKind.DIALOGUE)], ctx)
             return found[0].text if found else ""
 
-        return translate_card(text, lambda chunk: translate_keeping_names(chunk, main))
+        # Tên trong ngoặc kép đã được che bằng mã, không thêm vào từ điển: từ điển nằm ở đầu
+        # prompt, đổi theo từng câu thì model trên máy phải đọc lại cả prompt mỗi lượt.
+        def model(chunk: str) -> str:
+            return translate_keeping_names(chunk, lambda masked: card_wording(chunk, main(masked)))
+
+        return translate_card(text, model)
 
     def _translate_fast(self, text: str, ctx: TranslationContext) -> str:
         """Rỗng khi không có model nhanh hoặc nó không dịch được: dùng bộ dịch chính."""

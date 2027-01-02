@@ -23,7 +23,6 @@ _RULES = re.compile(
 _EFFECT_CHARS = 60
 # Thẻ định dạng của TextMesh Pro, chỗ trống {0} và xuống dòng: giữ nguyên, chỉ dịch phần ở giữa.
 _MARKUP = re.compile(r"(</?[a-zA-Z#][^<>]*>|\{[^{}]*\}|\r?\n)")
-_QUOTED = re.compile(r'"([^"\n]{2,60})"')
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
 _NAME = "(?P<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?"
 # "Jan 14", "Jan 14, 2027", "2027 Jan 14", "31 Dec 2026". Chỉ chữ hoa đầu: "may 2" không phải ngày.
@@ -40,11 +39,6 @@ def is_effect(text: str) -> bool:
         return False
     # Hiệu ứng ngắn ("Destroy all monsters your opponent controls.") là một câu có dấu chấm.
     return len(text) >= _EFFECT_CHARS or (len(text) >= 25 and text.rstrip().endswith("."))
-
-
-def quoted_names(text: str) -> dict[str, str]:
-    """Trong hiệu ứng, tên lá bài nằm trong ngoặc kép: giữ nguyên tiếng Anh."""
-    return {name: name for name in _QUOTED.findall(text)}
 
 
 def plain_dates(text: str) -> str:

@@ -81,3 +81,35 @@ def test_mission_counter_and_named_lines():
     assert md_line('"Spright" Structure Deck Giveaway!') == 'Tặng Structure Deck "Spright"!'
     done = translate_pieces("Compete in a Duel (3/15)", lambda segs: {})
     assert done.endswith(" (3/15)") and "Compete" not in done
+
+
+def test_wording_is_the_same_on_every_card():
+    from dichtat.app.card_rules import card_wording
+
+    source = "Activate 1 of these effects; destroy 1 card your opponent controls in your Deck."
+    said = "Kích hoạt 1 trong các hiệu ứng này; Tiêu diệt 1 lá đối phương kiểm soát, Main Deck."
+    assert card_wording(source, said) == (
+        "Kích hoạt 1 trong các hiệu ứng sau; Phá huỷ 1 lá đối thủ điều khiển, Deck."
+    )
+    wrong = card_wording("It cannot be destroyed by Trap effects.", "Nó không thể bị Bẫy vô hiệu.")
+    assert wrong == "Nó không thể bị Bẫy phá huỷ."
+    assert card_wording("Draw from your Main Deck.", "Rút từ Main Deck.") == "Rút từ Main Deck."
+    assert card_wording("Negate this effect.", "Vô hiệu hiệu ứng này.") == "Vô hiệu hiệu ứng này."
+
+
+def test_card_names_do_not_change_the_dictionary_sent_to_the_model():
+    from dichtat.app.xunity_server import XUnityServer
+    from dichtat.core.models import Translation, TranslationContext
+
+    seen = []
+
+    class Service:
+        def translate(self, segs, ctx):
+            seen.append((segs[0].text, dict(ctx.glossary)))
+            return [Translation(0, 1, segs[0].text)]
+
+    ctx = TranslationContext(source_lang="en", glossary={"GY": "Mộ"})
+    server = XUnityServer(Service, lambda: ctx)
+    text = 'Send 1 "Dark Magician" from your Deck to the GY, then destroy that monster.'
+    assert server.translate(text) == text
+    assert seen[0][1] == {"GY": "Mộ"} and "Dark Magician" not in seen[0][0]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from dichtat.app.mod_text import is_effect, quoted_names, translate_pieces
+from dichtat.app.mod_text import is_effect, translate_pieces
 from dichtat.app.xunity_server import XUnityServer
 from dichtat.core.models import Translation, TranslationContext
 
@@ -71,8 +71,7 @@ def test_fast_model_for_interface_main_model_for_effects():
     assert server.translate("New pack") == "fast:New pack"
     assert server.translate(EFFECT) == f"main:{EFFECT}"
     assert fast.asked == ["New pack"] and main.asked == [EFFECT.replace("Dark Magician", "ZX1")]
-    assert quoted_names(EFFECT) == {"Dark Magician": "Dark Magician"}
-    assert main.ctx.glossary == {"Dark Magician": "Dark Magician", "GY": "Mộ"}
+    assert main.ctx.glossary == {"GY": "Mộ"}  # tên bài đã che, từ điển không đổi theo câu
 
 
 @pytest.mark.parametrize("fast", [None, _Service("fast", fail=True)])
