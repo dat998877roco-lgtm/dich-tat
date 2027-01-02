@@ -137,7 +137,7 @@ def test_effect_of_a_monster_is_not_an_effect_on_a_monster():
     assert same("If it activates a monster effect:") == "If it activates 1 hiệu ứng quái thú:"
     both = same("If it activates a Spell/Trap Card, or monster effect:")
     assert both == "If it activates 1 Phép/Bẫy, or hiệu ứng quái thú:"
-    assert same("It is destroyed by card effects.") == "It is destroyed by hiệu ứng lá bài."
+    assert same("It is destroyed by card effects.") == "It is destroyed bởi hiệu ứng lá bài."
 
 
 @pytest.mark.parametrize(
@@ -261,3 +261,40 @@ def test_faults_seen_in_the_game_on_2_january(english, vietnamese):
 def test_word_repeated_at_a_phrase_border_is_dropped():
     out = translate_phrases("return that card to the hand", lambda s: s.replace("return", "trả về"))
     assert "về về" not in out
+
+
+@pytest.mark.parametrize(
+    ("source", "vi"),
+    [
+        (
+            "unaffected by your opponent's activated effects",
+            "Không bị ảnh hưởng bởi hiệu ứng đối thủ kích hoạt",
+        ),
+        (
+            "unaffected by other monsters' effects",
+            "Không bị ảnh hưởng bởi hiệu ứng của quái thú khác",
+        ),
+        ("your opponent's Main Phase", "Main Phase của đối thủ"),
+        ("1 Level/Rank 2 monster in your hand", "1 quái thú Cấp/Rank 2 trên tay bạn"),
+        (
+            "1 monster in the GYs and/or face-up banishment",
+            "1 quái thú trong Mộ và/hoặc vùng bị loại (lá ngửa)",
+        ),
+        (
+            "1 face-up monster your opponent controls this card points to",
+            "1 quái thú ngửa đối thủ điều khiển mà lá bài này chỉ tới",
+        ),
+        (
+            "The next battle or effect damage you take this turn",
+            "Sát thương chiến đấu hoặc hiệu ứng tiếp theo bạn phải chịu trong lượt này",
+        ),
+        (
+            "Your opponent takes any battle damage you would have taken",
+            "Đối thủ chịu mọi sát thương chiến đấu mà đáng lẽ bạn phải chịu",
+        ),
+        ("1 non-Continuous Trap", "1 Bẫy không phải Duy trì"),
+        ("by a card effect", "Bởi hiệu ứng lá bài"),
+    ],
+)
+def test_phrases_seen_in_a_duel(source, vi):
+    assert translate_phrases(source, _echo) == vi

@@ -130,3 +130,22 @@ def test_tone_marks_are_placed_one_way():
 )
 def test_labels_found_wrong_in_the_game(english, vietnamese):
     assert screen_line(english) == vietnamese
+
+
+@pytest.mark.parametrize(
+    ("source", "vi"),
+    [
+        ("Main1", "Main 1"),
+        ("Main2", "Main 2"),
+        ("Main Phase 1", "Main Phase 1"),
+        ("Finisher Rank", "Hạng Finisher"),
+        ("Aki has selected Going First", "Aki đã chọn đi trước"),
+    ],
+)
+def test_duel_labels(source, vi):
+    assert screen_line(source) == vi
+
+
+def test_space_after_a_quoted_name_and_no_effect_in_unaffected():
+    assert same_terms('"A" was selected.', '"A"đã được chọn.') == '"A" đã được chọn.'
+    assert "bị ảnh hưởng" in same_terms("Unaffected by effects", "Không bị ảnh hưởng bởi")

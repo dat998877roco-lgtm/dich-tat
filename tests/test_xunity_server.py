@@ -162,7 +162,7 @@ def test_duel_screen_wording_is_used(server):
         ('New Selection Pack "A B" is here!', 'Selection Pack mới "A B" đã có mặt!'),
         ("NEXT BRONZE Tier 5", "Tiếp theo: BRONZE Bậc 5"),
         ("RANK\xa0UP!!", "LÊN HẠNG!!"),
-        ("Main1", "Main Phase 1"),
+        ("Main1", "Main 1"),
         ("Activate a Spell Card (2/3)", "Kích hoạt 1 Bài Phép (2/3)"),
         (
             "Select Xyz Material(s) to be detached.\n\uff080/2\uff09",
@@ -185,3 +185,11 @@ def test_the_letter_the_font_lacks_is_never_sent(server):
         ("In 21h\nUnlocked", "Mở sau 21 giờ"),
     ):
         assert _get(s, "/translate?text=" + quote(source)) == (200, vi)
+
+
+def test_short_rule_sentences_take_the_card_path():
+    from dichtat.app.mod_text import is_effect
+
+    assert is_effect("This card is unaffected by other cards' effects.")
+    assert is_effect("The next battle or effect damage you take this turn will become 0.")
+    assert not is_effect("Sound Effect Volume")

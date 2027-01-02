@@ -39,7 +39,7 @@ _KEPT: tuple[tuple[str, Callable[[re.Match[str]], str]], ...] = (
         r"Mate & (\d+) (UR|SR)s? Guaranteed Bundles?",
         lambda m: f"Bundle Mate & chắc chắn có {m[1]} {m[2]}",
     ),
-    (r"(\d+) (UR|SR)s? Guaranteed", lambda m: f"chắc chắn có {m[1]} {m[2]}"),
+    (r"(\d+(?:\+\d+)?) (UR|SR)s? Guaranteed", lambda m: f"chắc chắn có {m[1]} {m[2]}"),
     (r"Mate Bundles?", lambda m: "Bundle Mate"),
     (r"Mates?", lambda m: "Mate"),
     (r"Duel Field Bundles?", lambda m: "Bundle sân Duel"),

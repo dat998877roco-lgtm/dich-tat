@@ -21,6 +21,10 @@ _RULES = re.compile(
     re.IGNORECASE,
 )
 _EFFECT_CHARS = 60
+# Một cụm là đủ biết câu ngắn này nói về luật, không phải chữ menu.
+_SURE_RULE = re.compile(
+    r"\bunaffected by\b|\beffect damage\b|\bwith effects of\b|\bLevels?/Ranks?\b", re.IGNORECASE
+)
 # Thẻ định dạng của TextMesh Pro, chỗ trống {0} và xuống dòng: giữ nguyên, chỉ dịch phần ở giữa.
 # "%s", "%02d": chỗ điền của printf, model chèn dấu cách vào là game hỏng. Không có cờ dấu cách để
 # "50% damage" không thành chỗ điền.
@@ -38,6 +42,8 @@ _DATES = (
 
 def is_effect(text: str) -> bool:
     """Mô tả luật của lá bài: dài, có ít nhất hai từ của luật chơi."""
+    if _SURE_RULE.search(text):
+        return True
     if len({w.lower() for w in _RULES.findall(text)}) < 2:
         return False
     # Hiệu ứng ngắn ("Destroy all monsters your opponent controls.") là một câu có dấu chấm.

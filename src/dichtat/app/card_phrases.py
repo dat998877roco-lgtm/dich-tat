@@ -21,7 +21,8 @@ _RACE = (
 )
 _ATTR = "LIGHT|DARK|EARTH|WATER|FIRE|WIND|DIVINE"
 _KIND = (
-    rf"non-(?:{_RACE}|{_ATTR}|Effect|Link|Token|Normal|Xyz|Fusion|Synchro|Ritual)|"
+    rf"non-(?:{_RACE}|{_ATTR}|Effect|Link|Token|Normal|Xyz|Fusion|Synchro|Ritual|"
+    "Continuous|Quick-Play|Field|Equip)|"
     "non-Tuner|Tuner|Normal|Effect|Fusion|Synchro|Xyz|Link|Ritual|Pendulum|Gemini|Flip|Toon|Union|"
     "Spirit|Continuous|Field|Equip|Quick-Play|Counter"
 )
@@ -41,6 +42,7 @@ _HEADS = (
 )
 _HEAD = "|".join(p for p, _ in _HEADS)
 _TAILS = (
+    ("your opponent controls this card points to", "đối thủ điều khiển mà lá bài này chỉ tới"),
     ("this card points to", "mà lá bài này chỉ tới"),
     ("this monster points to", "mà quái thú này chỉ tới"),
     ("that target points to", "mà mục tiêu đó chỉ tới"),
@@ -57,6 +59,12 @@ _TAILS = (
     ("in the (?:GY|Graveyard)", "trong Mộ"),
     ("from your (?:GY|Graveyard)", "từ Mộ của bạn"),
     ("from the (?:GY|Graveyard)", "từ Mộ"),
+    ("in your GY or banishment", "trong Mộ hoặc vùng bị loại của bạn"),
+    ("in the GYs? or banishment", "trong Mộ hoặc vùng bị loại"),
+    ("in the GYs? and/or face-up banishment", "trong Mộ và/hoặc vùng bị loại (lá ngửa)"),
+    ("from your GY or banishment", "từ Mộ hoặc vùng bị loại của bạn"),
+    ("from your Deck or banishment", "từ Deck hoặc vùng bị loại của bạn"),
+    ("from your hand or banishment", "từ tay hoặc vùng bị loại của bạn"),
     ("in your hand", "trên tay bạn"),
     ("from your hand or Deck", "từ tay hoặc Deck của bạn"),
     ("from your hand, Deck,? (?:or|and/or) GY", "từ tay, Deck hoặc Mộ của bạn"),
@@ -97,10 +105,12 @@ _STATE = (
     "Normal Summoned|Special Summoned|Ritual Summoned|Fusion Summoned"
 )
 
+_MIXED = "(?:Level|Rank)(?:/(?:Rank|Link))+"
 _BOUNDED = r"\d+(?: or (?:lower|higher))?"
 _ONE_MOD = "|".join(
     (
         _STATE,
+        rf"{_MIXED} {_BOUNDED}",  # "1 Level/Rank 2 monster"
         f"Level {_BOUNDED}",
         f"Rank {_BOUNDED}",
         _ATTR,
@@ -165,6 +175,32 @@ _POINTERS = {"this card": "lá bài này", "that target": "mục tiêu đó", "i
 _BY_BATTLE = re.compile(
     r"by battle or (?:an|your) opponent's card effects?(?P<now> this turn)?(?![\w-])"
 )
+
+
+def _effects(m: re.Match[str]) -> str:
+    """ "your opponent's activated effects", "other monsters' effects", "other card effects"."""
+    whose = (m["whose"] or "").strip()
+    kind = _EFFECT_NOUN.get((m["kind"] or "").strip().lower(), "Phép/Bẫy" if m["kind"] else "")
+    other = {"other cards'": "của lá bài khác", "other monsters'": "của quái thú khác"}.get(whose)
+    mine = whose == "your opponent's"
+    act = "đối thủ kích hoạt" if mine and m["act"] else "được kích hoạt" if m["act"] else ""
+    words = (
+        "hiệu ứng",
+        kind,
+        "khác" if m["other"] else "",
+        act,
+        "của đối thủ" if mine and not m["act"] else other,
+        "của" if m["of"] else "",
+        "trong lượt này" if m["now"] else "",
+    )
+    return " ".join(x for x in words if x)
+
+
+_DAMAGE = {
+    "battle": "chiến đấu",
+    "effect": "hiệu ứng",
+    "battle or effect": "chiến đấu hoặc hiệu ứng",
+}
 # Cụm phải che trước cụm danh từ, vì bên trong có "card", "Spell".
 _EARLY = tuple(
     (re.compile(rf"(?<![\w-])(?:{en})(?![\w-])"), vi)
@@ -190,6 +226,44 @@ _EARLY = tuple(
                 )
                 if x
             ),
+        ),
+        (
+            r"(?:(?:is|are) )?[Uu]naffected by (?:the )?(?P<whose>your opponent's |other cards' |"
+            r"other monsters' )?(?P<act>activated )?(?P<other>other )?"
+            r"(?P<kind>card |monster |Spell |Trap |Spell/Trap )?effects?(?P<of> of)?"
+            r"(?P<now> this turn)?",
+            lambda m: "không bị ảnh hưởng bởi " + _effects(m),
+        ),
+        ("with (?:the )?effects of", lambda m: "bằng hiệu ứng của"),
+        (
+            "[Tt]he next battle or effect damage you take this turn",
+            lambda m: "sát thương chiến đấu hoặc hiệu ứng tiếp theo bạn phải chịu trong lượt này",
+        ),
+        (
+            r"[Mm]ake (?:that|the) (battle|effect) damage(?: to you)? 0",
+            lambda m: f"đưa sát thương {_DAMAGE[m[1]]} đó về 0",
+        ),
+        (
+            "(?:([Yy]our opponent) )?takes? any (battle|effect) damage (you|your opponent) "
+            "would have (?:otherwise )?taken",
+            lambda m: (
+                f"{'đối thủ ' if m[1] else ''}chịu mọi sát thương {_DAMAGE[m[2]]} "
+                f"mà đáng lẽ {_OWNERS[m[3]]} phải chịu"
+            ),
+        ),
+        (
+            "[Tt]akes? (?:(any|no) )?(battle or effect|battle|effect) damage",
+            lambda m: (
+                f"{'không ' if m[1] == 'no' else ''}chịu {'mọi ' if m[1] == 'any' else ''}"
+                f"sát thương {_DAMAGE[m[2]]}"
+            ),
+        ),
+        ("any (battle|effect) damage", lambda m: f"mọi sát thương {_DAMAGE[m[1]]}"),
+        ("battle or effect damage", lambda m: "sát thương chiến đấu hoặc hiệu ứng"),
+        ("effect damage", lambda m: "sát thương hiệu ứng"),
+        (
+            "by (?:an? )?(card|monster|Spell|Trap) effects?",
+            lambda m: f"bởi hiệu ứng {_EFFECT_NOUN[m[1].lower()]}",
         ),
         (r"[Tt]akes? (\d+) damage", lambda m: f"chịu {m[1]} sát thương"),
         (
@@ -242,11 +316,12 @@ _EFFECT_OF = re.compile(
 )
 _EFFECT_NOUN = {"monster": "quái thú", "spell": "Phép", "trap": "Bẫy", "card": "lá bài"}
 _DRAW = re.compile(r"\b([Dd])raw (\d+) cards?\b")
-_PHASE = re.compile(r"\b(?:([Yy]our|[Tt]heir) )?Main Phase(?: (\d))?(?![\w-])")
+_PHASE = re.compile(r"\b(?:([Yy]our opponent's|[Yy]our|[Tt]heir) )?Main Phase(?: (\d))?(?![\w-])")
 _ZONES = {"field": "sân", "hand": "tay", "Deck": "Deck", "GY": "Mộ"}
 _OWNERS = {"you": "bạn", "your opponent": "đối thủ", "they": "họ"}
 _MOD = re.compile(
-    rf"(?P<state>{_STATE})|Level (?P<level>\d+)(?P<lv> or (?:lower|higher))?|"
+    rf"(?P<state>{_STATE})|(?P<mixed>{_MIXED} \d+)(?P<mx> or (?:lower|higher))?|"
+    rf"Level (?P<level>\d+)(?P<lv> or (?:lower|higher))?|"
     rf"Rank (?P<rank>\d+)(?P<rk> or (?:lower|higher))?|(?P<attr>{_ATTR})|"
     rf"(?P<race>{_RACE})(?:-Type)?|(?P<link>Link-\d+)(?P<lk> or (?:lower|higher))?|"
     rf"(?P<kind>{_KIND})|(?P<pos>Attack Position|Defense Position)|"
@@ -353,9 +428,11 @@ _FIXED = (
     ("[Rr]oll a six-sided die", "tung 1 xúc xắc 6 mặt"),
     ("[Tt]oss a coin", "tung 1 đồng xu"),
     ("[Bb]oth players", "cả hai người chơi"),
+    ("[Nn]either player can", "cả hai người chơi đều không thể"),
     ("[Ee]ach player", "mỗi người chơi"),
     ("Field Zone", "Ô Môi Trường"),
     ("Pendulum Zones?", "Ô Pendulum"),
+    ("your (?:Main )?Monster Zones?", "Ô Quái Thú của bạn"),
     ("(?:Main )?Monster Zones?", "Ô Quái Thú"),
     ("Spell & Trap (?:Card )?Zones?", "Ô Phép & Bẫy"),
     ("Extra Monster Zones?", "Ô Quái Thú Extra"),
@@ -363,6 +440,12 @@ _FIXED = (
     ("(?:during )?that turn", "trong lượt đó"),
     ("(?:during )?the turn", "trong lượt"),
     ("[Ss]huffle", "xáo"),
+    ("Levels?/Ranks?/Link Ratings?", "Cấp/Rank/Link Rating"),
+    ("Levels?/Ranks?", "Cấp/Rank"),
+    ("Level/ATK/DEF", "Cấp/ATK/DEF"),
+    ("your GY or (?:your )?banishment", "Mộ hoặc vùng bị loại của bạn"),
+    ("GY,? or banishment", "Mộ hoặc vùng bị loại"),
+    ("banishment", "vùng bị loại"),
     (r"Set(?= (?:that|this|those|it|them|the|\d))", "úp"),
     ("your hand and/or field", "tay và/hoặc sân của bạn"),
     ("hand and/or field", "tay và/hoặc sân"),
@@ -370,6 +453,7 @@ _FIXED = (
     (_ATTR, None),
     ("your hand or field", "tay hoặc sân của bạn"),
     ("hand or field", "tay hoặc sân"),
+    ("total Levels?/Ranks?", "tổng Cấp/Rank"),
     ("total Levels", "tổng Cấp"),
     ("your field", "sân của bạn"),
     ("the field", "sân"),
@@ -390,13 +474,14 @@ _CODE = re.compile(r"X(\d+)Z", re.IGNORECASE)
 # (có trong câu gốc, model viết, cách viết đúng)
 _WORDING = (
     (r"\bdraw", "rút thăm", "rút"),
-    (r"\bdraws?\b", "vẽ", "rút"),
+    (r"\bdraw(?:s|ing|n)?\b", "vẽ", "rút"),
     (r"\bLink Rating", "[Xx]ếp hạng [Ll]iên [Kk]ết|[Xx]ếp hạng Link", "Link Rating"),
     (r"\bbanish", "trục xuất", "loại khỏi trận"),
     (r"\bbanish", "loại khỏi trận(?= khỏi)", "loại"),
     (r"\bnegat", "phủ nhận", "vô hiệu"),
     (r"\bSet\b", "Set|Đặt ra|Thiết lập|thiết lập", "úp"),
-    (r"\bTribut", "Tribut(?:e|ed|ing)?|cống nạp|cống hiến", "hiến tế"),
+    (r"^(?!.*\bplace).*\bSet \d", r"đặt(?= \d)", "úp"),
+    (r"\bTribut", "Tribut(?:e|ed|ing)?|cống nạp|cống hiến|tri ân", "hiến tế"),
     (r"\bLevel", "Level|mức(?: độ)?|cấp độ", "Cấp"),
     (r"\bSpell", "chính tả|phép thuật", "Phép"),
     (r"\bexcavat", "khai quật", "lật xem"),
@@ -434,7 +519,7 @@ _WORDING = (
     (r"\bdestr", "tiêu diệt|phá hủy", "phá huỷ"),
     (r"\bfield\b", "lĩnh vực(?: này)?|cánh đồng|sân trường|chiến trường", "sân"),
     (r"\bfield\b", "(?<=rời khỏi )trường|(?<=trên )trường(?! hợp)", "sân"),
-    (r"\bplayers?\b", "cầu thủ", "người chơi"),
+    (r"\bplayers?\b", "cầu thủ|máy nghe nhạc", "người chơi"),
     (r"\byou", "cậu|anh(?! (?:ta|ấy|hùng|em))", "bạn"),
     (r"\bSpecial Summon", "Triệu hồi Đặc biệt|triệu hồi đặc biệt", "Triệu hồi đặc biệt"),
 )
@@ -444,7 +529,7 @@ def _sort(x: re.Match[str]) -> str:
     """Loại của một từ bổ nghĩa: chỉ nối "hoặc", "và" giữa những từ cùng loại."""
     if x["race"] or x["kind"]:
         return "kind"
-    if x["level"] or x["link"] or x["rank"]:
+    if x["mixed"] or x["level"] or x["link"] or x["rank"]:
         return "detail"
     return next(k for k in ("state", "attr", "pos", "name") if x[k])
 
@@ -474,6 +559,8 @@ def _name_phrase(m: re.Match[str]) -> str | None:
             return None  # "Fusion or DARK monster": ghép tách ra thì sai nghĩa
         if x["state"]:
             state.append(_STATES[x["state"]] + join)
+        elif x["mixed"]:
+            detail.append(f"{x['mixed'].replace('Level', 'Cấp')}{_BOUND[x['mx']]}{join}")
         elif x["level"]:
             detail.append(f"Cấp {x['level']}{_BOUND[x['lv']]}{join}")
         elif x["link"]:
@@ -505,7 +592,9 @@ def _name_phrase(m: re.Match[str]) -> str | None:
         word = head.removesuffix("(s)")
         noun = next(vi for p, vi in _HEADS if re.fullmatch(p, word))
         if noun not in ("quái thú", "Token", "Tuner", "lá bài"):  # cùng cách gọi với MD_WORDS
-            kinds = [_SPELL_KINDS.get(k, k) for k in kinds]
+            kinds = [
+                re.sub(r"[A-Z][\w-]+", lambda k: _SPELL_KINDS.get(k[0], k[0]), k) for k in kinds
+            ]
     count, after = "", ""
     if qty:
         low = qty.lower()
@@ -637,7 +726,7 @@ def _mask(text: str) -> tuple[str, list[str]]:
                     for x in (
                         "Main Phase",
                         m[2],
-                        m[1] and f"của {'bạn' if m[1][0] in 'Yy' else 'họ'}",
+                        m[1] and f"của {_DECKS[m[1].lower()]}",
                     )
                     if x
                 )
@@ -689,9 +778,10 @@ def _restore(out: str, found: list[str]) -> str | None:
     if seen != list(range(1, len(found) + 1)):
         return None
     out = _CODE.sub(lambda m: found[int(m[1]) - 1], out)
+    out = out.replace("và / hoặc", "và/hoặc")
     out = re.sub(r"(?<!\w)là (trên sân|trong Mộ)", r"ở \1", out)
     # Từ cuối của model trùng từ đầu của cụm: "trả về" + "về tay".
-    return re.sub(r"(?<!\w)(về|đó|này|trong|của|khác|từ) \1(?!\w)", r"\1", out)
+    return re.sub(r"(?<!\w)(về|đó|này|trong|của|khác|từ|bạn) \1(?!\w)", r"\1", out)
 
 
 def _wording(source: str, vi: str) -> str:

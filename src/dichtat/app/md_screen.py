@@ -29,6 +29,8 @@ SCREEN_LINES = {
     "going first": "Đi trước",
     "going second": "Đi sau",
     "please choose to go first or second": "Hãy chọn đi trước hoặc đi sau",
+    "finisher rank": "Hạng Finisher",
+    "quick-play spell or trap": "Phép Nhanh hoặc Bẫy",
     "effect resolution": "Xử lý hiệu ứng",
     "chain": "Chain",
     "pay": "Trả",
@@ -40,8 +42,10 @@ SCREEN_LINES = {
     "face-up attack position": "Thế công ngửa",
     "face-up defense position": "Thế thủ ngửa",
     "face-down defense position": "Thế thủ úp",
-    "main1": "Main Phase 1",
-    "main2": "Main Phase 2",
+    "main1": "Main 1",
+    "main 1": "Main 1",
+    "main 2": "Main 2",
+    "main2": "Main 2",
     "you are going first": "Bạn đi trước",
     "you are going second": "Bạn đi sau",
     "reveal hand": "Cho xem bài trên tay",
@@ -197,6 +201,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         r"Chắc chắn có ít nhất \1 \2 Rare trong \3 Gói",
     ),
     (re.compile(r"\((\d+\+\d+) URs guaranteed\)", re.I), r"(Chắc chắn có \1 UR)"),
+    (re.compile(r"(.{1,40}) has selected Going First", re.I), r"\1 đã chọn đi trước"),
+    (re.compile(r"(.{1,40}) has selected Going Second", re.I), r"\1 đã chọn đi sau"),
     (re.compile(r"(\d+) LP Held", re.I), r"Đang giữ \1 LP"),
 )
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
@@ -358,7 +364,7 @@ _TERMS = tuple(
         (r"\banimation", "hoạt hình", "hiệu ứng động"),
         (r"\(Gold\)", r"(?<=\()vàng(?=\))", "Gold"),
         (r"\bgrade\b", "lớp", "Grade"),
-        (r"\beffects?\b", "ảnh hưởng|tác dụng", "hiệu ứng"),
+        (r"\beffects?\b", "(?<!bị )ảnh hưởng|tác dụng", "hiệu ứng"),
     )
 )
 _YOU = re.compile(r"\byou(?:r|rs|rself)?\b", re.I)
@@ -407,6 +413,7 @@ def same_terms(source: str, vi: str) -> str:
         if has.search(source):
             vi = said.sub(keep_case(right), vi)
     vi = re.sub(r"(?<=\w) ?\(s\)", "", vi)
+    vi = re.sub(r'"(?=đã )', '" ', vi)  # '"Tên lá"đã được chọn'
     vi = re.sub(r"\bKiểm tra (.{2,60}?) là tốt\b", r"Xem thêm \1 nữa nhé", vi)
     vi = re.sub(r"\b(\d) ?\+ ?(\d) URS\b", r"\1+\2 UR", vi)
     vi = re.sub(r"\((\d\+\d) URs? (?:được )?đảm bảo\)", r"(Chắc chắn có \1 UR)", vi)
