@@ -44,12 +44,16 @@ class XUnityServer:
         port: int = PORT,
         make_fast: Callable[[], TranslationService | None] = lambda: None,
         light_only: Callable[[], bool] = lambda: False,
+        other_game: Callable[[str, str], str | None] = lambda key, text: None,
     ) -> None:
-        """`light_only`: chỉ dùng model nhanh. Game và Ollama cùng chiếm card đồ hoạ thì mỗi lá bài
+        """`other_game(mã game, chữ)`: dịch cho game khác Master Duel, gọi ở `/translate/<mã>`.
+
+        `light_only`: chỉ dùng model nhanh. Game và Ollama cùng chiếm card đồ hoạ thì mỗi lá bài
         mất hơn 10 giây, và máy thử đã treo một lần (02/01/2027)."""
         self._make_service = make_service
         self._make_fast = make_fast
         self._light_only = light_only
+        self.other_game = other_game
         self._fast: TranslationService | None = None
         self._fast_tried = False
         self._context = context
@@ -139,7 +143,8 @@ def _handler(owner: XUnityServer) -> type[BaseHTTPRequestHandler]:
             if host not in _LOCAL_HOSTS or any(h in self.headers for h in _BROWSER_HEADERS):
                 self._reply(403, "")
                 return
-            if url.path != "/translate":
+            route, _, game = url.path[1:].partition("/")
+            if route != "translate" or (game == "") != (url.path == "/translate"):
                 self._reply(404, "")
                 return
             query = parse_qs(url.query)
@@ -148,10 +153,13 @@ def _handler(owner: XUnityServer) -> type[BaseHTTPRequestHandler]:
                 self._reply(400, "")
                 return
             try:
-                found = owner.translate(text)
+                found = owner.other_game(game, text) if game else owner.translate(text)
             except Exception as e:  # noqa: BLE001 - lỗi bộ dịch: báo lỗi cho XUnity, app vẫn chạy
                 log.warning("Dịch cho XUnity lỗi: %s", e)
                 self._reply(500, "")
+                return
+            if found is None:
+                self._reply(404, "")
                 return
             if not found:  # XUnity ngừng dịch sau năm lần liền như vậy
                 log.warning("Không dịch được một câu %d ký tự cho XUnity", len(text))

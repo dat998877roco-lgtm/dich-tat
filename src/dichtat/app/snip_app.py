@@ -39,11 +39,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from dichtat.app import game_mod
+from dichtat.app import game_mod, mod_games
 from dichtat.app.card_polish import CardPolisher
 from dichtat.app.clipboard_mode import ClipboardWatcher
 from dichtat.app.history_dialog import HistoryDialog
 from dichtat.app.key_dialog import KeyDialog, key_status
+from dichtat.app.mod_games import ModGames
 from dichtat.app.ocr_worker import (
     OcrResult,
     OcrWorker,
@@ -62,6 +63,7 @@ from dichtat.app.settings_dialog import SettingsDialog
 from dichtat.app.single_instance import SingleInstance
 from dichtat.app.trace import compose_overlay
 from dichtat.app.tray import TrayIcon, app_icon
+from dichtat.app.unity_games import UnityGame
 from dichtat.app.voice_mode import SOURCE_TEXT, VoiceTranslator
 from dichtat.app.window_mode import (
     BROWSER_EXES,
@@ -1367,12 +1369,23 @@ class SnipController(QObject):
         self._xunity_ctx = self._mod_context()
         # Gemini cũng lùi về Ollama khi hết lượt, nếu người dùng bật dự phòng.
         local = name == "ollama" or (name == "gemini" and self.settings.local_fallback)
+
+        def main() -> TranslationService:
+            return TranslationService(self._tr_factory(name), self._db_factory(), batch_size=1)
+
+        others = ModGames(
+            lambda lang: None if name == "mock" else self._load_draft(lang),
+            lambda draft: TranslationService(draft, self._db_factory()),
+            None if local else main,
+            self.profiles.match_exe,
+        )
         server = XUnityServer(
-            lambda: TranslationService(self._tr_factory(name), self._db_factory(), batch_size=1),
+            main,
             lambda: self._xunity_ctx,
             self.settings.xunity_port,
             make_fast=self._fast_service,
             light_only=lambda: local and self._mod_speaks_english(),
+            other_game=others.translate,
         )
         try:
             server.start()
@@ -1448,6 +1461,25 @@ class SnipController(QObject):
 
         self._run_mod("Đang gỡ mod...", work)
 
+    def install_game(self, game: UnityGame, lang: str) -> None:
+        """Game Unity khác. Gọi sau khi người dùng đã đồng ý ở hộp thoại."""
+        port = self.settings.xunity_port
+
+        def work() -> str:
+            mod_games.prepare(self._load_draft(lang), lang)
+            packages = game_mod.fetch_packages(data_dir() / "mods", game_mod.packages_for(game))
+            game_mod.install_unity(game, packages, port, lang)
+            return f"Đã cài mod. Mở {game.name} để dùng, lần đầu game mở lâu hơn"
+
+        self._run_mod(f"Đang tải và cài mod cho {game.name}...", work)
+
+    def remove_game(self, key: str) -> None:
+        def work() -> str:
+            game_mod.uninstall(key)
+            return "Đã gỡ mod"
+
+        self._run_mod("Đang gỡ mod...", work)
+
     def _run_mod(self, note: str, work: Callable[[], str]) -> None:
         if self._mod_busy:
             self.status.emit("Đang cài hoặc gỡ mod, chờ một chút")
@@ -1470,9 +1502,10 @@ class SnipController(QObject):
         self._mod_busy = False
         installed = game_mod.is_installed()
         if done:
-            self.set_xunity(installed)  # mod cần cổng dịch; gỡ rồi thì cổng thừa
+            needed = bool(game_mod.installed_mods())
+            self.set_xunity(needed)  # mod cần cổng dịch; gỡ hết rồi thì cổng thừa
             self._xunity_ctx = self._mod_context()  # cổng có thể đã bật từ trước
-            if installed and not self.xunity_mode:
+            if needed and not self.xunity_mode:
                 done += f". Cổng {self.settings.xunity_port} đang bận nên chưa dịch được"
         self.status.emit(error or done)
         self.mod_changed.emit(installed, error or done)

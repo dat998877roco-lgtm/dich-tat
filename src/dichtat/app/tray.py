@@ -12,6 +12,7 @@ from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
 from dichtat.app import game_mod
+from dichtat.app.mod_dialog import ModDialog
 from dichtat.platform.hotkey import hotkey_label
 
 
@@ -75,6 +76,9 @@ class TrayIcon(QObject):
         self.mod_action.triggered.connect(self._change_mod)
         controller.mod_changed.connect(self._on_mod_changed)
         self._show_mod(game_mod.is_installed())
+        self._mod_dialog: ModDialog | None = None
+        self.mod_games_action = QAction("Cài mod dịch vào game Unity khác...", menu)
+        self.mod_games_action.triggered.connect(self._open_mod_dialog)
         self.overlay_action = QAction("Hiện bản dịch đè lên chữ", menu)
         self.overlay_action.setCheckable(True)
         self.overlay_action.setChecked(controller.settings.show_overlay)
@@ -97,6 +101,7 @@ class TrayIcon(QObject):
             self.clip_action,
             self.xunity_action,
             self.mod_action,
+            self.mod_games_action,
             self.overlay_action,
         ):
             menu.addAction(a)
@@ -131,10 +136,23 @@ class TrayIcon(QObject):
         self._show_mod(installed)
         self.notify(note)  # cửa sổ chính có thể đang ẩn
 
+    def _open_mod_dialog(self) -> None:
+        if self._mod_dialog is None:
+            self._mod_dialog = ModDialog(self._controller)
+            self._mod_dialog.finished.connect(self._forget_mod_dialog)
+        self._mod_dialog.show()
+        self._mod_dialog.raise_()
+        self._mod_dialog.activateWindow()
+
+    def _forget_mod_dialog(self) -> None:
+        dialog, self._mod_dialog = self._mod_dialog, None
+        if dialog is not None:
+            dialog.deleteLater()
+
     def _change_mod(self) -> None:
         if self._mod_installed:
             if self._confirm(
-                "Gỡ mod khỏi Master Duel và tắt cổng dịch?\n\n"
+                "Gỡ mod khỏi Master Duel?\n\n"
                 "Thư mục BepInEx trong game bị xoá cả, kể cả mod khác anh tự thêm vào đó."
             ):
                 self._controller.remove_mod()

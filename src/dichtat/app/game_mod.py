@@ -1,8 +1,11 @@
-"""Cài và gỡ mod dịch chữ (BepInEx + XUnity.AutoTranslator) trong thư mục Master Duel.
+"""Cài và gỡ mod dịch chữ (BepInEx + XUnity.AutoTranslator) trong thư mục game Unity.
 
 Chỉ thêm tệp mới, không sửa tệp nào của game: trong thư mục game đã có sẵn thứ trùng tên thì dừng.
 Tên các mục đã thêm được ghi lại trước khi chép, nên cài dở hay game đã chạy (BepInEx tự sinh thêm
 tệp trong thư mục của nó) vẫn gỡ sạch được.
+
+Mỗi game có một bản ghi `mod-<mã>.json`. Master Duel dùng mã MASTER_DUEL và có thêm tên bài,
+thuật ngữ; game khác tìm bằng app/unity_games.py.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from pathlib import Path, PurePosixPath
 
 from dichtat.app.card_names import load_names, xunity_preload
 from dichtat.app.card_rules import MD_WORDS
+from dichtat.app.unity_games import UnityGame, steam_libraries
 from dichtat.config import data_dir
 from dichtat.context.profiles import GameProfile
 from dichtat.context.ui_words import UI_WORDS
@@ -28,6 +32,7 @@ from dichtat.context.ui_words import UI_WORDS
 log = logging.getLogger("dichtat.mod")
 
 GAME = "Yu-Gi-Oh! Master Duel"
+MASTER_DUEL = "master-duel"
 _GAME_DLL = "GameAssembly.dll"
 _GAME_EXE = "masterduel.exe"
 
@@ -136,6 +141,41 @@ PACKAGES = (
     ),
 )
 
+# Game Unity loại Mono (không có GameAssembly.dll): BepInEx 5 và bản XUnity đi cùng.
+_MONO_XUNITY = Package(
+    "XUnity.AutoTranslator-BepInEx-5.6.4.zip",
+    "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.4/"
+    "XUnity.AutoTranslator-BepInEx-5.6.4.zip",
+    760_364,
+    "95e242dc842f09ef1fda87c2d3092fcae5e79141c030f32b7a1fb570065865d7",
+)
+_BEPINEX_5 = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.5/"
+MONO_X64 = (
+    Package(
+        "BepInEx_win_x64_5.4.23.5.zip",
+        _BEPINEX_5 + "BepInEx_win_x64_5.4.23.5.zip",
+        639_118,
+        "82f9878551030f54657792c0740d9d51a09500eeae1fba21106b0c441e6732c4",
+    ),
+    _MONO_XUNITY,
+)
+MONO_X86 = (
+    Package(
+        "BepInEx_win_x86_5.4.23.5.zip",
+        _BEPINEX_5 + "BepInEx_win_x86_5.4.23.5.zip",
+        638_544,
+        "37651c79e40d6f909572a4f461ac25350bb3ef8fe7fbd29f1aa8791a33b84c82",
+    ),
+    _MONO_XUNITY,
+)
+
+
+def packages_for(game: UnityGame) -> tuple[Package, ...]:
+    if game.il2cpp:
+        return PACKAGES
+    return MONO_X64 if game.x64 else MONO_X86
+
+
 # Danh sách tên lá bài tiếng Anh. Tên thuộc Konami nên chỉ tải về máy, không kèm trong mã nguồn.
 CARD_LIST = Package(
     "cards-6565fca.cdb",
@@ -161,16 +201,7 @@ def steam_dir() -> Path | None:
 
 def find_game(steam: Path | None) -> Path | None:
     """Thư mục Master Duel trong các thư viện Steam trên máy."""
-    if steam is None:
-        return None
-    libraries = [steam]
-    try:
-        text = (steam / "steamapps" / "libraryfolders.vdf").read_text("utf-8", "replace")
-        found = re.findall(r'"path"\s+"([^"]+)"', text)
-        libraries += [Path(p.replace("\\\\", "\\")) for p in found]
-    except OSError:
-        pass
-    for library in libraries:
+    for library in steam_libraries(steam):
         try:
             folders = list((library / "steamapps" / "common").iterdir())
         except OSError:
@@ -182,17 +213,15 @@ def find_game(steam: Path | None) -> Path | None:
     return None
 
 
-def _check_closed(game: Path) -> None:
-    """Windows không cho mở để ghi tệp DLL mà game đang chạy. Ở đây chỉ mở, không ghi gì."""
+def _check_closed(game: Path, file: str = _GAME_DLL, name: str = "Master Duel") -> None:
+    """Windows không cho mở để ghi tệp mà game đang chạy. Ở đây chỉ mở, không ghi gì."""
     try:
-        with (game / _GAME_DLL).open("r+b"):
+        with (game / file).open("r+b"):
             pass
     except FileNotFoundError:
-        raise ModError("Không thấy tệp của Master Duel trong thư mục game") from None
+        raise ModError(f"Không thấy tệp của {name} trong thư mục game") from None
     except OSError:
-        raise ModError(
-            "Master Duel đang mở, hoặc Windows chặn ghi. Đóng game rồi thử lại"
-        ) from None
+        raise ModError(f"{name} đang mở, hoặc Windows chặn ghi. Đóng game rồi thử lại") from None
 
 
 # ----- tải -----
@@ -235,31 +264,63 @@ def fetch_packages(
 
 
 # ----- cài, gỡ -----
-def _record_file() -> Path:
-    return data_dir() / "mod-master-duel.json"
+@dataclass(frozen=True)
+class Installed:
+    """Một game đã cài mod, đọc từ bản ghi."""
+
+    key: str
+    folder: Path
+    added: tuple[str, ...]
+    name: str
+    exe: str  # tệp bị khoá khi game chạy
+    lang: str
 
 
-def _read_record() -> tuple[Path, list[str]] | None:
+def _record_file(key: str = MASTER_DUEL) -> Path:
+    return data_dir() / f"mod-{key}.json"
+
+
+def _read_record(key: str = MASTER_DUEL) -> Installed | None:
     try:
-        data = json.loads(_record_file().read_text("utf-8"))
-        names = [n for n in data["added"] if isinstance(n, str) and _plain(n)]
-        return Path(data["game"]), names
+        data = json.loads(_record_file(key).read_text("utf-8"))
+        return Installed(
+            key,
+            Path(data["game"]),
+            tuple(n for n in data["added"] if isinstance(n, str) and _plain(n)),
+            str(data.get("name", "Master Duel")),
+            str(data.get("exe", _GAME_DLL)),
+            str(data.get("lang", "en")),
+        )
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def installed_mods() -> dict[str, Installed]:
+    """Mọi game đang có mod do Dịch Tất cài."""
+    out = {}
+    for path in sorted(data_dir().glob("mod-*.json")):
+        key = path.stem.removeprefix("mod-")
+        if (found := _read_record(key)) is not None:
+            out[key] = found
+    return out
 
 
 def _plain(name: str) -> bool:
     return name not in ("", ".", "..") and not re.search(r'[\\/:*?"<>|]', name)
 
 
-def is_installed() -> bool:
-    return _read_record() is not None
+def is_installed(key: str = MASTER_DUEL) -> bool:
+    return _read_record(key) is not None
+
+
+def _text_dir(game: Path) -> Path:
+    return game / "BepInEx" / "Translation" / "vi" / "Text"
 
 
 def text_dir() -> Path | None:
-    """Thư mục tệp dịch của mod trong game. None khi chưa cài."""
+    """Thư mục tệp dịch của mod trong Master Duel. None khi chưa cài."""
     found = _read_record()
-    return None if found is None else found[0] / "BepInEx" / "Translation" / "vi" / "Text"
+    return None if found is None else _text_dir(found.folder)
 
 
 def is_open() -> bool:
@@ -273,7 +334,7 @@ def is_open() -> bool:
 
         return process_running(_GAME_EXE)
     try:
-        _check_closed(found[0])
+        _check_closed(found.folder)
     except ModError:
         return True
     return False
@@ -291,23 +352,27 @@ def _top_names(packages: Iterable[Path]) -> list[str]:
     return sorted(names)
 
 
-def config_text(port: int) -> str:
+def config_text(port: int, key: str = MASTER_DUEL, lang: str = "en") -> str:
     """XUnity tự thêm các mục còn lại với giá trị mặc định khi game chạy lần đầu.
 
     Phải có trước lần chạy đầu: mặc định của XUnity là gửi chữ tới Google. Tác giả xin đừng phát
     hành mod với MaxCharactersPerTranslation trên 400 (đỡ tải cho dịch vụ công cộng); ở đây chữ chỉ
     tới cổng trên chính máy này, và mô tả lá bài dài hơn 400 ký tự."""
+    path = "translate" if key == MASTER_DUEL else f"translate/{key}"
     return (
         "[Service]\nEndpoint=CustomTranslate\nFallbackEndpoint=\n\n"
-        "[General]\nLanguage=vi\nFromLanguage=en\n\n"
+        f"[General]\nLanguage=vi\nFromLanguage={_XUNITY_LANGS[lang]}\n\n"
         "[Behaviour]\nMaxCharactersPerTranslation=2500\nFallbackFontTextMeshPro=Arial\n"
         "IgnoreWhitespaceInDialogue=False\n\n"  # giữ xuống dòng giữa các hiệu ứng
         # Cổng ở ngay trên máy: bỏ quãng nghỉ 0,9 giây giữa hai câu và phanh chống gửi dồn.
-        f"[Custom]\nUrl=http://127.0.0.1:{port}/translate\n"
+        f"[Custom]\nUrl=http://127.0.0.1:{port}/{path}\n"
         "EnableShortDelay=True\nDisableSpamChecks=True\n"
     )
 
 
+# Ngôn ngữ chữ trong game -> mã của XUnity: nó bỏ qua câu không có chữ của tiếng đó.
+_XUNITY_LANGS = {"en": "en", "ja": "ja", "ko": "ko", "zh": "zh-CN", "zh-tw": "zh-TW"}
+GAME_LANGS = tuple(_XUNITY_LANGS)
 # BepInEx mặc định mở kèm một cửa sổ dòng lệnh đen. Nhật ký vẫn có trong BepInEx/LogOutput.log.
 _LOADER_CONFIG = "[Logging.Console]\nEnabled = false\n"
 
@@ -326,45 +391,68 @@ def ready_lines(cards: Path | None) -> str:
 
 
 def install(game: Path, packages: list[Path], port: int, cards: Path | None = None) -> None:
-    if is_installed():
+    """Master Duel."""
+    _install(
+        Installed(MASTER_DUEL, game, (), "Master Duel", _GAME_DLL, "en"), packages, port, cards
+    )
+
+
+def install_unity(game: UnityGame, packages: list[Path], port: int, lang: str) -> None:
+    """Game Unity khác. `lang` là tiếng của chữ trong game."""
+    if game.blocked:
+        raise ModError(f"Không cài mod vào {game.name}: {game.blocked}")
+    if lang not in _XUNITY_LANGS:
+        raise ModError("Chưa chọn tiếng của chữ trong game")
+    _install(Installed(game.key, game.folder, (), game.name, game.exe, lang), packages, port)
+
+
+def _install(target: Installed, packages: list[Path], port: int, cards: Path | None = None) -> None:
+    game = target.folder
+    if is_installed(target.key):
         raise ModError("Mod đã được cài rồi")
-    _check_closed(game)
+    _check_closed(game, target.exe, target.name)
     names = _top_names(packages)
     taken = [n for n in names if (game / n).exists()]
     if taken:
         raise ModError(f"Thư mục game đã có sẵn {', '.join(taken)}, không cài đè")
-    record = _record_file()
+    record = _record_file(target.key)
     record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(
-        json.dumps({"game": str(game), "added": names}, ensure_ascii=False), encoding="utf-8"
-    )
+    data = {
+        "game": str(game),
+        "added": names,
+        "name": target.name,
+        "exe": target.exe,
+        "lang": target.lang,
+    }
+    record.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     try:
         for path in packages:
             with zipfile.ZipFile(path) as z:
                 z.extractall(game)
         config = game / "BepInEx" / "config" / "AutoTranslatorConfig.ini"
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text(config_text(port), encoding="utf-8")
+        config.write_text(config_text(port, target.key, target.lang), encoding="utf-8")
         (config.parent / "BepInEx.cfg").write_text(_LOADER_CONFIG, encoding="utf-8")
-        ready = text_dir() / "dich-tat.txt"
-        ready.parent.mkdir(parents=True, exist_ok=True)
-        ready.write_text(ready_lines(cards), encoding="utf-8")
+        if target.key == MASTER_DUEL:
+            ready = _text_dir(game) / "dich-tat.txt"
+            ready.parent.mkdir(parents=True, exist_ok=True)
+            ready.write_text(ready_lines(cards), encoding="utf-8")
     except (OSError, zipfile.BadZipFile) as e:
         log.warning("Cài mod dở dang, đang gỡ: %s", e)
-        uninstall()
+        uninstall(target.key)
         raise ModError(f"Không chép được mod vào thư mục game: {e}") from e
 
 
-def uninstall() -> None:
+def uninstall(key: str = MASTER_DUEL) -> None:
     """Xoá đúng những mục đã thêm. Lỗi giữa chừng thì giữ bản ghi để gỡ tiếp lần sau."""
-    found = _read_record()
+    found = _read_record(key)
     if found is None:
         raise ModError("Dịch Tất chưa cài mod nào")
-    game, names = found
+    game = found.folder
     if game.is_dir():
-        if (game / _GAME_DLL).is_file():
-            _check_closed(game)
-        for name in names:
+        if (game / found.exe).is_file():
+            _check_closed(game, found.exe, found.name)
+        for name in found.added:
             path = game / name
             try:
                 if path.is_dir() and not path.is_symlink():
@@ -373,4 +461,4 @@ def uninstall() -> None:
                     path.unlink(missing_ok=True)
             except OSError as e:
                 raise ModError(f"Chưa xoá được {name}: {e}. Đóng game rồi gỡ lại") from e
-    _record_file().unlink(missing_ok=True)
+    _record_file(key).unlink(missing_ok=True)

@@ -57,8 +57,13 @@ def plain_dates(text: str) -> str:
 _COUNTER = re.compile(r"\s*\(\d+/\d+\)$")
 
 
-def translate_pieces(text: str, translate: Callable[[list[Segment]], dict[int, str]]) -> str:
-    """Dịch phần chữ giữa các thẻ. Rỗng khi có phần nào không dịch được."""
+def translate_pieces(
+    text: str,
+    translate: Callable[[list[Segment]], dict[int, str]],
+    ready: Callable[[str], str | None] = md_line,
+) -> str:
+    """Dịch phần chữ giữa các thẻ. Rỗng khi có phần nào không dịch được. `ready`: câu có sẵn bản
+    dịch, mặc định là bảng của Master Duel."""
     pieces = _MARKUP.split(text)
     todo = []
     for i in range(0, len(pieces), 2):  # vị trí lẻ là thẻ
@@ -66,9 +71,9 @@ def translate_pieces(text: str, translate: Callable[[list[Segment]], dict[int, s
         body = _COUNTER.sub("", pieces[i].strip())
         if not re.search(r"[^\W\d_]", body):
             continue
-        ready = md_line(body)
-        if ready is not None:
-            pieces[i] = pieces[i].replace(body, ready)
+        known = ready(body)
+        if known is not None:
+            pieces[i] = pieces[i].replace(body, known)
         else:
             todo.append(Segment(i, 1, body, ContentKind.DIALOGUE))
     found = translate(todo) if todo else {}

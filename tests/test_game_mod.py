@@ -54,7 +54,12 @@ def _tree(folder):
 
 
 def test_shipped_packages_are_pinned():
-    for pack in (*game_mod.PACKAGES, game_mod.CARD_LIST):
+    for pack in (
+        *game_mod.PACKAGES,
+        *game_mod.MONO_X64,
+        *game_mod.MONO_X86,
+        game_mod.CARD_LIST,
+    ):
         assert re.fullmatch(r"[0-9a-f]{64}", pack.sha256), pack.name
         assert pack.url.startswith("https://")
 
@@ -124,7 +129,7 @@ def test_running_game_is_left_alone(game, packages, monkeypatch):
     game_mod.install(game, packages, 17860)
     before = _tree(game)
 
-    def busy(_game):
+    def busy(*_args):
         raise ModError("đang mở")
 
     monkeypatch.setattr(game_mod, "_check_closed", busy)
