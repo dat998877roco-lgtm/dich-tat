@@ -168,6 +168,11 @@ STT_REPEAT_RUN = 4
 MIN_LETTERS_AFTER_TRIM = 6
 
 
+# Chữ Hán, kana và dấu câu Nhật, Trung (không có chữ số, chữ Latin toàn cỡ).
+_CJ = r"[\u3000-\u30ff\u3400-\u9fff\uff01-\uff0f\uff1a-\uff20\uff66-\uff9f]"
+_CJ_GAP = re.compile(rf"(?<={_CJ}) +(?={_CJ})")
+
+
 def clean_transcript(
     t: Transcript, limits: FilterLimits | None = None, short: bool = False
 ) -> Transcript | None:
@@ -177,6 +182,10 @@ def clean_transcript(
     Trước đây cả câu bị bỏ vì lặp; giờ cắt phần lặp về một lần rồi mới lọc câu bịa, để câu
     thật không bị mất.
     """
+    # SenseVoice hay trả tiếng Nhật có dấu cách giữa các từ ("装備 を 着用"): bản nháp Firefox ra
+    # rác. Chữ Nhật, Trung không viết cách nên bỏ; dấu cách cạnh chữ Latin, số, Hàn giữ nguyên.
+    if (joined := _CJ_GAP.sub("", t.text)) != t.text:
+        t = replace(t, text=joined)
     text = collapse_repeats(t.text, min_run=STT_REPEAT_RUN)
     if text != t.text:
         letters = sum(ch.isalpha() for ch in normalize(text))
