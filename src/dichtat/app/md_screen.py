@@ -108,6 +108,7 @@ SCREEN_LINES = {
     "you will automatically receive an activation confirmation at the timing set on any card": (
         "Game sẽ tự hỏi có kích hoạt không, vào thời điểm đã chọn cho từng lá bài"
     ),
+    "display monster summon cut-ins": "Hiện cảnh Triệu hồi quái thú",
     "save duel": "Lưu Duel",
     "ranked duel": "Duel xếp hạng",
     "ranked duels": "Duel xếp hạng",
@@ -154,6 +155,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"At least (\d+) (Super|Ultra) Rare guaranteed in (\d+) Packs", re.I),
         r"Chắc chắn có ít nhất \1 \2 Rare trong \3 Gói",
     ),
+    (re.compile(r"\((\d+\+\d+) URs guaranteed\)", re.I), r"(Chắc chắn có \1 UR)"),
     (re.compile(r"(\d+) LP Held", re.I), r"Đang giữ \1 LP"),
 )
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}

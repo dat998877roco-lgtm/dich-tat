@@ -258,6 +258,7 @@ _FIXED = (
     ("from either (?:GY|Graveyard)", "từ Mộ của một trong hai bên"),
     ("returns? that target to", "trả mục tiêu đó về"),
     ("the Extra Deck", "Extra Deck"),
+    ("its owner's possession", "quyền sở hữu của chủ nó"),
     ("its controller", "người điều khiển nó"),
     ("the turn it was Set", "ngay trong lượt nó được úp"),
     ("twice each", "mỗi quái thú hai lần"),

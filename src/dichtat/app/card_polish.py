@@ -18,8 +18,7 @@ from pathlib import Path
 
 from dichtat.app.card_names import escape_line, translate_keeping_names
 from dichtat.app.card_rules import card_wording, md_line, translate_card
-from dichtat.app.md_screen import safe_letters
-from dichtat.app.mod_text import is_effect
+from dichtat.app.md_screen import safe_letters, screen_line
 
 log = logging.getLogger("dichtat.mod")
 
@@ -28,6 +27,23 @@ POLISHED = "dich-tat-la-bai.txt"
 REST_S = 1800.0  # Ollama chưa mở hay lỗi: nghỉ rồi mới thử lại
 MAX_FAILS = 3
 PROSE_CHARS = 80
+_SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
+# Dấu hiệu của luật lá bài, câu nhắc trong trận và câu cài đặt: đã có luật dịch riêng.
+_RULE_TEXT = re.compile(
+    r"\bthis card\b|\bper turn\b|\bQuick Effect\b|\byou can (?:only )?(?:use|activate|target|add|"
+    r"banish|discard|send|Tribute|Special|Normal)\b|\b(?:destroy|negate|banish) (?:it|that|\d)|"
+    r"\btarget \d|\bSummoned\b|\bATK\b|\bDEF\b|\bGY\b|\bis activated\b|^\W*Select\b|"
+    r"^You will\b|</?(?:c|color)\b|\b(?:you|opponents?|players?) controls?\b|\bGraveyard\b|"
+    r"\b(?:Main|Battle|Standby|End|Draw|Damage) (?:Phase|Step)\b|\bcannot\b|\bLife Points?\b|"
+    r"\b(?:your|the|their|owner's|opponent's) hand\b(?=[,.:;]| to)|\bface-(?:up|down)\b|"
+    r"\b(?:Normal|Special|Flip|Tribute|Fusion|Synchro|Xyz|Link|Ritual) Summon|\bcounters?\b|"
+    r"\b(?:draw|discard|select|inflict|equip|increase|decrease|shuffle|tribute) "
+    r"(?:\d|only|all|the|a|an|this|it|up)\b|\bcard effects?\b|\bremove from play\b|"
+    r"^(?:FLIP:|Activate\b|Each time\b|When(?:ever)? |If )|\bBattle Damage\b|"
+    r"\b(?:destroy|banish) (?:all|the top)\b|\b(?:your|their|opponent's|the) Deck\b|"
+    r"\bboth players\b|\bPhases\b|\bone effect\b",
+    re.IGNORECASE,
+)
 # Lá mà bản Ollama bị loại. Không phải .txt nên XUnity không đọc.
 REFUSED = "dich-tat-da-thu.lst"
 _ESCAPES = {"n": "\n", "r": "\r", "=": "=", "\\": "\\"}
@@ -136,7 +152,9 @@ def keeps_rules(source: str, vi: str) -> bool:
 def is_prose(text: str) -> bool:
     """Lời kể, mô tả dài. Không lấy hiệu ứng lá bài: đối chiếu 29 lá (02/01/2027) thì 6 bản của
     Ollama làm sai luật, còn bản nhanh có luật riêng cho từng kiểu câu nên đúng hơn."""
-    return len(text) >= PROSE_CHARS and "." in text and not is_effect(text)
+    if len(text) < PROSE_CHARS or len(_SENTENCE_END.findall(text)) < 2 or _RULE_TEXT.search(text):
+        return False
+    return not any(f(text) for f in (screen_line, md_line))
 
 
 def _mark(text: str) -> str:

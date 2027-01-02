@@ -91,3 +91,8 @@ def test_phrases_inside_a_longer_line_are_tidied():
     assert out == 'Chỉ trong thời gian ngắn! xem thêm "S-Force" nữa nhé! 2+1 UR!'.replace(
         "xem", "Xem"
     )
+
+
+def test_guaranteed_urs_and_cut_ins_have_fixed_wording():
+    assert screen_line("(2+1 URs guaranteed)") == "(Chắc chắn có 2+1 UR)"
+    assert screen_line("Display monster Summon cut-ins.") == "Hiện cảnh Triệu hồi quái thú."

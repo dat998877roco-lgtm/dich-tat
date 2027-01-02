@@ -244,9 +244,7 @@ def test_old_install_gets_the_new_font_and_asks_again(game, packages, monkeypatc
     ready = seen.with_name("dich-tat.txt")
     ready.write_text("DECK=BỘ BÀI\n", encoding="utf-8")
     polished = seen.with_name("dich-tat-la-bai.txt")
-    story = (
-        "Long ago this dragon swore to destroy the whole valley, and nobody came back since then."
-    )
+    story = "Long ago this dragon swore to destroy the whole valley. Nobody came back since then."
     polished.write_text(
         f"{story}\\nA\\=B=Rồng thề hủy cả thung lũng.\\nA\\=B\nDestroy 1 card.=Hủy 1 lá.\n",
         encoding="utf-8",

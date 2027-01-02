@@ -10,6 +10,7 @@ from dichtat.app.card_polish import (
     CardPolisher,
     _same_numbers,
     card_keeps_rules,
+    is_prose,
     keeps_rules,
     polish,
     read_line,
@@ -201,3 +202,32 @@ def test_small_numbers_may_be_written_as_words(source, vi, same):
 )
 def test_polished_text_must_keep_the_rules(source, vi, ok):
     assert keeps_rules(source, vi) is ok
+
+
+@pytest.mark.parametrize(
+    ("text", "prose"),
+    [
+        (STORY, True),
+        (
+            "A Deck built around mighty dragons. Your opponent will have to keep a close eye on "
+            "the field, for victory is only a stone's throw away!",
+            True,
+        ),
+        (EFFECT, False),
+        ("Select the card(s) to add from your Deck to your hand. " * 2, False),
+        (
+            '"Machine Duplication" is activated. Chain another card or effect? Your turn.',
+            False,
+        ),
+        (
+            "You will automatically receive an activation confirmation. Set it on any card.",
+            False,
+        ),
+        (
+            "Draw 2 cards. Then, if this card is in your hand, shuffle 1 card into the Deck. Done.",
+            False,
+        ),
+    ],
+)
+def test_only_stories_go_to_ollama(text, prose):
+    assert is_prose(text) is prose
