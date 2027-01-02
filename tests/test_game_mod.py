@@ -264,3 +264,16 @@ def test_old_install_gets_the_new_font_and_asks_again(game, packages, monkeypatc
     assert ini["General"]["Language"] == "vi"
     assert not game_mod.refresh("master-duel")
     game_mod.uninstall()
+
+
+def test_cards_saved_before_the_rules_check_are_redone(game, packages):
+    import json
+
+    game_mod.install(game, packages, 17860)
+    record = game_mod._record_file()
+    data = json.loads(record.read_text("utf-8"))
+    record.write_text(json.dumps(data | {"wording": 7}), "utf-8")
+    saved = game / "BepInEx/Translation/vi/Text" / game_mod.POLISHED
+    saved.write_text("Draw 1 card.=Rút 1 lá bài.\n", encoding="utf-8")
+    assert game_mod.refresh("master-duel")
+    assert not saved.exists() and saved.with_suffix(".cu").is_file()

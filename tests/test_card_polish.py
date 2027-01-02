@@ -9,6 +9,7 @@ from dichtat.app.card_polish import (
     POLISHED,
     CardPolisher,
     _same_numbers,
+    card_keeps_rules,
     keeps_rules,
     polish,
     read_line,
@@ -97,7 +98,19 @@ def test_it_stops_when_the_game_opens(folder):
 def test_wrong_numbers_keep_the_fast_translation(folder):
     w = _World(folder)
     w.reply = lambda s: "vi " + s.replace("1500", "2500")
-    assert w.polisher.step() and _saved(folder) == [(EFFECT, "nhanh")]
+    assert w.polisher.step() and _saved(folder) == [] and w.asked
+    again = _World(folder)  # mở lại app: không thử lại lá đã bị loại
+    assert again.polisher.step() and not again.asked
+
+
+def test_rules_are_checked_line_by_line():
+    source = "2+ Effect Monsters\nTarget 1 monster.\nTarget a card."
+    good = "2+ Quái Thú Hiệu Ứng\nChọn 1 quái thú.\nChọn 1 lá bài."
+    assert card_keeps_rules(source, good)
+    assert not card_keeps_rules(
+        source, good.replace("1 quái thú.", "nó.").replace("lá bài", "quái thú")
+    )
+    assert not card_keeps_rules(source, good.replace("\n", " "))
 
 
 def test_a_dead_model_gives_up_and_writes_nothing(folder):
