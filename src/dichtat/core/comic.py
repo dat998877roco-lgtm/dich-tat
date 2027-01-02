@@ -92,7 +92,7 @@ def join_horizontal(lines: Sequence[OcrLine], sep: str = " ") -> str:
     ]
     out = texts[0] if texts else ""
     for text in texts[1:]:
-        if sep and (cut := _CUT_WORD.search(out)) and text[0].isalpha():
+        if sep and (cut := _CUT_WORD.search(out)) and text[:1].isalpha():
             # Chữ truyện hay ngắt từ cuối dòng: "HAPPEN-/ING". Để nguyên thì dịch ra vô nghĩa.
             keep = len(cut[1]) == 1 or cut[1].lower() in _HYPHENATED  # "W-WHAT", "WELL-KNOWN"
             out = (out if keep else out[:-1]) + text
