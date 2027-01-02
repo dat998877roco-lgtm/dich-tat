@@ -5,7 +5,14 @@ from __future__ import annotations
 import pytest
 
 from dichtat.app.card_names import escape_line
-from dichtat.app.card_polish import POLISHED, CardPolisher, _same_numbers, polish, read_line
+from dichtat.app.card_polish import (
+    POLISHED,
+    CardPolisher,
+    _same_numbers,
+    keeps_rules,
+    polish,
+    read_line,
+)
 
 EFFECT = 'If this card is destroyed by battle:\nSpecial Summon 1 "Gusto" monster with 1500 ATK.'
 
@@ -157,3 +164,20 @@ def test_gpu_usage_is_read_from_nvidia_smi(monkeypatch):
 )
 def test_small_numbers_may_be_written_as_words(source, vi, same):
     assert _same_numbers(source, vi) is same
+
+
+@pytest.mark.parametrize(
+    ("source", "vi", "ok"),
+    [
+        ("Target a card(s) you control.", "Nhắm vào bài Quái Thú bạn điều khiển.", False),
+        ("Target a card(s) you control.", "Nhắm vào lá bài bạn điều khiển.", True),
+        ("Special Summon this card.", "Triệu hồi lá bài này.", False),
+        ("Target 1 Link Monster.", "Chọn 1 Quái Thú Hiệu Ứng Link.", False),
+        ("If you took damage by battle:", "Nếu bạn chịu sát thương từ thế công:", False),
+        ("equal to its Link Rating.", "bằng Cấp độ Link của nó.", False),
+        ('Add 1 "Battle Trap" card.', 'Thêm 1 lá "Battle Trap".', True),
+        ("Destroy 1 face-up monster.", "Phá hủy 1 quái thú ngửa.", True),
+    ],
+)
+def test_polished_text_must_keep_the_rules(source, vi, ok):
+    assert keeps_rules(source, vi) is ok

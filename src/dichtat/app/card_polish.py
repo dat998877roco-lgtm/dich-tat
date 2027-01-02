@@ -82,6 +82,52 @@ def _same_numbers(source: str, vi: str) -> bool:
     )
 
 
+# (có trong câu gốc, phải có trong bản dịch). Chỉ soát từ mà dịch lệch là sai luật của lá bài.
+_MUST = (
+    (r"Special Summon", r"Triệu hồi[^.;:]*đặc biệt"),
+    (r"Link Rating", r"Link Rating"),
+    (r"Levels?\b", r"Cấp(?! độ Link)"),
+    (r"battle\b(?! damage)", r"giao chiến|chiến đấu|trận chiến"),
+    (r"Attack Position", r"thế công|thế tấn công"),
+    (r"Defense Position", r"thế thủ|thế phòng thủ"),
+    (r"destroy", r"phá h(?:uỷ|ủy)"),
+    (r"banish", r"loại"),
+    (r"negat", r"vô hiệu"),
+    (r"Tribut", r"hiến tế"),
+    (r"opponent", r"đối thủ"),
+    (r"(?:GY|Graveyard)\b", r"Mộ"),
+    (r"Spells?\b", r"Phép"),
+    (r"Traps?\b", r"Bẫy"),
+    (r"face-up", r"ngửa"),
+    (r"face-down", r"úp"),
+)
+# Ngược lại: có trong bản dịch thì câu gốc phải nói tới.
+_ONLY_IF = (
+    (r"(?:quái thú|bài) (?:hiệu ứng|effect)", r"Effect Monster|Effect[^.]* monster"),
+    (r"thế (?:công|tấn công)", r"Attack Position"),
+    (r"thế (?:thủ|phòng thủ)", r"Defense Position"),
+    (r"Cấp", r"Level|upgrade"),
+    (r"Triệu hồi đặc biệt", r"Special(?:ly)? Summon|Special\b"),
+)
+
+
+def keeps_rules(source: str, vi: str) -> bool:
+    """Bản dịch còn đủ từ khoá của luật, không thêm từ khoá lạ. Model trên máy viết trôi chảy hơn
+    nhưng đôi khi đổi luật: "card" thành "bài Quái Thú", "by battle" thành "thế công"."""
+    names = re.compile(r'"[^"\n]*"|“[^”\n]*”')
+    source, vi = names.sub('""', source), names.sub('""', vi)
+    for en, want in _MUST:
+        # Để nguyên từ tiếng Anh thì vẫn đúng luật.
+        if re.search(rf"\b{en}", source) and not re.search(rf"(?i:{want})|\b{en}", vi):
+            return False
+    for said, en in _ONLY_IF:
+        if re.search(rf"\b(?i:{said})\b", vi) and not re.search(en, source):
+            return False
+    # Nhiều "quái thú" hơn câu gốc: model đã thu hẹp "card" thành quái thú.
+    monsters = len(re.findall(r"monster|\b(?:it|its|them|they|that target)\b", source, re.I))
+    return len(re.findall(r"quái thú", vi, re.I)) <= monsters
+
+
 def polish(text: str, model: Callable[[str], str]) -> str:
     """Như trên nhưng giữ xuống dòng, và rỗng khi bản dịch lạc số (ATK, số lá) so với bản gốc."""
     out = []
@@ -93,7 +139,7 @@ def polish(text: str, model: Callable[[str], str]) -> str:
         bullet = re.match(r"(?:●\s*)?", body)[0]
         body = body[len(bullet) :]
         vi = md_line(body) or translate_effect(body, model)
-        if not vi or not _same_numbers(body, vi):
+        if not vi or not _same_numbers(body, vi) or not keeps_rules(body, vi):
             return ""
         out.append(bullet + " ".join(vi.split()))
     return "".join(out)

@@ -265,6 +265,7 @@ def _split(text: str) -> list[str]:
 _WORDING = (
     (r"\bcontrol", "kiểm soát", "điều khiển"),
     (r"\bopponent", "đối phương", "đối thủ"),
+    (r"\bby battle", "bởi trận chiến|bằng trận chiến|trong trận chiến", "bởi giao chiến"),
     (r"\bdestroy", "tiêu diệt|phá hủy", "phá huỷ"),
     (r"\b(?:these|following) effects", "(?:các|những) hiệu ứng này", "các hiệu ứng sau"),
 )
