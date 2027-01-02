@@ -55,10 +55,11 @@ _TAILS = (
     ("on your side of the field", "bên sân của bạn"),
 )
 _QTY = (
-    r"up to \d+|\d+ or more|\d+|[Aa]ll(?: of)?(?: the)?|[Aa]n?\b|[Tt]hat|[Tt]his|[Tt]hose|"
+    r"up to \d+|\d+ or more|\d+ or \d+|\d+|[Aa]ll(?: of)?(?: the)?|[Aa]n?\b|[Tt]hat|"
+    r"[Tt]his|[Tt]hose|"
     r"[Tt]hese|[Ee]ach|[Aa]nother|[Tt]he"
 )
-_STATE = "face-up|face-down|banished|destroyed|equipped|other"
+_STATE = "face-up|face-down|banished|destroyed|equipped|excavated|other"
 
 _BOUNDED = r"\d+(?: or (?:lower|higher))?"
 _ONE_MOD = "|".join(
@@ -69,10 +70,12 @@ _ONE_MOD = "|".join(
         _ATTR,
         f"(?:{_RACE})(?:-Type)?",
         _KIND,
+        r"Link-\d+(?: or (?:lower|higher))?",
         "Attack Position|Defense Position",
         rf"{_NAME}(?: and| or)?",  # '"A" and "B" monsters'
     )
 )
+_ZONE_TAIL = re.compile(r"from your (?:\(\?:GY\|Graveyard\)|hand|Deck)")
 _PHRASE = re.compile(
     rf"(?<![\w-])(?:(?P<qty>{_QTY}) )?"
     rf"(?P<mods>(?:(?:{_ONE_MOD}),? )*)"
@@ -81,10 +84,18 @@ _PHRASE = re.compile(
 )
 # Cụm động từ che cả câu chữ: che riêng danh từ thì model ghép động từ sai ("thêm loại khỏi trận",
 # "nhắm mục ... tiêu nó", "từ sân úp của họ").
+# Đuôi "from your hand/GY/Deck" để cho phần vùng của _VERB, còn ghép "and/or from your field".
+_VERB_PHRASE = _PHRASE.pattern.replace(
+    f"(?P<tail>{'|'.join(p for p, _ in _TAILS)})",
+    f"(?P<tail>{'|'.join(p for p, _ in _TAILS if not _ZONE_TAIL.fullmatch(p))})",
+)
 _VERB = re.compile(
-    r"(?<![\w-])(?P<verb>[Bb]anish(?:es)?|[Tt]argets?) "
-    rf"(?:(?P<pron>it|them)(?![\w-])|{_PHRASE.pattern})"
-    r"(?: from (?P<who>their|your) (?P<zone>field|hand|Deck|GY))?"
+    r"(?<![\w-])(?:(?P<actor>[Yy]our opponent) (?P<must>must )?)?"
+    r"(?P<verb>[Bb]anish(?:es)?|[Tt]argets?) "
+    rf"(?:(?P<pron>it|them)(?![\w-])|{_VERB_PHRASE})"
+    r"(?: from (?P<who>their|your) (?P<zone>field|hand|Deck|GY)"
+    r"(?: (?P<join>and/or|or|and)(?P<up> face-up)?(?: from)?(?: (?P<who2>their|your))?"
+    r" (?P<zone2>field|hand|Deck|GY))?)?"
     r"(?P<down>,? face-down(?! (?:Defense|Attack)))?"
 )
 _NONE = re.compile(
@@ -94,12 +105,17 @@ _NONE = re.compile(
 _STAT = re.compile(r"(\d+) or (less|lower|more|higher) (ATK|DEF)\b")
 _TOP = re.compile(r"the top (?:(\d+) )?cards? of (your|their|your opponent's) Deck")
 _DECKS = {"your": "bạn", "their": "họ", "your opponent's": "đối thủ"}
+_LP = re.compile(
+    r"(?<![\w-])(?:([Yy]our) )?(?:Life Points|LP) (?:are|is) (\d+) or (less|lower|more|higher)\b"
+)
+_DRAW = re.compile(r"\b([Dd])raw (\d+) cards?\b")
 _ZONES = {"field": "sân", "hand": "tay", "Deck": "Deck", "GY": "Mộ"}
 _OWNERS = {"you": "bạn", "your opponent": "đối thủ", "they": "họ"}
 _MOD = re.compile(
     rf"(?P<state>{_STATE})|Level (?P<level>\d+)(?P<lv> or (?:lower|higher))?|"
     rf"Rank (?P<rank>\d+)(?P<rk> or (?:lower|higher))?|(?P<attr>{_ATTR})|"
-    rf"(?P<race>{_RACE})(?:-Type)?|(?P<kind>{_KIND})|(?P<pos>Attack Position|Defense Position)|"
+    rf"(?P<race>{_RACE})(?:-Type)?|(?P<link>Link-\d+)(?P<lk> or (?:lower|higher))?|"
+    rf"(?P<kind>{_KIND})|(?P<pos>Attack Position|Defense Position)|"
     rf"(?P<name>{_NAME})(?P<join> and| or)?"
 )
 _STATES = {
@@ -108,6 +124,7 @@ _STATES = {
     "banished": "bị loại",
     "destroyed": "bị phá huỷ",
     "equipped": "được trang bị",
+    "excavated": "đã lật xem",
     "other": "khác",
 }
 _SPELL_KINDS = {
@@ -152,6 +169,8 @@ _FIXED = (
     ("(?:Main )?Monster Zones?", "Ô Quái Thú"),
     ("Spell & Trap Zones?", "Ô Phép & Bẫy"),
     ("Extra Monster Zones?", "Ô Quái Thú Extra"),
+    ("(?:is |was |are )?banished from the field", "bị loại khỏi sân"),
+    ("(?:during )?the turn", "trong lượt"),
     ("the field", "sân"),
     ("your (?:GY|Graveyard)", "Mộ của bạn"),
     ("the (?:GY|Graveyard)", "Mộ"),
@@ -161,14 +180,19 @@ _FIXED = (
 )
 _FIXED_RE = re.compile(r"(?<![\w-])(?:" + "|".join(f"({p})" for p, _ in _FIXED) + r")(?![\w-])")
 # Xuống dòng, ●, thẻ định dạng và ranh giới câu: giữ nguyên, dịch từng mẩu ở giữa.
-_BREAK = re.compile(r"(\s*\r?\n\s*|\s*●\s*|</?[a-zA-Z#][^<>]*>|(?<=[.;:])[ \t]+(?=[A-Z(\"“]))")
+_BREAK = re.compile(
+    r"(\s*\r?\n\s*|\s*●\s*|</?[a-zA-Z#][^<>]*>|(?<=[.;:])[ \t]+(?=[A-Z(\"“])|(?<=;)[ \t]+)"
+)
 # "(Fiend/DARK/Level 1/ATK 0/DEF 0)" sau tên Token: giữ nguyên như dòng tộc/loại quái.
 _TOKEN_STATS = re.compile(r"\([A-Za-z -]+/[A-Z]+/[^()\n]*\)")
 _CODE = re.compile(r"X(\d+)Z", re.IGNORECASE)
 # (có trong câu gốc, model viết, cách viết đúng)
 _WORDING = (
+    (r"\bdraw", "rút thăm", "rút"),
     (r"\bdraws?\b", "vẽ", "rút"),
+    (r"\bLink Rating", "[Xx]ếp hạng [Ll]iên [Kk]ết|[Xx]ếp hạng Link", "Link Rating"),
     (r"\bbanish", "trục xuất", "loại khỏi trận"),
+    (r"\bbanish", "loại khỏi trận(?= khỏi)", "loại"),
     (r"\bnegat", "phủ nhận", "vô hiệu"),
     (r"\bSet\b", "Set|Đặt ra|Thiết lập|thiết lập", "úp"),
     (r"\bTribut", "Tribut(?:e|ed|ing)?|cống nạp|cống hiến", "hiến tế"),
@@ -197,6 +221,8 @@ def _name_phrase(m: re.Match[str]) -> str | None:
             state.append(_STATES[x["state"]])
         elif x["level"]:
             detail.append(f"Cấp {x['level']}{_BOUND[x['lv']]}")
+        elif x["link"]:
+            detail.append(f"{x['link']}{_BOUND[x['lk']]}")
         elif x["rank"]:
             detail.append(f"Rank {x['rank']}{_BOUND[x['rk']]}")
         elif x["attr"]:
@@ -219,7 +245,7 @@ def _name_phrase(m: re.Match[str]) -> str | None:
     if qty:
         low = qty.lower()
         if low[0].isdigit():
-            count = qty
+            count = qty.replace(" or ", " hoặc ")
         elif low.startswith("up to"):
             count = "tối đa " + qty.split()[-1]
         elif low.startswith("all"):
@@ -261,7 +287,12 @@ def _verb_phrase(m: re.Match[str]) -> str:
     zone = ""
     if m["who"]:
         owner = "họ" if m["who"] == "their" else "bạn"
-        zone = f" khỏi {_ZONES[m['zone']]} của {owner}"
+        zone = f" khỏi {_ZONES[m['zone']]}"
+        if m["join"]:
+            join = {"and/or": "và/hoặc", "or": "hoặc", "and": "và"}[m["join"]]
+            up = " (lá ngửa)" if m["up"] else ""
+            zone += f" {join} {_ZONES[m['zone2']]}{up}"
+        zone += f" của {owner}"
     if m["verb"].lower().startswith("banish"):
         down = "úp " if m["down"] else ""
         out = f"loại {down}{obj.replace(' từ ', ' khỏi ')}{zone}"
@@ -271,7 +302,9 @@ def _verb_phrase(m: re.Match[str]) -> str:
         out = f"chọn mục tiêu là {obj}{zone}" if more else f"chọn {obj}{zone} làm mục tiêu"
         if m["down"]:
             out += " úp"
-    return out[:1].upper() + out[1:] if m["verb"][0].isupper() else out
+    if m["actor"]:
+        out = f"đối thủ {'phải ' if m['must'] else ''}{out}"
+    return out[:1].upper() + out[1:] if m[0][0].isupper() else out
 
 
 def _mask(text: str) -> tuple[str, list[str]]:
@@ -290,6 +323,14 @@ def _mask(text: str) -> tuple[str, list[str]]:
         lambda m: code(f"{m[3]} từ {m[1]} trở {'xuống' if m[2] in ('less', 'lower') else 'lên'}"),
         text,
     )
+    text = _LP.sub(
+        lambda m: code(
+            f"LP{' của bạn' if m[1] else ''} từ {m[2]} trở "
+            f"{'xuống' if m[3] in ('less', 'lower') else 'lên'}"
+        ),
+        text,
+    )
+    text = _DRAW.sub(lambda m: code(f"{'R' if m[1] == 'D' else 'r'}út {m[2]} lá bài"), text)
     text = _TOP.sub(
         lambda m: code(f"{m[1] or ''} lá bài trên cùng của Deck {_DECKS[m[2]]}".strip()), text
     )
@@ -355,6 +396,9 @@ def translate_phrases(text: str, translate: Callable[[str], str]) -> str:
             done = _sentence(piece, translate)
             if not done:
                 return ""
+            # Vế sau dấu chấm phẩy viết thường như câu gốc ("; lá bài này ...").
+            if piece[:1].islower() and text[:start].rstrip().endswith(";") and done[1:2].islower():
+                done = done[:1].lower() + done[1:]
             out.append(done)
         else:
             out.append(piece)

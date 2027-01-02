@@ -93,3 +93,24 @@ def _echo(text: str) -> str:
 )
 def test_verbs_and_set_phrases(english: str, vietnamese: str) -> None:
     assert translate_phrases(english, _echo) == vietnamese
+
+
+@pytest.mark.parametrize(
+    ("english", "vietnamese"),
+    [
+        (
+            "banish 1 card from your hand and/or face-up from your field.",
+            "Loại 1 lá bài khỏi tay và/hoặc sân (lá ngửa) của bạn.",
+        ),
+        ("banish a Link-4 or higher monster.", "Loại 1 quái thú Link-4 trở lên."),
+        (
+            "Your opponent must banish cards from their field face-down",
+            "Đối thủ phải loại úp lá bài khỏi sân của họ",
+        ),
+        ("your Life Points are 2000 or less", "LP của bạn từ 2000 trở xuống"),
+        ("was banished from the field", "Bị loại khỏi sân"),
+        ("draw 1 card.", "Rút 1 lá bài."),
+    ],
+)
+def test_real_card_lines(english: str, vietnamese: str) -> None:
+    assert translate_phrases(english, _echo) == vietnamese
