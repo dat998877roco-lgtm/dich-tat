@@ -463,7 +463,19 @@ def test_half_english_answer_is_not_kept():
         ("your opponent's Spell effects", "Hiệu ứng Phép của đối thủ"),
         ("to its owner's hand", "Về tay chủ sở hữu"),
         ("attack twice", "Tấn công hai lần"),
+        ("attack your opponent directly", "Tấn công trực tiếp đối thủ"),
+        ("on either field", "Trên một trong hai sân"),
+        ("to either field", "Lên một trong hai sân"),
+        ("in its owner's Monster Zone", "Trong Ô Quái Thú của chủ sở hữu"),
+        ('by a "A" monster\'s effect', 'Bởi hiệu ứng của 1 quái thú "A"'),
     ],
 )
 def test_opponent_cards_stay_in_one_piece(source, vi):
     assert translate_phrases(source, _echo) == vi
+
+
+def test_cannot_be_targeted_stays_passive():
+    said = "Không thể nhắm mục tiêu bởi hiệu ứng."
+    assert translate_phrases("Cannot be targeted by effects.", lambda _: said) == (
+        "Không thể bị nhắm mục tiêu bởi hiệu ứng."
+    )

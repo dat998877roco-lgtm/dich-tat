@@ -224,6 +224,7 @@ _DAMAGE = {
     "battle or effect": "chiến đấu hoặc hiệu ứng",
 }
 # Cụm phải che trước cụm danh từ, vì bên trong có "card", "Spell".
+_ZONE_NAMES = {"Monster": "Quái Thú", "Spell & Trap": "Phép & Bẫy", "Field": "Môi Trường"}
 _EARLY = tuple(
     (re.compile(rf"(?<![\w-])(?:{en})(?![\w-])"), vi)
     for en, vi in (
@@ -311,6 +312,25 @@ _EARLY = tuple(
         ),
         ("[Rr]eveals? (?:your|their) (?:entire )?hands?", lambda m: "cho xem toàn bộ bài trên tay"),
         ("damage you took", lambda m: "sát thương bạn đã chịu"),
+        (
+            "attacks? (?:your|the) opponent(?:('s (?:Life Points|LP))|s)? directly",
+            lambda m: f"tấn công trực tiếp {'LP của ' if m[1] else ''}đối thủ",
+        ),
+        # "either field" ra "cả hai sân" là sai luật.
+        (
+            "(?:(on|from|to) )?either (?:player's )?field",
+            lambda m: (
+                {"on": "trên ", "from": "từ ", "to": "lên "}.get(m[1], "") + "một trong hai sân"
+            ),
+        ),
+        (
+            "in its owner's (Monster|Spell & Trap|Field) Zone",
+            lambda m: f"trong Ô {_ZONE_NAMES[m[1]]} của chủ sở hữu",
+        ),
+        (
+            f"by an? ({_NAME}) monster's effects?",
+            lambda m: f"bởi hiệu ứng của 1 quái thú {m[1]}",
+        ),
         # Mất chữ "chỉ" là sai điều kiện của lá bài.
         (
             "only (you|your opponent) control(?:s|led)?",
@@ -640,7 +660,7 @@ _BREAK = re.compile(
 )
 # "(Fiend/DARK/Level 1/ATK 0/DEF 0)" sau tên Token: giữ nguyên như dòng tộc/loại quái.
 _TOKEN_STATS = re.compile(r"\([A-Za-z -]+/[A-Z]+/[^()\n]*\)")
-_ENGLISH = re.compile(r"\b(?:and|the|with|your|cannot|by|from|this|that)\b")
+_ENGLISH = re.compile(r"\b(?:and|the|with|your|cannot|by|from|this|that|equal|Summoned)\b")
 _CODE = re.compile(r"X(\d+)Z", re.IGNORECASE)
 # (có trong câu gốc, model viết, cách viết đúng)
 _WORDING = (
@@ -657,7 +677,7 @@ _WORDING = (
     (r"\bSpell", "chính tả|phép thuật", "Phép"),
     (r"\bexcavat", "khai quật", "lật xem"),
     (r"\bRitual", "[Nn]ghi [Ll]ễ", "Ritual"),
-    (r"\boriginal", "ban đầu", "gốc"),
+    (r"\boriginal", "ban đầu|nguyên bản", "gốc"),
     (r"\bin response\b", "để đáp ứng với|để đáp ứng|đáp ứng với", "để đáp lại"),
     (r", also\b", "(?<=, )cũng(?: vậy,| là)?", "đồng thời"),
     (r"\bamount", "số tiền", "lượng"),
@@ -699,6 +719,8 @@ _WORDING = (
     (r"\bduring\b", "trong thời gian", "trong"),
     (r"\bLinks?\b", "liên kết", "Link"),
     (r"\bleaves? .*field", "để lại(?= (?:sân|X\\d))", "rời"),
+    (r"\bloses? ", "thua(?= (?:chính xác )?\\d)", "mất"),
+    (r"\bonce this turn", "một khi lượt này", "một lần trong lượt này"),
     (r"\bbattle positions?", "vị trí (?:chiến đấu|trận chiến)", "tư thế chiến đấu"),
     (
         r"\btakes? control",
@@ -708,7 +730,11 @@ _WORDING = (
     (r"\bcontrol", "kiểm soát", "điều khiển"),
     (r"\bshuffl", "xù|xáo trộn|trộn", "xáo"),
     (r"\bpiercing", "xuyên thấu|xuyên thủng", "xuyên giáp"),
-    (r"\bgains? .{0,20}(?:ATK|DEF|LP)", "đạt được|nhận được|kiếm được|có được|giành được", "tăng"),
+    (
+        r"\bgains? .{0,20}(?:ATK|DEF|LP|Life Points)",
+        "lợi nhuận|thu được|đạt được|nhận được|kiếm được|có được|giành được",
+        "tăng",
+    ),
     (r"\bChain", "chuỗi|dây chuyền", "Chain"),
     (r"\bdestr", "tiêu diệt|phá hủy", "phá huỷ"),
     (r"\bfields?\b", "lĩnh vực(?: này)?|cánh đồng|sân trường|chiến trường", "sân"),
@@ -1029,6 +1055,9 @@ def _wording(source: str, vi: str) -> str:
             flags = 0 if word == r"\bSet\b" else re.I
             vi = re.sub(rf"(?<![\w])(?:{said})(?![\w])", keep_case, vi, flags=flags)
     vi = _amounts(source, vi)
+    vi = re.sub(r"(?<!\w)trong chỉ(?!\w)", "chỉ trong", vi)
+    if re.search("annot be targeted", source):
+        vi = re.sub(r"([Kk]hông thể )(?=(?:được )?nhắm mục tiêu)(?:được )?", r"\1bị ", vi)
     if re.search(r"Normal Summons?/Sets?\b", source):
         vi = re.sub(
             r"Triệu hồi(?: thường)? ?/ ?(?:[Úú]p|Sets?|Đặt|Tập)(?: thường| bình thường)?(?!\w)",
