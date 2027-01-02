@@ -170,6 +170,7 @@ MD_WORDS = {
         name: name
         for name in (
             # Deck có sẵn của game: tên riêng, để nguyên.
+            "Konami Digital Entertainment",
             "Link Generation",
             "Gem-Knights' Resolution",
             "Re-Contract Universe",

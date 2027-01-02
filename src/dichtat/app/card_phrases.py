@@ -110,6 +110,12 @@ _DECKS = {"your": "bạn", "their": "họ", "your opponent's": "đối thủ"}
 _LP = re.compile(
     r"(?<![\w-])(?:([Yy]our) )?(?:Life Points|LP) (?:are|is) (\d+) or (less|lower|more|higher)\b"
 )
+# "a monster effect": che riêng "a monster" thì ra "hiệu ứng 1 quái thú".
+_EFFECT_OF = re.compile(
+    r"(?<![\w\"-])(?:(?P<one>[Aa]n?) )?(?P<of>[Mm]onster|Spell/Trap|Spell|Trap|[Cc]ard)"
+    r"(?: Card)? effects?(?![\w-])"
+)
+_EFFECT_NOUN = {"monster": "quái thú", "spell": "Phép", "trap": "Bẫy", "card": "lá bài"}
 _DRAW = re.compile(r"\b([Dd])raw (\d+) cards?\b")
 _PHASE = re.compile(r"\b(?:([Yy]our|[Tt]heir) )?Main Phase(?: (\d))?(?![\w-])")
 _ZONES = {"field": "sân", "hand": "tay", "Deck": "Deck", "GY": "Mộ"}
@@ -216,7 +222,7 @@ _WORDING = (
     (r"\bfield\b", "lĩnh vực(?: này)?|sân trường|chiến trường", "sân"),
     (r"\bfield\b", "(?<=rời khỏi )trường|(?<=trên )trường(?! hợp)", "sân"),
     (r"\bplayers?\b", "cầu thủ", "người chơi"),
-    (r"\byou", "cậu", "bạn"),
+    (r"\byou", "cậu|anh(?! (?:ta|ấy|hùng|em))", "bạn"),
     (r"\bSpecial Summon", "Triệu hồi Đặc biệt|triệu hồi đặc biệt", "Triệu hồi đặc biệt"),
 )
 
@@ -362,6 +368,12 @@ def _mask(text: str) -> tuple[str, list[str]]:
     text = _DRAW.sub(lambda m: code(f"{'R' if m[1] == 'D' else 'r'}út {m[2]} lá bài"), text)
     text = _TOP.sub(
         lambda m: code(f"{m[1] or ''} lá bài trên cùng của Deck {_DECKS[m[2]]}".strip()), text
+    )
+    text = _EFFECT_OF.sub(
+        lambda m: code(
+            f"{'1 ' if m['one'] else ''}hiệu ứng {_EFFECT_NOUN.get(m['of'].lower(), 'Phép/Bẫy')}"
+        ),
+        text,
     )
     text = _NONE.sub(lambda m: code(_none_phrase(m)), text)
     text = _VERB.sub(lambda m: code(_verb_phrase(m)), text)

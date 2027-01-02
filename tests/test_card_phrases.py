@@ -128,3 +128,13 @@ def test_real_card_lines(english: str, vietnamese: str) -> None:
 )
 def test_more_real_card_lines(english: str, vietnamese: str) -> None:
     assert translate_phrases(english, _echo) == vietnamese
+
+
+def test_effect_of_a_monster_is_not_an_effect_on_a_monster():
+    def same(text):
+        return translate_phrases(text, lambda s: s)
+
+    assert same("If it activates a monster effect:") == "If it activates 1 hiệu ứng quái thú:"
+    both = same("If it activates a Spell/Trap Card, or monster effect:")
+    assert both == "If it activates 1 Phép/Bẫy, or hiệu ứng quái thú:"
+    assert same("It is destroyed by card effects.") == "It is destroyed by hiệu ứng lá bài."
