@@ -143,3 +143,21 @@ def test_duel_screen_wording_is_used(server):
     prompt = quote("Select the <c>card</c> to send to the <c>Graveyard</c>.")
     assert _get(s, f"/translate?text={prompt}")[1] == ("Chọn <c>lá bài</c> để gửi vào <c>Mộ</c>.")
     assert service.asked == []
+
+
+@pytest.mark.parametrize(
+    ("text", "vi"),
+    [
+        ("01 Jan\xa008:00 - 01 Feb\xa005:59", "1/1 08:00 - 1/2 05:59"),
+        ("~ 04 Jan\xa010:59", "~ 4/1 10:59"),
+        ("You are <c>Going Second</c>.", "Bạn đi sau."),
+        ("NEXT BRONZE Tier 5", "Tiếp theo: BRONZE Bậc 5"),
+        ("RANK\xa0UP!!", "LÊN HẠNG!!"),
+        ("Main1", "Main Phase 1"),
+        ("Destroy", "Phá huỷ"),
+    ],
+)
+def test_lines_seen_in_real_duels(server, text, vi):
+    s, service = server
+    assert _get(s, "/translate?text=" + quote(text)) == (200, vi)
+    assert service.asked == []

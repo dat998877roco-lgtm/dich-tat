@@ -39,6 +39,15 @@ SCREEN_LINES = {
     "face-up attack position": "Thế công ngửa",
     "face-up defense position": "Thế thủ ngửa",
     "face-down defense position": "Thế thủ úp",
+    "main1": "Main Phase 1",
+    "main2": "Main Phase 2",
+    "you are going first": "Bạn đi trước",
+    "you are going second": "Bạn đi sau",
+    "reveal hand": "Cho xem bài trên tay",
+    "team battle": "Đấu đội",
+    "currently open": "Đang mở",
+    "destroy": "Phá huỷ",
+    "manga-style card collection bundles": "Gói bộ sưu tập lá bài kiểu manga",
     "save duel": "Lưu Duel",
     "ranked duel": "Duel xếp hạng",
     "ranked duels": "Duel xếp hạng",
@@ -68,6 +77,9 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(rf"(\d+) more Duels? until ({_RANKS}) Tier (\d+)", re.I),
         r"Còn \1 Duel nữa để lên \2 Bậc \3",
     ),
+    (re.compile(rf"NEXT ({_RANKS}) Tier (\d+)", re.I), r"Tiếp theo: \1 Bậc \2"),
+    (re.compile(rf"({_RANKS}) Tier (\d+)", re.I), r"\1 Bậc \2"),
+    (re.compile(r"(.{2,60}) is here", re.I), r"\1 đã có mặt"),
     (re.compile(r"(\d+) LP Held", re.I), r"Đang giữ \1 LP"),
 )
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
@@ -155,6 +167,8 @@ def translate_prompt(text: str, translate: Callable[[str], str]) -> str:
 
     Rỗng khi không có thẻ, thẻ lồng nhau, chữ trong thẻ chưa biết hay model làm rơi mã: nơi gọi
     dùng cách cũ."""
+    if _ANY_TAG.search(text) and (ready := screen_line(_ANY_TAG.sub("", text))) is not None:
+        return ready
     spans: list[str] = []
     known = True
 
@@ -191,6 +205,7 @@ _TERMS = tuple(
         (r"\bduel", "(?:trận |cuộc )?đấu tay đôi|quyết đấu", "Duel"),
         (r"\bfield\b", "lĩnh vực|sân trường|chiến trường", "sân"),
         (r"\blevel", "cấp độ|mức độ", "Cấp"),
+        (r"\bdestroy", "phá hủy", "phá huỷ"),
         (r"\beffects?\b", "ảnh hưởng|tác dụng", "hiệu ứng"),
     )
 )
@@ -221,9 +236,10 @@ def same_terms(source: str, vi: str) -> str:
                     lambda m: "Bạn" if m[1][0].isupper() else "bạn", vi)  # fmt: skip
     if re.search(r"\bTier\b", source, re.I):
         words = "tầng|bậc" if re.search(r"\blevel\b", source, re.I) else "tầng|bậc|cấp"
-        vi = re.sub(rf"(?<!\w)(?:{words})(?= \d)", keep_case("bậc"), vi, flags=re.I)
+        vi = re.sub(rf"(?<!\w)(?:{words})(?= \d)", "Bậc", vi, flags=re.I)
     for rank, said in _RANK_VI.items():
         # Chỉ khi câu gốc viết hoa hết: "Gold" đứng riêng còn là vàng thật.
         if re.search(rf"\b{rank}\b", source):
             vi = re.sub(rf"(?<!\w){said}(?!\w)", rank, vi, flags=re.I)
-    return vi
+    # Một kiểu đặt dấu: nút "Huỷ" cạnh "Phá huỷ" trên lá bài.
+    return vi.replace("hủy", "huỷ").replace("Hủy", "Huỷ").replace("HỦY", "HUỶ")

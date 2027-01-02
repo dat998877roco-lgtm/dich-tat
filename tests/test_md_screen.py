@@ -71,7 +71,7 @@ def test_prompt_gives_up_when_a_code_is_lost() -> None:
         ("Edit your Deck.", "Sửa bộ bài của anh.", "Sửa Deck của bạn."),
         ("Send it to the GY.", "Gửi vào Nghĩa địa.", "Gửi vào Mộ."),
         ("Select card(s).", "Chọn Lá bài (s).", "Chọn Lá bài."),
-        ("ROOKIE Tier 2", "TÂN BINH tầng 2", "ROOKIE bậc 2"),
+        ("ROOKIE Tier 2", "TÂN BINH tầng 2", "ROOKIE Bậc 2"),
         ("He is here.", "Anh ấy ở đây.", "Anh ấy ở đây."),
         ("You can read English.", "Anh đọc được tiếng Anh.", "Bạn đọc được tiếng Anh."),
     ],

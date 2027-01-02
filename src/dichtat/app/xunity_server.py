@@ -161,7 +161,7 @@ def _handler(owner: XUnityServer) -> type[BaseHTTPRequestHandler]:
                 self._reply(404, "")
                 return
             query = parse_qs(url.query)
-            text = query.get("text", [""])[0].strip()
+            text = query.get("text", [""])[0].replace("\xa0", " ").strip()
             if not text or len(text) > MAX_CHARS:
                 self._reply(400, "")
                 return
