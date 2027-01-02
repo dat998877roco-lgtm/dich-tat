@@ -173,6 +173,35 @@ def foreground_window() -> int:
     return int(root or hwnd)
 
 
+def idle_seconds() -> float:
+    """Bao lâu chưa ai chạm chuột hay bàn phím."""
+    _require_windows()
+
+    class LastInput(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+    last = LastInput(ctypes.sizeof(LastInput), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+        return 0.0
+    # Hai đồng hồ 32 bit quay về 0 sau 49 ngày: trừ rồi cắt 32 bit thì vẫn đúng.
+    return ((ctypes.windll.kernel32.GetTickCount() - last.dwTime) & 0xFFFFFFFF) / 1000
+
+
+def fullscreen_app() -> bool:
+    """Cửa sổ đang dùng phủ kín một màn hình: game hay phim. Không tính màn hình nền."""
+    hwnd = foreground_window()
+    if not hwnd or window_class(hwnd) in ("Progman", "WorkerW"):
+        return False
+    r = window_rect(hwnd)
+    return any(
+        r.x <= m.rect.x
+        and r.y <= m.rect.y
+        and r.x + r.w >= m.rect.x + m.rect.w
+        and r.y + r.h >= m.rect.y + m.rect.h
+        for m in list_monitors()
+    )
+
+
 def window_at(x: int, y: int) -> int:
     """Cửa sổ gốc nằm trên cùng tại điểm (x, y) pixel vật lý. 0 nếu không có."""
     user32 = _user32()

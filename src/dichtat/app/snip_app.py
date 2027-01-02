@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 )
 
 from dichtat.app import game_mod
+from dichtat.app.card_polish import CardPolisher
 from dichtat.app.clipboard_mode import ClipboardWatcher
 from dichtat.app.history_dialog import HistoryDialog
 from dichtat.app.key_dialog import KeyDialog, key_status
@@ -83,7 +84,7 @@ from dichtat.context.profiles import (
     resolve_profile,
 )
 from dichtat.context.window_topic import CHECK_S, TopicWatcher
-from dichtat.core.models import Rect, TranslationContext
+from dichtat.core.models import ContentKind, Rect, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 from dichtat.core.spot_language import AUTO
 from dichtat.core.word_links import Links
@@ -175,6 +176,7 @@ def current_screen_maps(app: QApplication) -> list[ScreenMap]:
 # Windows bằng quyền admin, đọc chữ CJK tốt). Tiếng Anh và các tiếng khác dùng Windows OCR.
 # Mở app xong chừng này mới nạp sẵn bộ dịch nháp, để cửa sổ hiện ra trước.
 DRAFT_PRELOAD_MS = 1500
+POLISH_IDLE_S = 120.0  # dịch lại lá bài khi không ai dùng máy chừng này
 CJK_LANGS = ("ja", "zh", "zh-tw", "ko")
 
 
@@ -451,6 +453,7 @@ class SnipController(QObject):
 
         self._tr_factory = tr_factory
         self._xunity: XUnityServer | None = None
+        self._polisher: CardPolisher | None = None
         self._xunity_ctx: TranslationContext | None = None
         self._mod_busy = False
         self._mod_done.connect(self._on_mod_done)
@@ -1362,12 +1365,14 @@ class SnipController(QObject):
     def _start_xunity(self) -> None:
         name = self.settings.translator
         self._xunity_ctx = self._mod_context()
+        # Gemini cũng lùi về Ollama khi hết lượt, nếu người dùng bật dự phòng.
+        local = name == "ollama" or (name == "gemini" and self.settings.local_fallback)
         server = XUnityServer(
             lambda: TranslationService(self._tr_factory(name), self._db_factory(), batch_size=1),
             lambda: self._xunity_ctx,
             self.settings.xunity_port,
             make_fast=self._fast_service,
-            light_only=lambda: name == "ollama" and self._mod_speaks_english(),
+            light_only=lambda: local and self._mod_speaks_english(),
         )
         try:
             server.start()
@@ -1377,9 +1382,43 @@ class SnipController(QObject):
             self.status.emit(f"Không mở được cổng {self.settings.xunity_port} cho XUnity")
             return
         self._xunity = server
+        if name == "ollama" and sys.platform == "win32":
+            self._polisher = self._make_polisher()
+            self._polisher.start()
         self.status.emit(f"XUnity gửi chữ tới http://127.0.0.1:{server.port}/translate")
 
     # ----- mod dịch chữ trong Master Duel -----
+    def _make_polisher(self) -> CardPolisher:
+        """Dịch lại lá bài đã xem bằng Ollama khi game đóng và máy rảnh."""
+        from dichtat.platform import win32
+
+        def may_run() -> bool:
+            busy = self._window_on or self._region_on or self._voice_on or self._clip_on
+            return not busy and win32.idle_seconds() >= POLISH_IDLE_S and not win32.fullscreen_app()
+
+        def make_model() -> Callable[[str], str]:
+            service = TranslationService(
+                self._tr_factory("ollama"), self._db_factory(), batch_size=1
+            )
+            ctx = self._mod_context()
+
+            def model(line: str) -> str:
+                found = service.translate([Segment(0, 1, line, ContentKind.DIALOGUE)], ctx)
+                return found[0].text if found else ""
+
+            return model
+
+        def unload() -> None:
+            busy = self._window_on or self._region_on or self._voice_on or self._clip_on
+            if busy:
+                return
+            try:
+                self._tr_factory("ollama").unload()
+            except TranslationError as e:
+                log.info("Không trả được bộ nhớ của Ollama: %s", e)
+
+        return CardPolisher(game_mod.text_dir, game_mod.is_open, may_run, make_model, unload)
+
     def install_mod(self) -> None:
         """Gọi sau khi người dùng đã đồng ý rủi ro về tài khoản (tray hỏi)."""
         port = self.settings.xunity_port
@@ -1436,6 +1475,9 @@ class SnipController(QObject):
         self.mod_changed.emit(installed, error or done)
 
     def _stop_xunity(self) -> None:
+        if self._polisher is not None:
+            self._polisher.stop()
+            self._polisher = None
         if self._xunity is not None:
             self._xunity.stop()
             self._xunity = None

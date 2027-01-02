@@ -19,7 +19,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from dichtat.app.card_names import translate_keeping_names
 from dichtat.app.card_phrases import translate_phrases
-from dichtat.app.card_rules import card_wording, rule_sentence, translate_card
+from dichtat.app.card_polish import translate_effect
+from dichtat.app.card_rules import rule_sentence, translate_card
 from dichtat.app.mod_text import is_effect, translate_pieces
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
@@ -104,10 +105,7 @@ class XUnityServer:
 
         # Tên trong ngoặc kép đã được che bằng mã, không thêm vào từ điển: từ điển nằm ở đầu
         # prompt, đổi theo từng câu thì model trên máy phải đọc lại cả prompt mỗi lượt.
-        def model(chunk: str) -> str:
-            return translate_keeping_names(chunk, lambda masked: card_wording(chunk, main(masked)))
-
-        return translate_card(text, model)
+        return translate_effect(text, main)
 
     def _translate_fast(self, text: str, ctx: TranslationContext) -> str:
         """Rỗng khi không có model nhanh hoặc nó không dịch được: dùng bộ dịch chính."""

@@ -255,6 +255,23 @@ def is_installed() -> bool:
     return _read_record() is not None
 
 
+def text_dir() -> Path | None:
+    """Thư mục tệp dịch của mod trong game. None khi chưa cài."""
+    found = _read_record()
+    return None if found is None else found[0] / "BepInEx" / "Translation" / "vi" / "Text"
+
+
+def is_open() -> bool:
+    found = _read_record()
+    if found is None:
+        return False
+    try:
+        _check_closed(found[0])
+    except ModError:
+        return True
+    return False
+
+
 def _top_names(packages: Iterable[Path]) -> list[str]:
     names: set[str] = set()
     for path in packages:
@@ -322,7 +339,7 @@ def install(game: Path, packages: list[Path], port: int, cards: Path | None = No
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text(config_text(port), encoding="utf-8")
         (config.parent / "BepInEx.cfg").write_text(_LOADER_CONFIG, encoding="utf-8")
-        ready = game / "BepInEx" / "Translation" / "vi" / "Text" / "dich-tat.txt"
+        ready = text_dir() / "dich-tat.txt"
         ready.parent.mkdir(parents=True, exist_ok=True)
         ready.write_text(ready_lines(cards), encoding="utf-8")
     except (OSError, zipfile.BadZipFile) as e:

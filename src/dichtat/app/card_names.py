@@ -61,8 +61,8 @@ def translate_keeping_names(
     )
 
 
-def _escape(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("=", "\\=").replace("\n", "\\n")
+def escape_line(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("=", "\\=").replace("\n", "\\n").replace("\r", "\\r")
 
 
 def xunity_preload(names: Iterable[str], words: dict[str, str] | None = None) -> str:
@@ -74,7 +74,7 @@ def xunity_preload(names: Iterable[str], words: dict[str, str] | None = None) ->
     table = {name: name for name in names}
     table.update(words or {})
     lines = [
-        f"{_escape(k)}={_escape(v)}"
+        f"{escape_line(k)}={escape_line(v)}"
         for k, v in sorted(table.items())
         if k and v and "//" not in k + v and not k.startswith(("#", "r:", "sr:"))
     ]

@@ -117,7 +117,7 @@ def test_ollama_is_not_used_while_the_game_is_open(qapp, monkeypatch):
     monkeypatch.setattr(snip_app, "XUnityServer", lambda *a, **kw: made.update(kw) or _Quiet())
     c = _controller(qapp, [])
     try:
-        for name, light in (("ollama", True), ("gemini", False)):
+        for name, light in (("ollama", True), ("gemini", c.settings.local_fallback)):
             c.settings.translator = name
             c._start_xunity()
             c._xunity_ctx = TranslationContext(source_lang="en")

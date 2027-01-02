@@ -241,6 +241,10 @@ class OllamaTranslator:
             log.info("Không hỏi được cách xưng hô từ model trên máy: %s", e)
             return None
 
+    def unload(self) -> None:
+        """Trả bộ nhớ card đồ hoạ ngay, không chờ hết `keep_alive`. Chưa nạp thì không làm gì."""
+        self._post("/api/generate", {"model": self._model, "keep_alive": 0})
+
     def available_models(self) -> list[str]:
         """Tên các model đã tải về máy (GET /api/tags)."""
         req = urllib.request.Request(self._url + "/api/tags", method="GET")

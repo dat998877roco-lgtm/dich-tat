@@ -163,11 +163,18 @@ MD_WORDS = {
     "Normal Trap": "Bẫy Thường",
     "Continuous Trap": "Bẫy Duy trì",
     "Counter Trap": "Bẫy Counter",
+    "Starting Deck": "Deck khởi đầu",
     "Deck Description": "Mô tả Deck",
     "Copy Deck": "Sao chép Deck",
     **{
         name: name
         for name in (
+            # Deck có sẵn của game: tên riêng, để nguyên.
+            "Link Generation",
+            "Gem-Knights' Resolution",
+            "Re-Contract Universe",
+            "Emergence of the Monarchs",
+            "Being Who Sees the End of the World",
             "FLIP",
             "Counter",
             "Earth",
