@@ -134,6 +134,7 @@ SCREEN_LINES = {
 _RANKS = "ROOKIE|BRONZE|SILVER|GOLD|PLATINUM|DIAMOND|MASTER"
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"Turn (\d+)", re.I), r"Lượt \1"),
+    (re.compile(r"Draw (\d+) cards?", re.I), r"Rút \1 lá bài"),
     (
         re.compile(rf"(\d+) more Duels? until ({_RANKS}) Tier (\d+)", re.I),
         r"Còn \1 Duel nữa để lên \2 Bậc \3",

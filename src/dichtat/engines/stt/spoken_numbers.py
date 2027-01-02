@@ -9,26 +9,44 @@ from __future__ import annotations
 
 import re
 
-_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
-         "seventeen eighteen nineteen").split()
+_ONES = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen"
+).split()
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 _VALUE = {**{w: i for i, w in enumerate(_ONES)}, **{w: 20 + 10 * i for i, w in enumerate(_TENS)}}
-_SCALE = {"thousand": 10 ** 3, "million": 10 ** 6, "billion": 10 ** 9}
-_PLACE = {w: i for i, w in enumerate(
-    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth "
-    "sixteenth seventeenth eighteenth nineteenth".split(), 1)}
+_SCALE = {"thousand": 10**3, "million": 10**6, "billion": 10**9}
+_PLACE = {
+    w: i
+    for i, w in enumerate(
+        "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth "
+        "sixteenth seventeenth eighteenth nineteenth".split(),
+        1,
+    )
+}
 _PLACE.update({w[:-1] + "ieth": v for w, v in _VALUE.items() if w in _TENS})
 _DECADE = {w[:-1] + "ies": v for w, v in _VALUE.items() if w in _TENS}
-_MONTHS = set("january february march april may june july august september october november december".split())
-_UNITS = set("seconds minutes hours degrees miles kilometers meters feet inches pounds ounces "
-             "grams kilograms cups tablespoons teaspoons liters litres gallons quarts pints megabytes gigabytes minute "
-             "hour second cents degree percent dollars".split())
+_MONTHS = set(
+    "january february march april may june july august september october november december".split()
+)
+_UNITS = set(
+    "seconds minutes hours degrees miles kilometers meters feet inches pounds ounces "
+    "grams kilograms cups tablespoons teaspoons liters litres gallons quarts pints megabytes gigabytes minute "
+    "hour second cents degree percent dollars".split()
+)
 _CLOCK = {"am", "pm", "o'clock"}
 _BEFORE_TIME = set("at for to by until till from around about before after it's is".split())
-_LABELS = set("number chapter episode season page room channel level step volume route highway".split())
+_LABELS = set(
+    "number chapter episode season page room channel level step volume route highway".split()
+)
 _MATH = set("plus minus times divided multiplied".split())
 _LINKS = set("and or to by plus minus times over than".split()) | {"divided by", "multiplied by"}
-_NAMES = {"pilots", "niners", "something", "somethings"}  # Twenty One Pilots, Forty Niners, twenty something
+_NAMES = {
+    "pilots",
+    "niners",
+    "something",
+    "somethings",
+}  # Twenty One Pilots, Forty Niners, twenty something
 
 
 def to_digits(text, keep=()):
@@ -39,9 +57,16 @@ def to_digits(text, keep=()):
     """
     parts = [re.fullmatch(r"(.*?)([.,?!]*)", w).groups() for w in text.split()]
     w = [p[0].lower() for p in parts] + [""] * 4
-    end = [bool(p[1]) for p in parts] + [True] * 4  # a number never runs on past a comma or a full stop
-    kept = {i + n for k in (k.lower().split() for k in keep) for i in range(len(parts)) if w[i:i + len(k)] == k
-            for n in range(len(k))}
+    end = [bool(p[1]) for p in parts] + [
+        True
+    ] * 4  # a number never runs on past a comma or a full stop
+    kept = {
+        i + n
+        for k in (k.lower().split() for k in keep)
+        for i in range(len(parts))
+        if w[i : i + len(k)] == k
+        for n in range(len(k))
+    }
     follows = lambda j: "" if end[j - 1] else w[j]
 
     def small(i):  # 0 to 99
@@ -56,7 +81,7 @@ def to_digits(text, keep=()):
         return more if more and more[0] and follows(more[1]) != "hundred" else None
 
     def number(i):
-        total, j, limit = 0, i, 10 ** 12
+        total, j, limit = 0, i, 10**12
         while True:
             part = small(j) if j == i or not end[j - 1] else None
             if j > i and not part and follows(j) == "and" and not end[j]:
@@ -86,13 +111,26 @@ def to_digits(text, keep=()):
     def place(v):
         return f"{v}{'th' if v % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(v % 10, 'th')}"
 
-    def find(i):  # (text, next word, sure) for whatever starts at word i. When not sure, it depends on the neighbors.
+    def find(
+        i,
+    ):  # (text, next word, sure) for whatever starts at word i. When not sure, it depends on the neighbors.
         before = "" if i == 0 or end[i - 1] else w[i - 1]
-        dated = before in _MONTHS or before == "the" and w[i] in _PLACE and follows(i + 1) == "of" and w[i + 2] in _MONTHS
+        dated = (
+            before in _MONTHS
+            or before == "the"
+            and w[i] in _PLACE
+            and follows(i + 1) == "of"
+            and w[i + 2] in _MONTHS
+        )
         if w[i] in _PLACE and (dated or _PLACE[w[i]] >= 10):
             return place(_PLACE[w[i]]), i + 1, True
         if w[i] in _TENS and 0 < _PLACE.get(follows(i + 1), 0) < 10:
-            if w[i + 1] != "second" or before in _MONTHS or before == "the" and (end[i + 1] or w[i + 2] == "of"):
+            if (
+                w[i + 1] != "second"
+                or before in _MONTHS
+                or before == "the"
+                and (end[i + 1] or w[i + 2] == "of")
+            ):
                 return place(_VALUE[w[i]] + _PLACE[w[i + 1]]), i + 2, True
         run = i
         while w[run] in _ONES[:10] or run > i and w[run] == "oh":
@@ -100,8 +138,15 @@ def to_digits(text, keep=()):
             if end[run - 1]:
                 break
         said = [0 if x == "oh" else _VALUE[x] for x in w[i:run]]
-        sums = before in _MATH or before == "by" and i > 1 and w[i - 2] in _MATH  # "divided by four thirty" is not a time
-        if len(said) > 2 and (said == [9, 1, 1] or follows(run) in _UNITS or len(said) > 3 and said != list(range(said[0], said[0] + len(said)))):
+        sums = (
+            before in _MATH or before == "by" and i > 1 and w[i - 2] in _MATH
+        )  # "divided by four thirty" is not a time
+        if len(said) > 2 and (
+            said == [9, 1, 1]
+            or follows(run) in _UNITS
+            or len(said) > 3
+            and said != list(range(said[0], said[0] + len(said)))
+        ):
             return "".join(map(str, said)), run, True
         few = w[i] == "a" and (follows(i + 1) == "hundred" or follows(i + 1) in _SCALE)
         if few:
@@ -122,9 +167,15 @@ def to_digits(text, keep=()):
         if two and j == i + 1 and (two[0] >= 10 or w[j] == "oh") and follows(two[1]) not in _VALUE:
             clock = follows(two[1]) in _CLOCK
             measured = follows(two[1]) in _UNITS
-            if 1 <= v <= 12 and two[0] < 60 and (clock or before in _BEFORE_TIME and not (measured or sums)):
+            if (
+                1 <= v <= 12
+                and two[0] < 60
+                and (clock or before in _BEFORE_TIME and not (measured or sums))
+            ):
                 return f"{v}:{two[0]:02}", two[1], True
-            if 1 <= v <= 9 and (measured or sums or follows(two[1]) in _MATH):  # "one seventy eight meters" is 178
+            if 1 <= v <= 9 and (
+                measured or sums or follows(two[1]) in _MATH
+            ):  # "one seventy eight meters" is 178
                 v, j, two = v * 100 + two[0], two[1], None
                 nxt = follows(j)
             elif 17 <= v <= 20 and not measured:
@@ -134,7 +185,10 @@ def to_digits(text, keep=()):
                 j = two[1]
                 two = None if end[j - 1] else small(j)
             return " ".join(p[0] for p in parts[i:j]), j, None
-        out, sure = write(v), v >= 10 or before in _LABELS or nxt in _CLOCK or nxt in _UNITS and v != 1
+        out, sure = (
+            write(v),
+            v >= 10 or before in _LABELS or nxt in _CLOCK or nxt in _UNITS and v != 1,
+        )
         if nxt in ("point", "dot") and not end[j]:
             k, tail = j + 1, ""
             while w[k] in _ONES[:10] or w[k] == "oh":
@@ -169,10 +223,16 @@ def to_digits(text, keep=()):
     for order in (numbers, numbers[::-1]):  # "five or fifteen" should not become "five or 15"
         for a, b in zip(order, order[1:]):
             first, last = sorted((a, b), key=lambda f: f[1])
-            between = w[first[2]:last[1]]
-            linked = " ".join(between) in _LINKS or between and between[0] in _UNITS and between[1:] in ([], ["and"])
-            if a[3] and not b[3] and linked and not any(end[first[2] - 1:last[1]]):
+            between = w[first[2] : last[1]]
+            linked = (
+                " ".join(between) in _LINKS
+                or between
+                and between[0] in _UNITS
+                and between[1:] in ([], ["and"])
+            )
+            if a[3] and not b[3] and linked and not any(end[first[2] - 1 : last[1]]):
                 b[3] = True
-    return " ".join((" ".join(p[0] for p in parts[a:b]) if sure is False else t) + parts[b - 1][1] for t, a, b, sure in found)
-
-
+    return " ".join(
+        (" ".join(p[0] for p in parts[a:b]) if sure is False else t) + parts[b - 1][1]
+        for t, a, b, sure in found
+    )

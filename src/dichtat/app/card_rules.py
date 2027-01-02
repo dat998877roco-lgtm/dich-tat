@@ -60,7 +60,7 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
             r"(\d+) Tuner \+ (\d+\+?) non-Tuner monsters?",
             r"\1 Tuner + \2 quái thú không phải Tuner",
         ),
-        (r"(\d+\+?) Effect Monsters", r"\1 Quái Thú Hiệu Ứng"),
+        (r"(\d+\+?) Effect Monsters", r"\1 quái thú Effect"),
         (r"Cannot be Normal Summoned/Set\.", "Không thể Triệu hồi thường/úp."),
         (
             r"This card cannot be Normal Summoned or Set\.",
@@ -156,7 +156,7 @@ MD_WORDS = {
     ),
     "Continuous": "Duy trì",
     "Quick-Play": "Nhanh",
-    "Normal Monster": "Quái Thú Thường",
+    "Normal Monster": "Quái thú Normal",
     "Spell Card": "Bài Phép",
     "Trap Card": "Bài Bẫy",
     "Normal Spell": "Phép Thường",

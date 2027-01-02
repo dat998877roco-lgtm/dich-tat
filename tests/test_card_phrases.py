@@ -102,7 +102,7 @@ def test_verbs_and_set_phrases(english: str, vietnamese: str) -> None:
             "banish 1 card from your hand and/or face-up from your field.",
             "Loại 1 lá bài khỏi tay và/hoặc sân (lá ngửa) của bạn.",
         ),
-        ("banish a Link-4 or higher monster.", "Loại 1 quái thú Link-4 trở lên."),
+        ("banish a Link-4 or higher monster.", "Loại khỏi trận 1 quái thú Link-4 trở lên."),
         (
             "Your opponent must banish cards from their field face-down",
             "Đối thủ phải loại úp lá bài khỏi sân của họ",
@@ -179,3 +179,56 @@ def test_link_arrows_and_damage_causes_stay_in_one_piece(source, phrase):
 )
 def test_sentences_found_wrong_in_the_game(source, phrase):
     assert phrase in translate_phrases(source, lambda masked: masked)
+
+
+def _same(text):
+    return translate_phrases(text, lambda line: line)
+
+
+@pytest.mark.parametrize(
+    ("english", "vietnamese"),
+    [
+        ("1 Level 3 or lower Fiend Tuner", "1 Tuner Fiend Cấp 3 trở xuống"),
+        ("1 Link-3 or lower Cyberse Link Monster", "1 quái thú Cyberse Link-3 trở xuống"),
+        (
+            "1 Level 7 or lower Fish, Sea Serpent, or Aqua monster",
+            "1 quái thú Fish, Sea Serpent hoặc Aqua Cấp 7 trở xuống",
+        ),
+        (
+            "Target 1 Level 7 or Rank 7 monster you control;",
+            "Chọn 1 quái thú Cấp 7 hoặc Rank 7 bạn điều khiển làm mục tiêu;",
+        ),
+        ("1 EARTH or WIND monster", "1 quái thú hệ EARTH hoặc WIND"),
+        ("1 face-up non-Link Monster", "1 quái thú không phải Link ngửa"),
+        ("3 or more Kaiju Counters", "Từ 3 Kaiju Counter trở lên"),
+        ("1 Spell Counter", "1 Spell Counter"),
+        ("1 Set Spell/Trap", "1 Phép/Bẫy úp"),
+        (
+            "Target up to 3 of your banished Normal Monsters;",
+            "Chọn tối đa 3 quái thú Normal bị loại của bạn làm mục tiêu;",
+        ),
+        ("target 1 of them;", "Chọn 1 trong số đó làm mục tiêu;"),
+        ("by up to 2", "Tối đa 2"),
+        ("During your opponent's turn", "Trong lượt của đối thủ"),
+        ("Remove 1 card from play", "Loại khỏi trận 1 lá bài"),
+        ("in either GY", "Trong Mộ của một trong hai bên"),
+        ("You cannot conduct your Battle Phase", "Bạn không thể tiến hành Battle Phase"),
+    ],
+)
+def test_faults_from_1500_random_cards(english, vietnamese):
+    assert _same(english) == vietnamese
+
+
+def test_mixed_kinds_are_left_to_the_model():
+    assert "Fusion or DARK" in _same("1 Fusion or DARK monster")
+    assert "Fusion or DARK" in _same("Target 1 Fusion or DARK monster;")
+
+
+def test_quoted_effects_are_translated_but_names_are_kept():
+    text = 'it becomes "Your opponent discards 1 card", except "There Can Be Only One"'
+    seen = []
+    out = translate_phrases(text, lambda line: seen.append(line) or line)
+    assert any("discards" in line and "becomes" not in line for line in seen)
+    assert '"There Can Be Only One"' in out
+    assert "1 lá bài" in out
+    assert "Q1" not in out

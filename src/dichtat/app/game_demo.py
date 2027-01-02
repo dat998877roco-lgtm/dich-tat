@@ -155,8 +155,12 @@ class GameTranslator:
         with self._ctx_lock:
             for seg in segments:
                 self._recent.append(seg.text)
-        log.info("Dịch %d/%d đoạn trong %.0f ms", len(accepted), len(segments),
-                 (time.perf_counter() - t0) * 1000)
+        log.info(
+            "Dịch %d/%d đoạn trong %.0f ms",
+            len(accepted),
+            len(segments),
+            (time.perf_counter() - t0) * 1000,
+        )
         self._render()
 
     # ----- vẽ -----
@@ -183,8 +187,17 @@ class GameTranslator:
             lr = physical_to_logical(region.rect, self._screens)
             local = region.rect.offset(-origin.x, -origin.y)
             bg = border_color(frame, local)
-            items.append(OverlayItem(lr.x - base.x, lr.y - base.y, lr.w, lr.h,
-                                     region.translated_text, bg=bg, fg=text_color_for(bg)))
+            items.append(
+                OverlayItem(
+                    lr.x - base.x,
+                    lr.y - base.y,
+                    lr.w,
+                    lr.h,
+                    region.translated_text,
+                    bg=bg,
+                    fg=text_color_for(bg),
+                )
+            )
         self.overlay.items_changed.emit(items)
 
 

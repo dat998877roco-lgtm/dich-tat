@@ -25,8 +25,12 @@ class MssRegionCapture:
 
     def grab(self) -> tuple[np.ndarray, Rect]:
         shot = self._sct.grab(
-            {"left": self._region.x, "top": self._region.y,
-             "width": self._region.w, "height": self._region.h}
+            {
+                "left": self._region.x,
+                "top": self._region.y,
+                "width": self._region.w,
+                "height": self._region.h,
+            }
         )
         return np.asarray(shot), self._region
 
