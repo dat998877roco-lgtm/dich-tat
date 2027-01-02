@@ -13,7 +13,8 @@ import re
 from collections.abc import Callable
 from itertools import zip_longest
 
-_NAME = r'(?:"[^"\n]+"|“[^”\n]+”)'
+# Tên có ngoặc kép bên trong: "World Legacy - "World Crown"", "Therion "King" Regulus".
+_NAME = r'(?:"[^"\n]+ - "[^"\n]+""|"Therion "King" Regulus"|"[^"\n]+"|“[^”\n]+”)'
 _RACE = (
     "Aqua|Beast-Warrior|Beast|Creator God|Cyberse|Dinosaur|Divine-Beast|Dragon|Fairy|Fiend|Fish|"
     "Illusion|Insect|Machine|Plant|Psychic|Pyro|Reptile|Rock|Sea Serpent|Spellcaster|Thunder|"
@@ -65,6 +66,18 @@ _TAILS = (
     ("from your GY or banishment", "từ Mộ hoặc vùng bị loại của bạn"),
     ("from your Deck or banishment", "từ Deck hoặc vùng bị loại của bạn"),
     ("from your hand or banishment", "từ tay hoặc vùng bị loại của bạn"),
+    ("in your hand or face-up field", "trên tay hoặc ngửa trên sân của bạn"),
+    ("in your hand, Deck, or face-up field", "trên tay, trong Deck hoặc ngửa trên sân của bạn"),
+    ("from your hand or face-up field", "từ tay hoặc từ các lá ngửa trên sân của bạn"),
+    ("from your GY or face-up field", "từ Mộ hoặc từ các lá ngửa trên sân của bạn"),
+    ("from your Deck or face-up field", "từ Deck hoặc từ các lá ngửa trên sân của bạn"),
+    (
+        "from your hand, Deck, or face-up field",
+        "từ tay, Deck hoặc từ các lá ngửa trên sân của bạn",
+    ),
+    ("from your hand, GY, or face-up field", "từ tay, Mộ hoặc từ các lá ngửa trên sân của bạn"),
+    ("from your Deck or face-up Extra Deck", "từ Deck hoặc từ các lá ngửa ở Extra Deck của bạn"),
+    ("from your hand or face-up Extra Deck", "từ tay hoặc từ các lá ngửa ở Extra Deck của bạn"),
     ("in your hand", "trên tay bạn"),
     ("from your hand or Deck", "từ tay hoặc Deck của bạn"),
     ("from your hand, Deck,? (?:or|and/or) GY", "từ tay, Deck hoặc Mộ của bạn"),
@@ -196,6 +209,12 @@ def _effects(m: re.Match[str]) -> str:
     return " ".join(x for x in words if x)
 
 
+_GAINED = {
+    "this": "hiệu ứng này",
+    "that": "hiệu ứng đó",
+    "these": "các hiệu ứng này",
+    "the following": "hiệu ứng sau",
+}
 _DAMAGE = {
     "battle": "chiến đấu",
     "effect": "hiệu ứng",
@@ -251,6 +270,35 @@ _EARLY = tuple(
                 f"mà đáng lẽ {_OWNERS[m[3]]} phải chịu"
             ),
         ),
+        (
+            "(?:during|in) each Battle Phase( this turn)?",
+            lambda m: f"trong mỗi Battle Phase{' của lượt này' if m[1] else ''}",
+        ),
+        (
+            "in response to this (card|effect)'s activation",
+            lambda m: f"để đáp lại việc kích hoạt {'lá bài' if m[1] == 'card' else 'hiệu ứng'} này",
+        ),
+        (
+            "in response to your opponent's (card or )?effect activation",
+            lambda m: f"để đáp lại việc đối thủ kích hoạt {'lá bài hoặc ' if m[1] else ''}hiệu ứng",
+        ),
+        (
+            r"makes? up to (\d+) attacks on monsters",
+            lambda m: f"tấn công quái thú tối đa {m[1]} lần",
+        ),
+        (r"makes? up to (\d+) attacks", lambda m: f"tấn công tối đa {m[1]} lần"),
+        (r"makes? (\d+) attacks", lambda m: f"tấn công {m[1]} lần"),
+        ("makes? a second attack(?! on)", lambda m: "tấn công thêm lần thứ hai"),
+        (
+            "gains? (this|that|these|the following) effects?",
+            lambda m: f"nhận {_GAINED[m[1]]}",
+        ),
+        (
+            r"\((min|max)\. ?(\d+)\)",
+            lambda m: f"(tối {'thiểu' if m[1] == 'min' else 'đa'} {m[2]})",
+        ),
+        ("[Rr]eveals? (?:your|their) (?:entire )?hands?", lambda m: "cho xem toàn bộ bài trên tay"),
+        ("damage you took", lambda m: "sát thương bạn đã chịu"),
         # "neither" phải nằm trong mã: để riêng thì model bỏ mất, câu thành ngược nghĩa.
         (
             "[Nn]either player takes? (?:any )?(?:(battle or effect|battle|effect) )?damage",
@@ -434,6 +482,12 @@ _FIXED = (
     ("twice each,? this turn", "mỗi quái thú hai lần trong lượt này"),
     ("twice each", "mỗi quái thú hai lần"),
     ("OR", "HOẶC"),
+    ("Pendulum Effect", "Hiệu ứng Pendulum"),
+    ("Monster Effect", "Hiệu ứng quái thú"),
+    ("Flavor text", "Mô tả"),
+    ("Flip Effects?", "hiệu ứng lật"),
+    ("Heads", "mặt ngửa"),
+    ("Tails", "mặt sấp"),
     ("[Aa]t resolution", "khi hiệu ứng được xử lý"),
     ("(?:that|those) targets?", "mục tiêu đó"),
     ("Link Rating", "Link Rating"),
@@ -498,6 +552,10 @@ _WORDING = (
     (r"\bSpell", "chính tả|phép thuật", "Phép"),
     (r"\bexcavat", "khai quật", "lật xem"),
     (r"\bRitual", "[Nn]ghi [Ll]ễ", "Ritual"),
+    (r"\boriginal", "ban đầu", "gốc"),
+    (r"\bin response\b", "để đáp ứng với|để đáp ứng|đáp ứng với", "để đáp lại"),
+    (r", also\b", "(?<=, )cũng(?: vậy,| là)?", "đồng thời"),
+    (r"\bamount", "số tiền", "lượng"),
     (r"\bmaterial", "vật liệu|tài liệu|vật chất", "nguyên liệu"),
     (r"\beffects?\b", "tác động", "hiệu ứng"),
     (r"\bdetach", "tháo rời|tháo|gỡ bỏ|gỡ", "tách"),
@@ -520,17 +578,17 @@ _WORDING = (
         "(?:lên|cho) đến số(?: lượng)?|tối đa số(?: lượng)?",
         "tối đa bằng số",
     ),
-    (r"\bhand\b", "bàn tay", "tay"),
+    (r"\bhands?\b", "bàn tay", "tay"),
     (r"\bcounters?\b", "quầy|bộ đếm", "Counter"),
     (r"\bdraw", "rút ra", "rút"),
     (r"\bduring\b", "trong thời gian", "trong"),
     (r"\bLinks?\b", "liên kết", "Link"),
     (r"\bpiercing", "xuyên thấu|xuyên thủng", "xuyên giáp"),
-    (r"\bgains? .{0,20}(?:ATK|DEF|LP)", "đạt được|nhận được|kiếm được", "tăng"),
+    (r"\bgains? .{0,20}(?:ATK|DEF|LP)", "đạt được|nhận được|kiếm được|có được|giành được", "tăng"),
     (r"\bChain", "chuỗi|dây chuyền", "Chain"),
     (r"\bdestr", "tiêu diệt|phá hủy", "phá huỷ"),
     (r"\bfield\b", "lĩnh vực(?: này)?|cánh đồng|sân trường|chiến trường", "sân"),
-    (r"\bfield\b", "(?<=rời khỏi )trường|(?<=trên )trường(?! hợp)", "sân"),
+    (r"\bfield\b", "trường(?! hợp)", "sân"),
     (r"\bplayers?\b", "cầu thủ|máy nghe nhạc", "người chơi"),
     (r"\byou", "cậu|anh(?! (?:ta|ấy|hùng|em))", "bạn"),
     (r"\bSpecial Summon", "Triệu hồi Đặc biệt|triệu hồi đặc biệt", "Triệu hồi đặc biệt"),
@@ -549,7 +607,7 @@ def _sort(x: re.Match[str]) -> str:
 def _name_phrase(m: re.Match[str]) -> str | None:
     """Cụm tiếng Việt của một cụm danh từ lá bài. None: để model tự dịch."""
     qty, mods, head, tail = m["qty"], m["mods"], m["head"], m["tail"]
-    bare = re.match("(?:Spell|Trap).* Card", head)  # "activate Spell/Trap Cards"
+    bare = re.match("(?:Spell|Trap).* Card|Spells?/Traps?", head)  # "activate Spell/Trap Cards"
     if not (qty or mods or tail or bare or head[0] in '"“'):
         return None
     state, detail, kinds, names, attrs = [], [], [], [], []
@@ -790,7 +848,8 @@ def _restore(out: str, found: list[str]) -> str | None:
     if seen != list(range(1, len(found) + 1)):
         return None
     out = _CODE.sub(lambda m: found[int(m[1]) - 1], out)
-    out = out.replace("và / hoặc", "và/hoặc")
+    out = out.replace("và / hoặc", "và/hoặc").replace("của trong lượt", "của lượt")
+    out = re.sub(r"\blà nhận (?=(?:các )?hiệu ứng)", "nhận ", out)
     out = re.sub(r"(?<!\w)là (trên sân|trong Mộ)", r"ở \1", out)
     # Từ cuối của model trùng từ đầu của cụm: "trả về" + "về tay".
     out = re.sub(r"(?<!bị )phá (huỷ|hủy) bởi", r"bị phá \1 bởi", out)
@@ -871,6 +930,7 @@ def translate_phrases(text: str, translate: Callable[[str], str]) -> str:
             done = _sentence(piece, translate)
             if not done:
                 return ""
+            done = re.sub(r"(cho )?đến khi kết thúc (?:trong )?lượt", "cho đến hết lượt", done)
             # Vế sau dấu chấm phẩy viết thường như câu gốc ("; lá bài này ...").
             if piece[:1].islower() and text[:start].rstrip().endswith(";") and done[1:2].islower():
                 done = done[:1].lower() + done[1:]

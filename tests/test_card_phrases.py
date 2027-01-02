@@ -314,3 +314,35 @@ def test_phrases_seen_in_a_duel(source, vi):
 def test_no_damage_never_becomes_all_damage(source):
     done = translate_phrases(source, lambda text: text.replace("Neither", "").replace("no ", ""))
     assert "không" in done.lower() and "mọi" not in done
+
+
+@pytest.mark.parametrize(
+    ("source", "vi"),
+    [
+        ('1 "World Legacy - "World Crown""', '1 "World Legacy - "World Crown""'),
+        (
+            '1 "A" monster from your hand or face-up field',
+            '1 quái thú "A" từ tay hoặc từ các lá ngửa trên sân của bạn',
+        ),
+        ("make up to 2 attacks on monsters", "Tấn công quái thú tối đa 2 lần"),
+        ("make a second attack", "Tấn công thêm lần thứ hai"),
+        ("during each Battle Phase this turn", "Trong mỗi Battle Phase của lượt này"),
+        ("in response to this card's activation", "Để đáp lại việc kích hoạt lá bài này"),
+        ("gains this effect", "Nhận hiệu ứng này"),
+        ("(max. 9)", "(tối đa 9)"),
+        ("[ Pendulum Effect ]", "[ Hiệu ứng Pendulum ]"),
+    ],
+)
+def test_phrases_from_the_second_card_sweep(source, vi):
+    assert translate_phrases(source, _echo) == vi
+
+
+def test_wording_from_the_second_card_sweep():
+    said = {
+        "Its original power, also it stays until the end of turn.": (
+            "Sức mạnh ban đầu của nó, cũng ở lại cho đến khi kết thúc lượt này."
+        )
+    }
+    assert translate_phrases(next(iter(said)), said.get) == (
+        "Sức mạnh gốc của nó, đồng thời ở lại cho đến hết lượt này."
+    )
