@@ -405,7 +405,9 @@ def to_bgr(image: np.ndarray) -> np.ndarray:
 # là dấu cách. Thử 24/12 trên chữ Hàn in (một phông, WenQuanYi Zen Hei) cỡ 20-44 px, 10 câu: không
 # thêm thì đúng hệt 6/80 dòng; 0,33 -> 72/80 (7 dấu cách thừa), 0,36 -> 76/80 (thừa 2, thiếu 2),
 # 0,40 -> 74/80 (thiếu 6); khe giữa chữ lệch ngẫu nhiên tới 0,08, khe giữa từ 0,28-0,45 cỡ chữ.
-WORD_GAP = 0.36
+# Đo 02/01 trên truyện (ba phông, sau khi có _own_row): khe giữa từ hẹp hơn phông kiểu game, 0,30
+# trả lại thêm dấu cách mà không thừa dấu nào và 10 câu thử cũ vẫn đúng.
+WORD_GAP = 0.30
 _NO_SPACE_BEFORE = set(".,!?~…)]}」』:;%")
 
 
@@ -416,6 +418,21 @@ def _blank_run(cols: np.ndarray) -> int:
         run = 0 if has_ink else run + 1
         best = max(best, run)
     return best
+
+
+def _own_row(ink: np.ndarray) -> np.ndarray:
+    """Chỉ giữ dải nét của chính dòng này: chữ in sít thì khung dòng lẫn mép dòng trên, dưới, làm
+    chiều cao nét tăng và lấp mất khe giữa hai từ."""
+    filled = np.flatnonzero(ink.any(axis=1))
+    if filled.size == 0:
+        return ink
+    bands = np.split(filled, np.flatnonzero(np.diff(filled) > 1) + 1)
+    main = max(bands, key=lambda b: ink[b].sum())
+    if main.size < 0.6 * filled.size:  # nét rời từng mảng nhỏ: không phải dòng bên cạnh
+        return ink
+    own = np.zeros_like(ink)
+    own[main] = ink[main]
+    return own
 
 
 def add_word_spaces(text: str, chars: list[tuple[str, Any]], gray: np.ndarray) -> str:
@@ -445,6 +462,7 @@ def add_word_spaces(text: str, chars: list[tuple[str, Any]], gray: np.ndarray) -
     )
     diff = np.abs(crop - int(np.median(border)))
     ink = diff > max(40, int(0.4 * diff.max()))
+    ink = _own_row(ink)
     rows = np.flatnonzero(ink.any(axis=1))
     if rows.size == 0 or rows[-1] - rows[0] + 1 < 6:
         return text

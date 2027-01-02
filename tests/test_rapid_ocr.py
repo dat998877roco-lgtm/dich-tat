@@ -567,3 +567,17 @@ def test_small_crops_are_padded_not_squashed(size, padded):
     assert out.shape[:2] == padded
     assert (out[: size[0], : size[1]] == img).all()
     assert (out[-1, -1] == img[-1, -1]).all()
+
+
+def test_word_spaces_ignore_ink_of_the_line_above():
+    """Chữ sít dòng: khung dòng lẫn chân dòng trên, làm lấp khe và tăng chiều cao nét."""
+    from dichtat.engines.ocr.rapid_ocr import add_word_spaces
+
+    img, boxes = _char_strip([(26, 4), (26, 14), (26, 5), (10, 0)])
+    rows = np.flatnonzero((img != img[0, 0]).reshape(img.shape[0], -1).any(axis=1))
+    top = int(rows[0])
+    img = img.copy()
+    img[top - 6 : top - 3] = 30  # mép dưới của dòng trên, chạy suốt chiều ngang
+    tall = [np.asarray(b) - [[0, 8], [0, 8], [0, 0], [0, 0]] for b in boxes]
+    chars = list(zip("코모나!", tall, strict=True))
+    assert add_word_spaces("코모나!", chars, img) == "코모 나!"
