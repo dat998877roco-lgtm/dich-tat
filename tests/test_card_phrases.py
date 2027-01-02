@@ -157,3 +157,24 @@ def test_effect_of_a_monster_is_not_an_effect_on_a_monster():
 )
 def test_link_arrows_and_damage_causes_stay_in_one_piece(source, phrase):
     assert phrase in translate_phrases(source, lambda masked: masked)
+
+
+@pytest.mark.parametrize(
+    ("source", "phrase"),
+    [
+        ("Must be Ritual Summoned now", "Phải được Triệu hồi Ritual"),
+        ("a monster(s) would be Special Summoned now", "1 quái thú sẽ được Triệu hồi đặc biệt"),
+        ("x; negate that effect now", "vô hiệu hiệu ứng đó"),
+        ("This card's original Rank is now", "Rank gốc của lá bài này"),
+        ("one from either GY now", "từ Mộ của một trong hai bên"),
+        ("This effect's activation and effect cannot be negated now", "kích hoạt và hiệu ứng này"),
+        ("Take 1000 damage now", "Chịu 1000 sát thương"),
+        ("in the Spell & Trap Zone now", "Ô Phép & Bẫy"),
+        ("If this Set card is now", "lá bài úp này"),
+        ("activate it the turn it was Set now", "ngay trong lượt nó được úp"),
+        ("Summon 1 declared Normal Monster now", "1 quái thú Normal đã khai báo"),
+        ("effects of Special Summoned monsters now", "uái thú được Triệu hồi đặc biệt"),
+    ],
+)
+def test_sentences_found_wrong_in_the_game(source, phrase):
+    assert phrase in translate_phrases(source, lambda masked: masked)

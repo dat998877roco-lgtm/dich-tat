@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable
 
 from dichtat.app.card_phrases import translate_phrases
+from dichtat.app.mod_text import plain_dates
 
 # Tên Phase giữ tiếng Anh như viết trên lá bài.
 SCREEN_LINES = {
@@ -92,6 +93,21 @@ SCREEN_LINES = {
     "training & challenges": "Luyện tập & thử thách",
     "time": "Thời gian",
     "don't miss out": "Đừng bỏ lỡ",
+    "all rarities": "Mọi độ hiếm",
+    "ur": "UR",
+    "sr": "SR",
+    "r": "R",
+    "n": "N",
+    "related cards": "Lá bài liên quan",
+    "structure deck": "Structure Deck",
+    "structure decks": "Structure Deck",
+    "structure contents": "Nội dung Structure Deck",
+    "crimson powerforce": "Crimson Powerforce",
+    "master pack": "Master Pack",
+    "item exchange": "Đổi vật phẩm",
+    "you will automatically receive an activation confirmation at the timing set on any card": (
+        "Game sẽ tự hỏi có kích hoạt không, vào thời điểm đã chọn cho từng lá bài"
+    ),
     "save duel": "Lưu Duel",
     "ranked duel": "Duel xếp hạng",
     "ranked duels": "Duel xếp hạng",
@@ -130,6 +146,14 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"In (\d+) ?h ?Unlocked", re.I), r"Mở sau \1 giờ"),
     (re.compile(r"In (\d+) ?d ?Unlocked", re.I), r"Mở sau \1 ngày"),
     (re.compile(r"In (\d+) ?m ?Unlocked", re.I), r"Mở sau \1 phút"),
+    (re.compile(r"(\d+\+\d+ URs)"), r"\1"),
+    (re.compile(r"Implemented (?:at|on) (.+)", re.I), r"Áp dụng từ \1"),
+    (re.compile(r'Check out (".{2,60}") as well', re.I), r"Xem thêm \1 nữa nhé"),
+    (re.compile(r"New Year Special Collection (\d+)", re.I), r"Bộ sưu tập đặc biệt Năm mới \1"),
+    (
+        re.compile(r"At least (\d+) (Super|Ultra) Rare guaranteed in (\d+) Packs", re.I),
+        r"Chắc chắn có ít nhất \1 \2 Rare trong \3 Gói",
+    ),
     (re.compile(r"(\d+) LP Held", re.I), r"Đang giữ \1 LP"),
 )
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
@@ -147,7 +171,7 @@ def screen_line(text: str) -> str | None:
     """Bản dịch có sẵn của một nhãn hay một dòng màn hình. None khi chưa có."""
     lines = text.strip().split("\n")
     body = " ".join(x.strip() for x in lines)
-    bare = body.rstrip(".!")
+    bare = body.rstrip(".!:")
     tail = body[len(bare) :]
     if (vi := SCREEN_LINES.get(bare.lower())) is not None:
         if bare.isupper() and bare.upper() != vi.upper():
@@ -160,7 +184,7 @@ def screen_line(text: str) -> str | None:
         return vi + tail
     for pattern, out in _PATTERNS:
         if m := pattern.fullmatch(bare):
-            return m.expand(out) + tail
+            return plain_dates(screen_dates(m.expand(out))) + tail
     dated = screen_dates(body)
     if dated != body and not re.search(r"[^\W\d_]", dated):
         return dated
@@ -281,6 +305,8 @@ _TERMS = tuple(
         (r"\bfield\b", "lĩnh vực|sân trường|chiến trường|trường(?= Duel)", "sân"),
         (r"\blevel", "cấp độ|mức độ", "Cấp"),
         (r"\bdestroy", "phá hủy", "phá huỷ"),
+        (r"\bStructure Deck", "cấu trúc (?:deck|bộ bài)", "Structure Deck"),
+        (r"\bManga-Style\b", "manga-stey", "Manga-Style"),
         (r"\bmenu\b", "thực đơn", "Menu"),
         (r"\banimation", "hoạt hình", "hiệu ứng động"),
         (r"\(Gold\)", r"(?<=\()vàng(?=\))", "Gold"),
