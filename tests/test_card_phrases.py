@@ -400,6 +400,22 @@ def test_wording_from_the_third_card_sweep(source, said, vi):
         ),
         ("that Type and Attribute", "Loại và Thuộc tính đó"),
         ("Synchro Material", "Nguyên liệu Synchro"),
+        ("only your opponent controls", "Chỉ có đối thủ điều khiển"),
+        ("only you control", "Chỉ có bạn điều khiển"),
+        (
+            "negate that opponent's monster's effects",
+            "Vô hiệu hiệu ứng của quái thú đó của đối thủ",
+        ),
+        ("negate that opponent's effect", "Vô hiệu hiệu ứng đó của đối thủ"),
+        (
+            "negate the targeted card's effects",
+            "Vô hiệu hiệu ứng của lá bài được chọn làm mục tiêu",
+        ),
+        ("your battling monster", "Quái thú đang chiến đấu của bạn"),
+        ("any battle damage your opponent takes", "Mọi sát thương chiến đấu đối thủ phải chịu"),
+        ("the first damage you take", "Sát thương đầu tiên bạn phải chịu"),
+        ("your opponent takes effect damage", "Đối thủ chịu sát thương hiệu ứng"),
+        ("your opponent takes no battle damage", "Đối thủ không chịu sát thương chiến đấu"),
     ],
 )
 def test_phrases_from_the_third_card_sweep(source, vi):

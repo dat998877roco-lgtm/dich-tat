@@ -310,6 +310,55 @@ _EARLY = tuple(
         ),
         ("[Rr]eveals? (?:your|their) (?:entire )?hands?", lambda m: "cho xem toàn bộ bài trên tay"),
         ("damage you took", lambda m: "sát thương bạn đã chịu"),
+        # Mất chữ "chỉ" là sai điều kiện của lá bài.
+        (
+            "only (you|your opponent) control(?:s|led)?",
+            lambda m: f"chỉ có {_OWNERS[m[1]]} điều khiển",
+        ),
+        (
+            r"[Nn]egates? that opponent's (?:activated )?effects?",
+            lambda m: "vô hiệu hiệu ứng đó của đối thủ",
+        ),
+        (
+            r"[Nn]egates? (that|the) (opponent's )?(face-up |targeted |equipped )?"
+            r"(monster|card|target)'s effects?",
+            lambda m: " ".join(
+                x
+                for x in (
+                    "vô hiệu hiệu ứng của",
+                    {"monster": "quái thú", "card": "lá bài", "target": "mục tiêu"}[m[4]],
+                    _STATES[m[3].strip()] if m[3] else "",
+                    "đó" if m[1] == "that" else "",
+                    "của đối thủ" if m[2] else "",
+                )
+                if x
+            ),
+        ),
+        (
+            "([Yy]our opponent's|[Yy]our|the) battling monster",
+            lambda m: (
+                "quái thú đang chiến đấu"
+                + {"your": " của bạn", "the": ""}.get(m[1].lower(), " của đối thủ")
+            ),
+        ),
+        (
+            "(?:([Aa]ny|[Aa]ll|the(?: first)?) )?(?:(battle or effect|battle|effect) )?damage "
+            "(you|your opponent) takes?(?! no)",
+            lambda m: (
+                f"{'mọi ' if (m[1] or '').lower() in ('any', 'all') else ''}sát thương"
+                f"{' ' + _DAMAGE[m[2]] if m[2] else ''}"
+                f"{' đầu tiên' if m[1] == 'the first' else ''} {_OWNERS[m[3]]} phải chịu"
+            ),
+        ),
+        (
+            "[Yy]our opponent takes? (?:(any|no) )?(further )?"
+            "(?:(battle or effect|battle|effect) )?damage( this turn)?",
+            lambda m: (
+                f"đối thủ {'không ' if m[1] == 'no' else ''}chịu "
+                f"{'thêm ' if m[2] else ''}{'mọi ' if m[1] == 'any' else ''}sát thương"
+                f"{' ' + _DAMAGE[m[3]] if m[3] else ''}{' trong lượt này' if m[4] else ''}"
+            ),
+        ),
         # "neither" phải nằm trong mã: để riêng thì model bỏ mất, câu thành ngược nghĩa.
         (
             "[Nn]either player takes? (?:any )?(?:(battle or effect|battle|effect) )?damage",
@@ -474,6 +523,7 @@ _FIXED = (
     ("face-up Attack Position", "thế công ngửa"),
     (r"Normal or Special Summons?", "Triệu hồi thường hoặc đặc biệt"),
     ("[Aa]ctivate 1 of these effects", "kích hoạt 1 trong các hiệu ứng sau"),
+    ("[Ii]f you do(?: that)?(?=,)", "nếu làm vậy"),
     ("[Ii]f you do", "nếu làm vậy"),
     ("to your field", "lên sân của bạn"),
     ("to your opponent's field", "lên sân của đối thủ"),
@@ -532,6 +582,7 @@ _FIXED = (
     ("Monster Card Zones?", "Ô Quái Thú"),
     ("Fusion Materials?", "nguyên liệu Fusion"),
     ("Link Materials?", "nguyên liệu Link"),
+    ("piercing [Bb]attle [Dd]amage", "sát thương chiến đấu xuyên giáp"),
     ("Battle Damage", "sát thương chiến đấu"),
     ("Synchro Materials?", "nguyên liệu Synchro"),
     ("a non-Tuner", "quái thú không phải Tuner"),
@@ -560,6 +611,7 @@ _FIXED = (
     ("total Levels?/Ranks?", "tổng Cấp/Rank"),
     ("total Levels", "tổng Cấp"),
     ("your field", "sân của bạn"),
+    ("[Yy]our monsters?(?! Zone)", "quái thú của bạn"),
     ("the field", "sân"),
     ("your (?:GY|Graveyard)", "Mộ của bạn"),
     ("the (?:GY|Graveyard)", "Mộ"),
@@ -1021,7 +1073,7 @@ def translate_phrases(text: str, translate: Callable[[str], str]) -> str:
             if not done:
                 return ""
             done = re.sub(
-                r"\b([Cc]ho )?[Đđ]ến khi kết thúc (?:trong )?lượt",
+                r"\b([Cc]ho )?[Đđ]ến (?:khi kết thúc|cuối) (?:trong )?lượt",
                 lambda m: f"{m[1] or 'cho '}đến hết lượt",
                 done,
             )
