@@ -111,9 +111,15 @@ class XUnityServer:
         return same_terms(text, self._translate_text(text, ctx))
 
     def _translate_text(self, text: str, ctx: TranslationContext) -> str:
-        card = is_effect(text) or rule_sentence(text) is not None
+        card = (
+            is_effect(text)
+            or rule_sentence(text) is not None
+            or text.lstrip().startswith("●")  # một mục của hiệu ứng
+        )
         if not card and (
-            fast := translate_keeping_names(text, lambda line: self._translate_fast(line, ctx))
+            fast := translate_keeping_names(
+                text, lambda line: self._translate_fast(line, ctx), screen=True
+            )
         ):
             return fast
 

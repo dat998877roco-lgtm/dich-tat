@@ -55,3 +55,16 @@ def test_names_are_read_from_the_card_database(tmp_path):
 def test_preload_file_escapes_what_xunity_reads_as_syntax():
     text = xunity_preload(["A=B", "#tag", "a//b"], {"Close": "Đóng"})
     assert text == "A\\=B=A\\=B\nClose=Đóng\n"
+
+
+def test_game_terms_are_kept_whole_and_lose_the_code_quotes():
+    def model(line):
+        return line.replace("Special", "Đặc biệt").replace("Play", "Chơi")
+
+    assert translate_keeping_names("Play Yu-Gi-Oh! MASTER DUEL", model, screen=True) == (
+        "Chơi Yu-Gi-Oh! MASTER DUEL"
+    )
+    assert translate_keeping_names(
+        'Special Bundle "Blue-Eyes" (2 URs guaranteed)', model, screen=True
+    ) == ('Đặc biệt Bundle "Blue-Eyes" (Chắc chắn có 2 UR)')
+    assert translate_keeping_names("Synchro Summoning", model, screen=True) == "Triệu hồi Synchro"

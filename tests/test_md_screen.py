@@ -115,3 +115,18 @@ def test_tone_marks_are_placed_one_way():
     assert safe_letters(vi) == (
         "Tùy ý hóa giải, Xóa, HỦY, Hủy, quý giá, Quỉ, khuỉu, thoại, hoàn toàn, khỏe, thúy, kỉ niệm"
     )
+
+
+@pytest.mark.parametrize(
+    ("english", "vietnamese"),
+    [
+        ("CARD CASE", "HỘP BÀI"),
+        ("Deck Slot", "Khe Deck"),
+        ("12 Following", "Đang theo dõi 12"),
+        ("Receiving Deadline 29 day(s) left", "Hạn nhận: còn 29 ngày"),
+        ("Past 6 Ranks", "6 hạng gần nhất"),
+        ("Purchased", "Đã mua"),
+    ],
+)
+def test_labels_found_wrong_in_the_game(english, vietnamese):
+    assert screen_line(english) == vietnamese

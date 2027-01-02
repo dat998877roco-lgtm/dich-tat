@@ -58,6 +58,18 @@ _TAILS = (
     ("from the (?:GY|Graveyard)", "từ Mộ"),
     ("in your hand", "trên tay bạn"),
     ("from your hand or Deck", "từ tay hoặc Deck của bạn"),
+    ("from your hand, Deck,? (?:or|and/or) GY", "từ tay, Deck hoặc Mộ của bạn"),
+    ("from your hand and/or field", "từ tay và/hoặc sân của bạn"),
+    ("from your hand or field", "từ tay hoặc sân của bạn"),
+    ("from your hand and/or GY", "từ tay và/hoặc Mộ của bạn"),
+    ("from your hand or GY", "từ tay hoặc Mộ của bạn"),
+    ("from your Deck and/or GY", "từ Deck và/hoặc Mộ của bạn"),
+    ("from your Deck or GY", "từ Deck hoặc Mộ của bạn"),
+    ("from your field and/or GY", "từ sân và/hoặc Mộ của bạn"),
+    ("from your field or GY", "từ sân hoặc Mộ của bạn"),
+    ("from your hand and/or Deck", "từ tay và/hoặc Deck của bạn"),
+    ("from your GY and/or field", "từ Mộ và/hoặc sân của bạn"),
+    ("from your GY or field", "từ Mộ hoặc sân của bạn"),
     ("from your hand", "từ tay bạn"),
     ("from your Deck", "từ Deck của bạn"),
     ("in your Deck", "trong Deck của bạn"),
@@ -98,9 +110,12 @@ _ONE_MOD = "|".join(
         rf"{_NAME}(?: and| or)?",  # '"A" and "B" monsters'
     )
 )
-_ZONE_TAIL = re.compile(r"from your (?:\(\?:GY\|Graveyard\)|hand|Deck)")
+_ZONE_TAIL = re.compile(
+    r"from your (?:\(\?:GY\|Graveyard\)|hand|Deck|(?:hand|Deck|GY|field) (?:and/or|or) "
+    r"(?:GY|field))"
+)
 _PHRASE = re.compile(
-    rf"(?<![\w-])(?:(?P<qty>{_QTY}) (?:of (?P<of>{'|'.join(_OF)}) )?(?P<set>Set )?)?"
+    rf"(?<![\w-])(?:(?P<qty>{_QTY}) (?:(?:of |(?<=ll ))(?P<of>{'|'.join(_OF)}) )?(?P<set>Set )?)?"
     rf"(?P<mods>(?:(?:{_ONE_MOD}),? (?:or |and )?)*)"
     rf"(?P<head>(?:{_HEAD})(?:\(s\))?(?![\w-]| Zones?\b)|{_NAME})"
     rf"(?: (?P<tail>{'|'.join(p for p, _ in _TAILS)})(?![\w-]))?"
@@ -320,6 +335,7 @@ _FIXED = (
     ("its owner's possession", "quyền sở hữu của chủ nó"),
     ("its controller", "người điều khiển nó"),
     ("the turn it was Set", "ngay trong lượt nó được úp"),
+    ("twice each,? this turn", "mỗi quái thú hai lần trong lượt này"),
     ("twice each", "mỗi quái thú hai lần"),
     ("OR", "HOẶC"),
     ("[Aa]t resolution", "khi hiệu ứng được xử lý"),
@@ -339,6 +355,10 @@ _FIXED = (
     ("(?:during )?the turn", "trong lượt"),
     ("[Ss]huffle", "xáo"),
     (r"Set(?= (?:that|this|those|it|them|the|\d))", "úp"),
+    ("your hand and/or field", "tay và/hoặc sân của bạn"),
+    ("hand and/or field", "tay và/hoặc sân"),
+    ("up to the number of", "tối đa bằng số"),
+    (_ATTR, None),
     ("your hand or field", "tay hoặc sân của bạn"),
     ("hand or field", "tay hoặc sân"),
     ("total Levels", "tổng Cấp"),
@@ -395,7 +415,7 @@ _WORDING = (
     (r"\bduring\b", "trong thời gian", "trong"),
     (r"\bLinks?\b", "liên kết", "Link"),
     (r"\bpiercing", "xuyên thấu|xuyên thủng", "xuyên giáp"),
-    (r"\bgains? .{0,20}(?:ATK|DEF)", "đạt được|nhận được|kiếm được", "tăng"),
+    (r"\bgains? .{0,20}(?:ATK|DEF|LP)", "đạt được|nhận được|kiếm được", "tăng"),
     (r"\bChain", "chuỗi|dây chuyền", "Chain"),
     (r"\bdestr", "tiêu diệt|phá hủy", "phá huỷ"),
     (r"\bfield\b", "lĩnh vực(?: này)?|sân trường|chiến trường", "sân"),
@@ -632,7 +652,7 @@ def _mask(text: str) -> tuple[str, list[str]]:
         lambda m: m[0] if not m["pron"] and _unclear(m) else code(_verb_phrase(m)), text
     )
     text = _PHRASE.sub(phrase, text)
-    text = _FIXED_RE.sub(lambda m: code(_FIXED[m.lastindex - 1][1]), text)
+    text = _FIXED_RE.sub(lambda m: code(_FIXED[m.lastindex - 1][1] or m[0]), text)
     text = re.sub(r"(?<![\w-])(\d+) or more(?![\w-])", r"at least \1", text)
     text = re.sub(r"(?<![\w-])up to (\d+)(?![\w-])", lambda m: code(f"tối đa {m[1]}"), text)
     return text, found
@@ -643,7 +663,9 @@ def _restore(out: str, found: list[str]) -> str | None:
     seen = sorted(int(n) for n in _CODE.findall(out))
     if seen != list(range(1, len(found) + 1)):
         return None
-    return _CODE.sub(lambda m: found[int(m[1]) - 1], out)
+    out = _CODE.sub(lambda m: found[int(m[1]) - 1], out)
+    # Từ cuối của model trùng từ đầu của cụm: "trả về" + "về tay".
+    return re.sub(r"(?<!\w)(về|đó|này|trong|của|khác|từ) \1(?!\w)", r"\1", out)
 
 
 def _wording(source: str, vi: str) -> str:

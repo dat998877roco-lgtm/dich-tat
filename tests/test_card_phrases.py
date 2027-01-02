@@ -232,3 +232,25 @@ def test_quoted_effects_are_translated_but_names_are_kept():
     assert '"There Can Be Only One"' in out
     assert "1 lá bài" in out
     assert "Q1" not in out
+
+
+@pytest.mark.parametrize(
+    ("english", "vietnamese"),
+    [
+        (
+            "all your opponent's Attack Position monsters",
+            "Tất cả quái thú ở thế công của đối thủ",
+        ),
+        ("2 other cards from your hand and/or field", "2 lá bài khác từ tay và/hoặc sân của bạn"),
+        ("1 card from your hand or GY", "1 lá bài từ tay hoặc Mộ của bạn"),
+        ("twice each, this turn", "Mỗi quái thú hai lần trong lượt này"),
+        ("● DARK & EARTH", "● DARK & EARTH"),
+    ],
+)
+def test_faults_seen_in_the_game_on_2_january(english, vietnamese):
+    assert _same(english) == vietnamese
+
+
+def test_word_repeated_at_a_phrase_border_is_dropped():
+    out = translate_phrases("return that card to the hand", lambda s: s.replace("return", "trả về"))
+    assert "về về" not in out
