@@ -9,8 +9,9 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
+from dichtat.app import game_mod
 from dichtat.platform.hotkey import hotkey_label
 
 
@@ -70,6 +71,10 @@ class TrayIcon(QObject):
         self.xunity_action.setChecked(controller.xunity_mode)
         self.xunity_action.triggered.connect(controller.set_xunity)
         controller.xunity_toggled.connect(self._sync(self.xunity_action))
+        self.mod_action = QAction(menu)
+        self.mod_action.triggered.connect(self._change_mod)
+        controller.mod_changed.connect(self._on_mod_changed)
+        self._show_mod(game_mod.is_installed())
         self.overlay_action = QAction("Hiện bản dịch đè lên chữ", menu)
         self.overlay_action.setCheckable(True)
         self.overlay_action.setChecked(controller.settings.show_overlay)
@@ -91,6 +96,7 @@ class TrayIcon(QObject):
             self.voice_action,
             self.clip_action,
             self.xunity_action,
+            self.mod_action,
             self.overlay_action,
         ):
             menu.addAction(a)
@@ -114,6 +120,30 @@ class TrayIcon(QObject):
         self.voice_action.setText(f"Dịch giọng nói thành phụ đề  ({hotkey_label(s.hotkey_voice)})")
         self.clip_action.setText(f"Dịch chữ được chép  ({hotkey_label(s.hotkey_clipboard)})")
         self.overlay_action.setText(f"Hiện bản dịch đè lên chữ  ({hotkey_label(s.hotkey_overlay)})")
+
+    def _show_mod(self, installed: bool) -> None:
+        self._mod_installed = installed
+        self.mod_action.setText(
+            "Gỡ mod dịch khỏi Master Duel" if installed else "Cài mod dịch vào Master Duel..."
+        )
+
+    def _on_mod_changed(self, installed: bool, note: str) -> None:
+        self._show_mod(installed)
+        self.notify(note)  # cửa sổ chính có thể đang ẩn
+
+    def _change_mod(self) -> None:
+        if self._mod_installed:
+            self._controller.remove_mod()
+        elif self._confirm(
+            "Tải BepInEx (34 MB) và XUnity (0,8 MB) rồi thêm vào thư mục Master Duel?\n\n"
+            "Konami cấm mod. Tài khoản có thể bị khoá và mất đồ đã mua."
+        ):
+            self._controller.install_mod()
+
+    @staticmethod
+    def _confirm(text: str) -> bool:
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        return QMessageBox.question(None, "Dịch Tất", text, yes | no, no) == yes
 
     def show(self) -> None:
         self.icon.show()

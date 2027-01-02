@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from dichtat.app import game_mod
 from dichtat.app.clipboard_mode import ClipboardWatcher
 from dichtat.app.history_dialog import HistoryDialog
 from dichtat.app.key_dialog import KeyDialog, key_status
@@ -296,6 +297,8 @@ class SnipController(QObject):
     voice_toggled = Signal(bool)
     clip_toggled = Signal(bool)
     xunity_toggled = Signal(bool)
+    mod_changed = Signal(bool, str)  # mod trong Master Duel: đã cài hay chưa, câu báo kết quả
+    _mod_done = Signal(str, str)
     _ocr_requested = Signal(int, object, str)
 
     def __init__(
@@ -449,6 +452,8 @@ class SnipController(QObject):
         self._tr_factory = tr_factory
         self._xunity: XUnityServer | None = None
         self._xunity_ctx: TranslationContext | None = None
+        self._mod_busy = False
+        self._mod_done.connect(self._on_mod_done)
         if settings.xunity_server:
             self._start_xunity()
 
@@ -1354,6 +1359,53 @@ class SnipController(QObject):
             return
         self._xunity = server
         self.status.emit(f"XUnity gửi chữ tới http://127.0.0.1:{server.port}/translate")
+
+    # ----- mod dịch chữ trong Master Duel -----
+    def install_mod(self) -> None:
+        """Gọi sau khi người dùng đã đồng ý rủi ro về tài khoản (tray hỏi)."""
+        port = self.settings.xunity_port
+
+        def work() -> str:
+            game = game_mod.find_game(game_mod.steam_dir())
+            if game is None:
+                raise game_mod.ModError("Không tìm thấy Master Duel trong Steam")
+            game_mod.install(game, game_mod.fetch_packages(data_dir() / "mods"), port)
+            return "Đã cài mod. Mở Master Duel để dùng, lần đầu game mở lâu hơn"
+
+        self._run_mod("Đang tải và cài mod cho Master Duel...", work)
+
+    def remove_mod(self) -> None:
+        def work() -> str:
+            game_mod.uninstall()
+            return "Đã gỡ mod khỏi Master Duel"
+
+        self._run_mod("Đang gỡ mod...", work)
+
+    def _run_mod(self, note: str, work: Callable[[], str]) -> None:
+        if self._mod_busy:
+            self.status.emit("Đang cài hoặc gỡ mod, chờ một chút")
+            return
+        self._mod_busy = True
+        self.status.emit(note)
+
+        def run() -> None:
+            try:
+                self._mod_done.emit(work(), "")
+            except game_mod.ModError as e:
+                self._mod_done.emit("", str(e))
+            except Exception as e:  # noqa: BLE001 - lỗi lạ: báo ra, app vẫn chạy
+                log.exception("Cài hoặc gỡ mod lỗi")
+                self._mod_done.emit("", f"Cài hoặc gỡ mod lỗi: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _on_mod_done(self, done: str, error: str) -> None:
+        self._mod_busy = False
+        installed = game_mod.is_installed()
+        if done:
+            self.set_xunity(installed)  # mod cần cổng dịch; gỡ rồi thì cổng thừa
+        self.status.emit(error or done)
+        self.mod_changed.emit(installed, error or done)
 
     def _stop_xunity(self) -> None:
         if self._xunity is not None:

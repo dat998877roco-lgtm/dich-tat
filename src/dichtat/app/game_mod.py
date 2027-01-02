@@ -1,0 +1,237 @@
+"""Cài và gỡ mod dịch chữ (BepInEx + XUnity.AutoTranslator) trong thư mục Master Duel.
+
+Chỉ thêm tệp mới, không sửa tệp nào của game: trong thư mục game đã có sẵn thứ trùng tên thì dừng.
+Tên các mục đã thêm được ghi lại trước khi chép, nên cài dở hay game đã chạy (BepInEx tự sinh thêm
+tệp trong thư mục của nó) vẫn gỡ sạch được.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import shutil
+import sys
+import urllib.request
+import zipfile
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from dichtat.config import data_dir
+
+log = logging.getLogger("dichtat.mod")
+
+GAME = "Yu-Gi-Oh! Master Duel"
+_GAME_DLL = "GameAssembly.dll"
+_CHUNK = 1 << 20
+
+
+class ModError(Exception):
+    """Câu báo cho người dùng."""
+
+
+@dataclass(frozen=True)
+class Package:
+    name: str
+    url: str
+    size: int
+    sha256: str
+
+
+PACKAGES = (
+    Package(
+        "BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.788.zip",
+        "https://builds.bepinex.dev/projects/bepinex_be/788/"
+        "BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.788%2B5b766a3.zip",
+        34_336_405,
+        "@BEPINEX_SHA@",
+    ),
+    Package(
+        "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.1.zip",
+        "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.1/"
+        "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.1.zip",
+        760_878,
+        "9d6b26e9d4957459bdb64b6d4852edb39cd5e8d31c28e0a157cefd6510ada811",
+    ),
+)
+
+
+# ----- tìm game -----
+def steam_dir() -> Path | None:
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+            return Path(winreg.QueryValueEx(key, "SteamPath")[0])
+    except OSError:
+        return None
+
+
+def find_game(steam: Path | None) -> Path | None:
+    """Thư mục Master Duel trong các thư viện Steam trên máy."""
+    if steam is None:
+        return None
+    libraries = [steam]
+    try:
+        text = (steam / "steamapps" / "libraryfolders.vdf").read_text("utf-8", "replace")
+        found = re.findall(r'"path"\s+"([^"]+)"', text)
+        libraries += [Path(p.replace("\\\\", "\\")) for p in found]
+    except OSError:
+        pass
+    for library in libraries:
+        try:
+            folders = list((library / "steamapps" / "common").iterdir())
+        except OSError:
+            continue
+        for folder in folders:
+            # Steam đặt tên thư mục với hai dấu cách.
+            if " ".join(folder.name.split()) == GAME and (folder / _GAME_DLL).is_file():
+                return folder
+    return None
+
+
+def _check_closed(game: Path) -> None:
+    """Windows không cho mở để ghi tệp DLL mà game đang chạy. Ở đây chỉ mở, không ghi gì."""
+    try:
+        with (game / _GAME_DLL).open("r+b"):
+            pass
+    except FileNotFoundError:
+        raise ModError("Không thấy tệp của Master Duel trong thư mục game") from None
+    except OSError:
+        raise ModError(
+            "Master Duel đang mở, hoặc Windows chặn ghi. Đóng game rồi thử lại"
+        ) from None
+
+
+# ----- tải -----
+def _download(url: str, dest: Path) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "DichTat"})
+    with urllib.request.urlopen(req, timeout=60) as resp, dest.open("wb") as out:
+        shutil.copyfileobj(resp, out, _CHUNK)
+
+
+def _is_good(path: Path, pack: Package) -> bool:
+    if not path.is_file() or path.stat().st_size != pack.size:
+        return False
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() == pack.sha256
+
+
+def fetch_packages(
+    folder: Path,
+    packages: Iterable[Package] = PACKAGES,
+    fetch: Callable[[str, Path], None] = _download,
+) -> list[Path]:
+    """Đường dẫn các gói, đúng dung lượng và mã kiểm. Gói đã tải rồi thì dùng lại."""
+    folder.mkdir(parents=True, exist_ok=True)
+    out = []
+    for pack in packages:
+        path = folder / pack.name
+        if not _is_good(path, pack):
+            part = path.with_name(path.name + ".tai-ve")
+            try:
+                fetch(pack.url, part)
+                if not _is_good(part, pack):
+                    raise ModError(f"Gói {pack.name} tải về không đúng mã kiểm, đã bỏ")
+                part.replace(path)
+            except OSError as e:
+                raise ModError(f"Không tải được {pack.name}: {e}") from e
+            finally:
+                part.unlink(missing_ok=True)
+        out.append(path)
+    return out
+
+
+# ----- cài, gỡ -----
+def _record_file() -> Path:
+    return data_dir() / "mod-master-duel.json"
+
+
+def _read_record() -> tuple[Path, list[str]] | None:
+    try:
+        data = json.loads(_record_file().read_text("utf-8"))
+        names = [n for n in data["added"] if isinstance(n, str) and _plain(n)]
+        return Path(data["game"]), names
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _plain(name: str) -> bool:
+    return name not in ("", ".", "..") and not re.search(r'[\\/:*?"<>|]', name)
+
+
+def is_installed() -> bool:
+    return _read_record() is not None
+
+
+def _top_names(packages: Iterable[Path]) -> list[str]:
+    names: set[str] = set()
+    for path in packages:
+        with zipfile.ZipFile(path) as z:
+            for entry in z.namelist():
+                parts = PurePosixPath(entry).parts
+                if not parts or not all(_plain(p) for p in parts):
+                    raise ModError(f"Gói {path.name} có đường dẫn lạ, không cài")
+                names.add(parts[0])
+    return sorted(names)
+
+
+def config_text(port: int) -> str:
+    """XUnity tự thêm các mục còn lại với giá trị mặc định khi game chạy lần đầu."""
+    return (
+        "[Service]\nEndpoint=CustomTranslate\nFallbackEndpoint=\n\n"
+        "[General]\nLanguage=vi\nFromLanguage=en\n\n"
+        "[Behaviour]\nMaxCharactersPerTranslation=2500\nFallbackFontTextMeshPro=Arial\n\n"
+        f"[Custom]\nUrl=http://127.0.0.1:{port}/translate\n"
+    )
+
+
+def install(game: Path, packages: list[Path], port: int) -> None:
+    if is_installed():
+        raise ModError("Mod đã được cài rồi")
+    _check_closed(game)
+    names = _top_names(packages)
+    taken = [n for n in names if (game / n).exists()]
+    if taken:
+        raise ModError(f"Thư mục game đã có sẵn {', '.join(taken)}, không cài đè")
+    record = _record_file()
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(
+        json.dumps({"game": str(game), "added": names}, ensure_ascii=False), encoding="utf-8"
+    )
+    try:
+        for path in packages:
+            with zipfile.ZipFile(path) as z:
+                z.extractall(game)
+        config = game / "BepInEx" / "config" / "AutoTranslatorConfig.ini"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(config_text(port), encoding="utf-8")
+    except (OSError, zipfile.BadZipFile) as e:
+        log.warning("Cài mod dở dang, đang gỡ: %s", e)
+        uninstall()
+        raise ModError(f"Không chép được mod vào thư mục game: {e}") from e
+
+
+def uninstall() -> None:
+    """Xoá đúng những mục đã thêm. Lỗi giữa chừng thì giữ bản ghi để gỡ tiếp lần sau."""
+    found = _read_record()
+    if found is None:
+        raise ModError("Dịch Tất chưa cài mod nào")
+    game, names = found
+    if game.is_dir():
+        if (game / _GAME_DLL).is_file():
+            _check_closed(game)
+        for name in names:
+            path = game / name
+            try:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError as e:
+                raise ModError(f"Chưa xoá được {name}: {e}. Đóng game rồi gỡ lại") from e
+    _record_file().unlink(missing_ok=True)
