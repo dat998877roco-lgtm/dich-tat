@@ -15,8 +15,12 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(pattern), out)
     for pattern, out in (
         (
-            rf"{_YOU} use (?:this|the) effect of {N} once per (turn|Duel)\.",
+            rf"{_YOU} use this effect of {N} once per (turn|Duel)\.",
             r"Bạn chỉ có thể dùng hiệu ứng này của \1 một lần mỗi \2.",
+        ),
+        (
+            rf"{_YOU} use the effect of {N} once per (turn|Duel)\.",
+            r"Bạn chỉ có thể dùng hiệu ứng của \1 một lần mỗi \2.",
         ),
         (
             rf"{_YOU} use each effect of {N} once per (turn|Duel)\.",
@@ -65,6 +69,10 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (
             r"This card cannot be Normal Summoned or Set\.",
             "Lá này không thể được Triệu hồi thường hoặc úp.",
+        ),
+        (
+            r"\* If used for another Token, apply that Token's Type/Attribute/Level/ATK/DEF\.",
+            "* Nếu dùng cho Token khác, áp dụng Loại/Thuộc tính/Cấp/ATK/DEF của Token đó.",
         ),
         (r"Cannot be Special Summoned\.", "Không thể Triệu hồi đặc biệt."),
         (r"Cannot be destroyed by battle\.", "Không thể bị phá huỷ bởi giao chiến."),

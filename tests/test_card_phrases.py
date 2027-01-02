@@ -346,3 +346,61 @@ def test_wording_from_the_second_card_sweep():
     assert translate_phrases(next(iter(said)), said.get) == (
         "Sức mạnh gốc của nó, đồng thời ở lại cho đến hết lượt này."
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "said", "vi"),
+    [
+        # "by 1" là thêm hay bớt 1, không phải còn 1.
+        ("increase its Level by 2.", "Tăng mức của nó lên 2.", "Tăng Cấp của nó thêm 2."),
+        ("reduce its Level by 1.", "Giảm mức của nó xuống 1.", "Giảm Cấp của nó đi 1."),
+        ("reduce its Level by 1.", "Giảm mức của nó bằng 1.", "Giảm Cấp của nó đi 1."),
+        (
+            "Increase its ATK by 500 and reduce its DEF by 400.",
+            "Tăng ATK của nó lên 500 và giảm DEF của nó thêm 400.",
+            "Tăng ATK của nó thêm 500 và giảm DEF của nó đi 400.",
+        ),
+        (
+            "increase or decrease its Level by 1.",
+            "Tăng hoặc giảm Cấp của nó bằng 1.",
+            "Tăng hoặc giảm Cấp của nó đi 1.",
+        ),
+        # Không có "by": giữ nguyên "xuống 1", "lên 2".
+        ("its Level is reduced to 1.", "Cấp của nó giảm xuống 1.", "Cấp của nó giảm xuống 1."),
+        # Đầu câu viết hoa không được thành "cho cho đến".
+        (
+            "until the end of this turn, it stays.",
+            "Cho đến khi kết thúc lượt này, nó ở lại.",
+            "Cho đến hết lượt này, nó ở lại.",
+        ),
+        ("stays until the End Phase.", "Ở lại cho đến khi End Phase.", "Ở lại cho đến End Phase."),
+        (
+            "a Normal Summon/Set happens.",
+            "Triệu hồi thường / Đặt xảy ra.",
+            "Triệu hồi thường/úp xảy ra.",
+        ),
+    ],
+)
+def test_wording_from_the_third_card_sweep(source, said, vi):
+    assert translate_phrases(source, lambda _: said) == vi
+
+
+@pytest.mark.parametrize(
+    ("source", "vi"),
+    [
+        ("1+ non-Tuner WIND monsters", "1+ quái thú non-Tuner hệ WIND"),
+        (
+            "by your opponent's card effects",
+            "Bởi hiệu ứng lá bài của đối thủ",
+        ),
+        ("a Normal Summoned/Set monster", "1 quái thú được Triệu hồi thường/úp"),
+        (
+            "the turn this card was Pendulum Summoned",
+            "Trong lượt lá bài này được Triệu hồi Pendulum",
+        ),
+        ("that Type and Attribute", "Loại và Thuộc tính đó"),
+        ("Synchro Material", "Nguyên liệu Synchro"),
+    ],
+)
+def test_phrases_from_the_third_card_sweep(source, vi):
+    assert translate_phrases(source, _echo) == vi

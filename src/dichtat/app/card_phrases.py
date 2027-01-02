@@ -101,7 +101,8 @@ _TAILS = (
 )
 _QTY = (
     r"[Aa]ny number of(?: your)?(?= )|"
-    r"up to \d+|\d+ to \d+|\d+ or more|\d+ or \d+|\d+|[Aa]ll(?: of)?(?: the)?|[Aa]n?\b|[Tt]hat|"
+    r"up to \d+|\d+\+|\d+ to \d+|\d+ or more|\d+ or \d+|\d+|"
+    r"[Aa]ll(?: of)?(?: the)?|[Aa]n?\b|[Tt]hat|"
     r"[Tt]his|[Tt]hose|"
     r"[Tt]hese|[Ee]ach|[Aa]nother|[Tt]he"
 )
@@ -114,8 +115,9 @@ _OF = {
     "these": ("trong các", "này"),
 }
 _STATE = (
-    "face-up|face-down|attacking|targeted|above|co-linked|linked|banished|destroyed|equipped|excavated|other|declared|Tributed|"
-    "Normal Summoned|Special Summoned|Ritual Summoned|Fusion Summoned"
+    "face-up|face-down|attacking|targeted|above|co-linked|linked|banished|destroyed|equipped|"
+    "excavated|other|declared|Tributed|Normal Summoned/Set|"
+    "(?:Normal|Special|Ritual|Fusion|Synchro|Xyz|Link|Pendulum|Tribute|Flip) Summoned"
 )
 
 _MIXED = "(?:Level|Rank)(?:/(?:Rank|Link))+"
@@ -253,6 +255,15 @@ _EARLY = tuple(
             r"(?P<now> this turn)?",
             lambda m: "không bị ảnh hưởng bởi " + _effects(m),
         ),
+        (r"(\d+) (?:Monster )?Type(?= and| \(|;| \.|\.)", lambda m: f"{m[1]} Loại quái thú"),
+        ("that Type and Attribute", lambda m: "Loại và Thuộc tính đó"),
+        ("make it that (?:Monster )?Type", lambda m: "biến nó thành Loại đó"),
+        ("[Tt](?:hat|hose) (?:Monster )?Types?(?! and)", lambda m: "Loại đó"),
+        (
+            "(?:[Dd]uring )?the turn (?:this card|it) (?:was|is) "
+            "(Normal|Special|Ritual|Fusion|Synchro|Xyz|Link|Pendulum|Tribute|Flip) Summoned",
+            lambda m: f"trong lượt lá bài này {_STATES[m[1] + ' Summoned']}",
+        ),
         ("with (?:the )?effects of", lambda m: "bằng hiệu ứng của"),
         (
             "[Tt]he next battle or effect damage you take this turn",
@@ -321,6 +332,18 @@ _EARLY = tuple(
         ("any (battle|effect) damage", lambda m: f"mọi sát thương {_DAMAGE[m[1]]}"),
         ("battle or effect damage", lambda m: "sát thương chiến đấu hoặc hiệu ứng"),
         ("effect damage", lambda m: "sát thương hiệu ứng"),
+        (
+            "by your opponent's (activated )?(card |monster |Spell |Trap |Spell/Trap )?effects?",
+            lambda m: " ".join(
+                x
+                for x in (
+                    "bởi hiệu ứng",
+                    _EFFECT_NOUN.get((m[2] or "").strip().lower(), "Phép/Bẫy" if m[2] else ""),
+                    "đối thủ kích hoạt" if m[1] else "của đối thủ",
+                )
+                if x
+            ),
+        ),
         (
             "by (?:an? )?(card|monster|Spell|Trap) effects?",
             lambda m: f"bởi hiệu ứng {_EFFECT_NOUN[m[1].lower()]}",
@@ -392,7 +415,7 @@ _STATES = {
     "face-down": "úp",
     "above": "nêu trên",
     "linked": "đang Link",
-    "co-linked": "Link hai chiều",
+    "co-linked": "được Link hai chiều",
     "attacking": "đang tấn công",
     "targeted": "được chọn làm mục tiêu",
     "banished": "bị loại",
@@ -403,9 +426,16 @@ _STATES = {
     "declared": "đã khai báo",
     "Tributed": "đã hiến tế",
     "Normal Summoned": "được Triệu hồi thường",
+    "Normal Summoned/Set": "được Triệu hồi thường/úp",
     "Special Summoned": "được Triệu hồi đặc biệt",
     "Ritual Summoned": "được Triệu hồi Ritual",
     "Fusion Summoned": "được Triệu hồi Fusion",
+    "Synchro Summoned": "được Triệu hồi Synchro",
+    "Xyz Summoned": "được Triệu hồi Xyz",
+    "Link Summoned": "được Triệu hồi Link",
+    "Pendulum Summoned": "được Triệu hồi Pendulum",
+    "Tribute Summoned": "được Triệu hồi hiến tế",
+    "Flip Summoned": "được Triệu hồi lật",
 }
 _SPELL_KINDS = {
     "Normal": "Thường",
@@ -448,7 +478,7 @@ _FIXED = (
     ("to your field", "lên sân của bạn"),
     ("to your opponent's field", "lên sân của đối thủ"),
     ("[Yy]ou cannot conduct your Battle Phase", "bạn không thể tiến hành Battle Phase"),
-    ("(?:is |are )?co-linked", "Link hai chiều"),
+    ("(?:is |are )?co-linked", "được Link hai chiều"),
     ("other cards' effects", "hiệu ứng của lá bài khác"),
     ("during damage calculation only", "chỉ trong lúc tính sát thương"),
     ("during damage calculation", "trong lúc tính sát thương"),
@@ -470,6 +500,8 @@ _FIXED = (
     ("(?:[Dd]uring |in )?your opponent's turn", "trong lượt của đối thủ"),
     ("even if tied", "kể cả khi bằng nhau"),
     ("Fusion Material Monsters?", "quái thú nguyên liệu Fusion"),
+    ("Synchro Material Monsters?", "quái thú nguyên liệu Synchro"),
+    ("Xyz Material Monsters?", "quái thú nguyên liệu Xyz"),
     ("negates? that effect", "vô hiệu hiệu ứng đó"),
     ("that effect", "hiệu ứng đó"),
     ("those effects", "các hiệu ứng đó"),
@@ -496,7 +528,13 @@ _FIXED = (
     ("[Bb]oth players", "cả hai người chơi"),
     ("[Nn]either player can", "cả hai người chơi đều không thể"),
     ("[Ee]ach player", "mỗi người chơi"),
-    ("Field Zone", "Ô Môi Trường"),
+    ("Field Zones?", "Ô Môi Trường"),
+    ("Monster Card Zones?", "Ô Quái Thú"),
+    ("Fusion Materials?", "nguyên liệu Fusion"),
+    ("Link Materials?", "nguyên liệu Link"),
+    ("Battle Damage", "sát thương chiến đấu"),
+    ("Synchro Materials?", "nguyên liệu Synchro"),
+    ("a non-Tuner", "quái thú không phải Tuner"),
     ("Pendulum Zones?", "Ô Pendulum"),
     ("your (?:Main )?Monster Zones?", "Ô Quái Thú của bạn"),
     ("(?:Main )?Monster Zones?", "Ô Quái Thú"),
@@ -557,6 +595,11 @@ _WORDING = (
     (r", also\b", "(?<=, )cũng(?: vậy,| là)?", "đồng thời"),
     (r"\bamount", "số tiền", "lượng"),
     (r"\bmaterial", "vật liệu|tài liệu|vật chất", "nguyên liệu"),
+    (
+        r"\bas (?:an? )?(?:\w+ )?material",
+        "(?:như|dưới dạng|như là)(?: một)?(?= (?:nguyên|X\\d))",
+        "làm",
+    ),
     (r"\beffects?\b", "tác động", "hiệu ứng"),
     (r"\bdetach", "tháo rời|tháo|gỡ bỏ|gỡ", "tách"),
     (r"\bdiscard", "loại bỏ|vứt bỏ", "bỏ"),
@@ -568,6 +611,11 @@ _WORDING = (
         "(?:bởi|bằng|trong|qua) (?:trận chiến|chiến đấu)|bằng cách chiến đấu",
         "bởi giao chiến",
     ),
+    (r"\bunequip", "unequip", "gỡ trang bị"),
+    (r"\bAttribute", "(?<!-)(?:Attribute|phân bổ)", "Thuộc tính"),
+    (r"\bType", "(?<!-)Types?", "Loại"),
+    (r"\balso still", "cũng vẫn là 1", "vẫn là"),
+    (r"\bbattle damage", "sát thương (?:trận chiến|chiến trường)", "sát thương chiến đấu"),
     (r"\bdamage", "bị hư hại", "chịu sát thương"),
     (r"\bdamage", "thiệt hại|hư hại", "sát thương"),
     (r"\bLink Material", "nguyên liệu liên kết", "nguyên liệu Link"),
@@ -856,7 +904,41 @@ def _restore(out: str, found: list[str]) -> str | None:
     return re.sub(r"(?<!\w)(về|đấu|đó|này|trong|của|khác|từ|bạn) \1(?!\w)", r"\1", out)
 
 
+_BY = re.compile(r"\b(increas|reduc|decreas|lower)\w* [^.;]*? by (?!battle)", re.I)
+# "giảm Cấp của nó xuống 1", "tăng lên 2": model đổi "thêm bao nhiêu" thành "còn bao nhiêu".
+_AMOUNT = re.compile(
+    r"(?<!\w)(?:(?P<verb>[Tt]ăng hoặc giảm|[Gg]iảm hoặc tăng|[Tt]ăng|[Gg]iảm)(?!\w)|"
+    r"(?P<up>(?:lên|xuống) (?:đến|tới|tối đa)|tối đa)(?= \d)|"
+    r"(?P<how>lên|xuống|bằng|bởi|thêm|x)(?= (?:\d|X\d))|"
+    r"(?P<of>lên|xuống)(?= (?:số|Cấp|tổng)))(?!\w)"
+)
+
+
+def _amounts(source: str, vi: str) -> str:
+    """ "increase its Level by 1": "tăng ... thêm 1", "reduce ... by 1": "giảm ... đi 1"."""
+    if not _BY.search(source):
+        return vi
+    now = ""
+
+    def fix(m: re.Match[str]) -> str:
+        nonlocal now
+        if m["verb"]:
+            now = "thêm" if m["verb"].lower() == "tăng" else "đi"
+            return m[0]
+        if not now or (m["how"] == "x" and " x " in source):
+            return m[0]
+        if m["up"]:
+            return f"{now} tối đa" if "by up to" in source else m[0]
+        if m["how"] == "bằng" and "equal" in source:
+            return m[0]
+        return f"{now} bằng" if m["of"] else now
+
+    return _AMOUNT.sub(fix, vi)
+
+
 def _wording(source: str, vi: str) -> str:
+    vi = _amounts(source, vi)
+    vi = re.sub(r"(?<!\w)([Cc]ho )?đến khi (?=(?:End|Standby|Main|Battle) Phase)", r"\1đến ", vi)
     for word, said, right in _WORDING:
         if re.search(word, source, 0 if word == r"\bSet\b" else re.I):
 
@@ -865,6 +947,14 @@ def _wording(source: str, vi: str) -> str:
 
             flags = 0 if word == r"\bSet\b" else re.I
             vi = re.sub(rf"(?<![\w])(?:{said})(?![\w])", keep_case, vi, flags=flags)
+    if re.search(r"Normal Summons?/Sets?\b", source):
+        vi = re.sub(
+            r"Triệu hồi(?: thường)? ?/ ?(?:[Úú]p|Sets?|Đặt|Tập)(?: thường| bình thường)?(?!\w)",
+            "Triệu hồi thường/úp",
+            vi,
+        )
+    vi = re.sub(r"(Cấp \d+) hoặc cao hơn(?!\w)", r"\1 trở lên", vi)
+    vi = re.sub(r"(Cấp \d+) hoặc (?:thấp|ít) hơn(?!\w)", r"\1 trở xuống", vi)
     return re.sub(r"(?<!\w)(\d+) hoặc nhiều(?: hơn)?(?!\w)", r"ít nhất \1", vi)
 
 
@@ -930,7 +1020,11 @@ def translate_phrases(text: str, translate: Callable[[str], str]) -> str:
             done = _sentence(piece, translate)
             if not done:
                 return ""
-            done = re.sub(r"(cho )?đến khi kết thúc (?:trong )?lượt", "cho đến hết lượt", done)
+            done = re.sub(
+                r"\b([Cc]ho )?[Đđ]ến khi kết thúc (?:trong )?lượt",
+                lambda m: f"{m[1] or 'cho '}đến hết lượt",
+                done,
+            )
             # Vế sau dấu chấm phẩy viết thường như câu gốc ("; lá bài này ...").
             if piece[:1].islower() and text[:start].rstrip().endswith(";") and done[1:2].islower():
                 done = done[:1].lower() + done[1:]
