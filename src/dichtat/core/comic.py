@@ -18,6 +18,8 @@ from dichtat.core.grouping import join_vertical
 from dichtat.core.models import OcrLine, Rect, TextBlock
 
 ZOOM = 2.0
+DEEPER = 1.5  # đọc lại ở ZOOM mà vẫn hụt chỗ: phóng thêm chừng này lần nữa
+HOLE = 0.7  # khoảng trống dọc trong khung cao từ chừng này lần một dòng chữ: có dòng bị đọc sót
 MIN_CONFIDENCE = 0.9
 MARGIN = 8  # dòng có tâm nằm trong vùng nới chừng này điểm ảnh thì thuộc vùng
 CROP_PAD = 10
@@ -92,12 +94,25 @@ def _strength(lines: Sequence[OcrLine]) -> float:
     return sum(ln.confidence * len(ln.text.strip()) for ln in lines)
 
 
+def _has_hole(rect: Rect, lines: Sequence[OcrLine]) -> bool:
+    """Trên, dưới hoặc giữa các dòng ngang còn chỗ trống đủ cho một dòng nữa. Chữ Hàn sít dòng hay
+    bị bước tìm chữ bỏ hẳn vài dòng, những dòng còn lại vẫn đọc rất chắc."""
+    heights = sorted(ln.rect.h for ln in lines)
+    covered = rect.y
+    gaps = []
+    for ln in sorted(lines, key=lambda ln: ln.rect.y):
+        gaps.append(ln.rect.y - covered)
+        covered = max(covered, ln.rect.bottom)
+    gaps.append(rect.bottom - covered)
+    return max(gaps) > HOLE * heights[(len(heights) - 1) // 2]
+
+
 def _doubtful(rect: Rect, lines: Sequence[OcrLine], min_confidence: float) -> bool:
     if not lines or min(ln.confidence for ln in lines) < min_confidence:
         return True
     if is_vertical(lines):
         return False
-    return sum(ln.rect.h for ln in lines) < 0.6 * rect.h
+    return sum(ln.rect.h for ln in lines) < 0.6 * rect.h or _has_hole(rect, lines)
 
 
 def _zoom(image: np.ndarray, factor: float) -> np.ndarray:
@@ -125,6 +140,29 @@ def _sure(line: OcrLine, rect: Rect) -> bool:
     if line.confidence < WEAK_CONFIDENCE or both is None or both.area <= 0.5 * line.rect.area:
         return False
     return any(ord(ch) > 0x2E80 and ch.isalpha() for ch in line.text)
+
+
+def _reread(
+    crop: np.ndarray,
+    left: int,
+    top: int,
+    recognize: Callable[[np.ndarray], Sequence[OcrLine]],
+    zoom: float,
+) -> list[OcrLine]:
+    """Đọc lại một vùng ở ảnh phóng to, trả các dòng theo toạ độ ảnh gốc."""
+    if not crop.size:
+        return []
+    out = []
+    for ln in recognize(_zoom(crop, zoom)):
+        r = ln.rect
+        rect = Rect(
+            int(r.x / zoom) + left,
+            int(r.y / zoom) + top,
+            max(1, round(r.w / zoom)),
+            max(1, round(r.h / zoom)),
+        )
+        out.append(OcrLine(ln.text, rect, ln.confidence, ln.lang))
+    return out
 
 
 def read_comic(
@@ -169,23 +207,10 @@ def read_comic(
         if _doubtful(rect, mine, min_confidence):
             left, top = max(0, rect.x - CROP_PAD), max(0, rect.y - CROP_PAD)
             crop = image[top : min(h, rect.bottom + CROP_PAD), left : min(w, rect.right + CROP_PAD)]
-            again: list[OcrLine] = []
-            if crop.size:
-                for ln in recognize(_zoom(crop, zoom)):
-                    r = ln.rect
-                    again.append(
-                        OcrLine(
-                            ln.text,
-                            Rect(
-                                int(r.x / zoom) + left,
-                                int(r.y / zoom) + top,
-                                max(1, round(r.w / zoom)),
-                                max(1, round(r.h / zoom)),
-                            ),
-                            ln.confidence,
-                            ln.lang,
-                        )
-                    )
+            again = _reread(crop, left, top, recognize, zoom)
+            if crop.size and (not again or _doubtful(rect, again, min_confidence)):
+                deeper = _reread(crop, left, top, recognize, zoom * DEEPER)
+                again = max(again, deeper, key=_strength)
             if again and _strength(again) >= 0.95 * _strength(mine):
                 mine = again
         if not mine:

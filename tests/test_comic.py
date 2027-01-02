@@ -414,3 +414,22 @@ def test_pipeline_comic_mode_reads_again_after_a_short_cover(db):
     calls = det.calls
     pipe.scan(frame, ORIGIN)
     assert det.calls == calls
+
+
+def test_bubble_with_a_missing_row_is_read_again_and_deeper():
+    """Dòng đầu, dòng cuối đọc rất chắc nhưng hai dòng giữa bị bỏ: khoảng trống báo có sót."""
+    image = np.zeros((400, 400, 4), np.uint8)
+    sizes = []
+
+    def recognize(img):
+        sizes.append(img.shape[:2])
+        if img.shape[:2] == (400, 400):
+            return [line("첫째줄", 100, 100, 120, 20), line("넷째줄", 100, 160, 120, 20)]
+        if img.shape[1] == 320:  # phóng 2 lần: vẫn sót
+            return [line("첫째줄", 20, 20, 240, 40)]
+        rows = ["첫째줄", "둘째줄", "셋째줄", "넷째줄"]
+        return [line(t, 30, 30 + 60 * i, 360, 60) for i, t in enumerate(rows)]
+
+    blocks = read_comic(image, [box(100, 100, 140, 80)], recognize, "ko")
+    assert len(sizes) == 3 and sizes[2][1] == 480
+    assert [b.text for b in blocks] == ["첫째줄 둘째줄 셋째줄 넷째줄"]
