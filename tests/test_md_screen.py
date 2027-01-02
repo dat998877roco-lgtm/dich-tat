@@ -96,3 +96,9 @@ def test_phrases_inside_a_longer_line_are_tidied():
 def test_guaranteed_urs_and_cut_ins_have_fixed_wording():
     assert screen_line("(2+1 URs guaranteed)") == "(Chắc chắn có 2+1 UR)"
     assert screen_line("Display monster Summon cut-ins.") == "Hiện cảnh Triệu hồi quái thú."
+
+
+def test_guaranteed_urs_inside_a_longer_line():
+    en = 'Happy New Year! "Mikanko" Bundle (2+1 URs guaranteed)'
+    vi = 'Chúc mừng năm mới! Gói "Mikanko" (2+1 URs đảm bảo)'
+    assert same_terms(en, vi) == 'Chúc mừng năm mới! Gói "Mikanko" (Chắc chắn có 2+1 UR)'

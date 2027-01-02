@@ -213,6 +213,10 @@ def test_polished_text_must_keep_the_rules(source, vi, ok):
             "the field, for victory is only a stone's throw away!",
             True,
         ),
+        (
+            'A "Gusto" Deck that fills the Graveyard with ease. Special Summon your ace and win!',
+            True,
+        ),
         (EFFECT, False),
         ("Select the card(s) to add from your Deck to your hand. " * 2, False),
         (

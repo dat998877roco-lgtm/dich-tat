@@ -29,6 +29,7 @@ MAX_FAILS = 3
 PROSE_CHARS = 80
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
 # Dấu hiệu của luật lá bài, câu nhắc trong trận và câu cài đặt: đã có luật dịch riêng.
+_DECK_STORY = re.compile(r"""^An? (?:["“][^"”]+["”] )?Deck that\b""")  # lời giới thiệu bộ bài
 _RULE_TEXT = re.compile(
     r"\bthis card\b|\bper turn\b|\bQuick Effect\b|\byou can (?:only )?(?:use|activate|target|add|"
     r"banish|discard|send|Tribute|Special|Normal)\b|\b(?:destroy|negate|banish) (?:it|that|\d)|"
@@ -152,7 +153,9 @@ def keeps_rules(source: str, vi: str) -> bool:
 def is_prose(text: str) -> bool:
     """Lời kể, mô tả dài. Không lấy hiệu ứng lá bài: đối chiếu 29 lá (02/01/2027) thì 6 bản của
     Ollama làm sai luật, còn bản nhanh có luật riêng cho từng kiểu câu nên đúng hơn."""
-    if len(text) < PROSE_CHARS or len(_SENTENCE_END.findall(text)) < 2 or _RULE_TEXT.search(text):
+    if len(text) < PROSE_CHARS or len(_SENTENCE_END.findall(text)) < 2:
+        return False
+    if _RULE_TEXT.search(text) and not _DECK_STORY.match(text):
         return False
     return not any(f(text) for f in (screen_line, md_line))
 
