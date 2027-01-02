@@ -92,7 +92,7 @@ _OF = {
     "these": ("trong các", "này"),
 }
 _STATE = (
-    "face-up|face-down|attacking|targeted|banished|destroyed|equipped|excavated|other|declared|Tributed|"
+    "face-up|face-down|attacking|targeted|above|co-linked|linked|banished|destroyed|equipped|excavated|other|declared|Tributed|"
     "Normal Summoned|Special Summoned|Ritual Summoned|Fusion Summoned"
 )
 
@@ -116,7 +116,7 @@ _ZONE_TAIL = re.compile(
 )
 _PHRASE = re.compile(
     rf"(?<![\w-])(?:(?P<qty>{_QTY}) (?:(?:of |(?<=ll ))(?P<of>{'|'.join(_OF)}) )?(?P<set>Set )?)?"
-    rf"(?P<mods>(?:(?:{_ONE_MOD}),? (?:or |and )?)*)"
+    rf"(?P<mods>(?:(?:{_ONE_MOD}),? (?:or |and |and/or )?)*)"
     rf"(?P<head>(?:{_HEAD})(?:\(s\))?(?![\w-]| Zones?\b)|{_NAME})"
     rf"(?: (?P<tail>{'|'.join(p for p, _ in _TAILS)})(?![\w-]))?"
 )
@@ -254,6 +254,9 @@ _MOD = re.compile(
 _STATES = {
     "face-up": "ngửa",
     "face-down": "úp",
+    "above": "nêu trên",
+    "linked": "đang Link",
+    "co-linked": "Link hai chiều",
     "attacking": "đang tấn công",
     "targeted": "được chọn làm mục tiêu",
     "banished": "bị loại",
@@ -316,6 +319,9 @@ _FIXED = (
     ("on your side of the field", "bên sân của bạn"),
     ("(?:on|to) your opponent's side of the field", "bên sân của đối thủ"),
     ("(?:on|to) either player's side of the field", "lên sân của một trong hai người chơi"),
+    ("on the field or in either GY", "trên sân hoặc trong Mộ của một trong hai bên"),
+    ("on the field or in the GY", "trên sân hoặc trong Mộ"),
+    ("on the field or in your GY", "trên sân hoặc trong Mộ của bạn"),
     ("in either (?:GY|Graveyard)", "trong Mộ của một trong hai bên"),
     ("either (?:GY|Graveyard)", "Mộ của một trong hai bên"),
     ("(?:is |are |was )?returned to the hand", "được trả về tay"),
@@ -409,6 +415,7 @@ _WORDING = (
     (r"\bLink Material", "nguyên liệu liên kết", "nguyên liệu Link"),
     (r"\bhalved", "(?:trở nên |đã )?giảm một nửa", "giảm một nửa"),
     (r"\bhand\b", "toàn bộ bàn tay(?: của (?:họ|bạn))?", "toàn bộ bài trên tay"),
+    (r"\bup to (?:the|a) .*number", "lên đến số(?: lượng)?|tối đa số(?: lượng)?", "tối đa bằng số"),
     (r"\bhand\b", "bàn tay", "tay"),
     (r"\bcounters?\b", "quầy|bộ đếm", "Counter"),
     (r"\bdraw", "rút ra", "rút"),
@@ -447,7 +454,9 @@ def _name_phrase(m: re.Match[str]) -> str | None:
     found = list(_MOD.finditer(mods))
     for x, after in zip_longest(found, found[1:]):
         gap = mods[x.end() : after.start()] if after else " "
-        join = {"or": " hoặc", "and": " và"}.get(gap.strip(" ,"), "," if "," in gap else "")
+        join = {"or": " hoặc", "and": " và", "and/or": " và/hoặc"}.get(
+            gap.strip(" ,"), "," if "," in gap else ""
+        )
         if join and not x["name"] and (after is None or _sort(x) != _sort(after)):
             return None  # "Fusion or DARK monster": ghép tách ra thì sai nghĩa
         if x["state"]:
@@ -664,6 +673,7 @@ def _restore(out: str, found: list[str]) -> str | None:
     if seen != list(range(1, len(found) + 1)):
         return None
     out = _CODE.sub(lambda m: found[int(m[1]) - 1], out)
+    out = re.sub(r"(?<!\w)là (trên sân|trong Mộ)", r"ở \1", out)
     # Từ cuối của model trùng từ đầu của cụm: "trả về" + "về tay".
     return re.sub(r"(?<!\w)(về|đó|này|trong|của|khác|từ) \1(?!\w)", r"\1", out)
 

@@ -32,8 +32,23 @@ _KEPT: tuple[tuple[str, Callable[[re.Match[str]], str]], ...] = (
     (r"Yu-Gi-Oh!(?: (?i:MASTER DUEL)| Trading Card Game| Duel Links)?", lambda m: m[0]),
     (r"(?:MASTER DUEL|Master Duel)|Duel Links|Trading Card Game", lambda m: m[0]),
     (
-        r"\((\d+(?:\+\d+)?) (UR|SR)s?( or higher)? guaranteed\)",
+        r"\((\d+(?:\+\d+)?) (UR|SR)s?( or higher)? (?i:guaranteed)\)",
         lambda m: f"(Chắc chắn có {m[1]} {m[2]}{' trở lên' if m[3] else ''})",
+    ),
+    (r"Mate & (\d+) (UR|SR)s? Guaranteed Bundles?", lambda m: f"Bundle Mate & {m[1]} {m[2]}"),
+    (r"Mate Bundles?", lambda m: "Bundle Mate"),
+    (r"Mates?", lambda m: "Mate"),
+    (r"Duel Field Bundles?", lambda m: "Bundle sân Duel"),
+    (r"Duel Fields?", lambda m: "sân Duel"),
+    (r"Happy New Year!", lambda m: "Chúc mừng năm mới!"),
+    (r"Rankings and Ratings", lambda m: "hạng và điểm"),
+    (
+        r"[Tt]he higher your [Rr]ank, the more [Rr]ewards you can earn",
+        lambda m: "hạng càng cao, phần thưởng càng nhiều",
+    ),
+    (
+        rf"({'|'.join(w.capitalize() for w in _WAYS)}) Summon (?:[Aa]nimations?)",
+        lambda m: f"hiệu ứng động Triệu hồi {_WAYS[m[1].lower()]}",
     ),
     (
         rf"({'|'.join(w.capitalize() for w in _WAYS)}) Summon(?:ing|s)?",
@@ -44,7 +59,7 @@ _KEPT: tuple[tuple[str, Callable[[re.Match[str]], str]], ...] = (
     (r"MD Proficiency Test", lambda m: "bài kiểm tra trình độ MD"),
     (r"Manga-Style Card Collection Bundles?", lambda m: "Bundle bộ sưu tập lá bài kiểu manga"),
     (r"[Cc]ard Collection Bundles?", lambda m: "Bundle bộ sưu tập lá bài"),
-    (r"Bundles?", lambda m: "Bundle"),
+    (r"[Bb]undles?", lambda m: "Bundle"),
     (r"Grade", lambda m: "Grade"),
     (r"([Nn]ew )?[Ss]upport [Cc]ards?", lambda m: f"lá bài hỗ trợ{' mới' if m[1] else ''}"),
     (r"(\d+) day\(s\) left", lambda m: f"còn {m[1]} ngày"),
@@ -115,7 +130,9 @@ def translate_keeping_names(
             if int(m[1]) not in terms:
                 return m[0]
             vi = found[int(m[1]) - 1]
-            return vi[:1].upper() + vi[1:] if not out[: m.start()].strip() else vi
+            return (
+                vi[:1].upper() + vi[1:] if re.search(r"(?:^|[.!?\]])\s*$", out[: m.start()]) else vi
+            )
 
         out = re.sub(r'["“”]?ZX(\d+)(?!\d)["“”]?', term, out, flags=re.I)
     return re.sub(

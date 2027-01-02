@@ -68,3 +68,14 @@ def test_game_terms_are_kept_whole_and_lose_the_code_quotes():
         'Special Bundle "Blue-Eyes" (2 URs guaranteed)', model, screen=True
     ) == ('Đặc biệt Bundle "Blue-Eyes" (Chắc chắn có 2 UR)')
     assert translate_keeping_names("Synchro Summoning", model, screen=True) == "Triệu hồi Synchro"
+
+
+def test_bundle_names_and_capitals_after_a_full_stop():
+    def keep(text):
+        return translate_keeping_names(text, lambda line: line, screen=True)
+
+    assert keep('"Sky Thunder" Mate Bundle') == '"Sky Thunder" Bundle Mate'
+    assert keep("Duel Field Bundle (2 URs Guaranteed)") == "Bundle sân Duel (Chắc chắn có 2 UR)"
+    assert keep("Back again! Happy New Year!") == "Back again! Chúc mừng năm mới!"
+    assert keep("Here! New support cards for") == "Here! Lá bài hỗ trợ mới for"
+    assert keep("Checkmate") == "Checkmate"
