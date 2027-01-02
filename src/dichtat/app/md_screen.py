@@ -79,7 +79,10 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
     (re.compile(rf"NEXT ({_RANKS}) Tier (\d+)", re.I), r"Tiếp theo: \1 Bậc \2"),
     (re.compile(rf"({_RANKS}) Tier (\d+)", re.I), r"\1 Bậc \2"),
-    (re.compile(r"(.{2,60}) is here", re.I), r"\1 đã có mặt"),
+    (
+        re.compile(r'New (Selection Pack|Structure Deck) (".{2,60}") is here', re.I),
+        r"\1 mới \2 đã có mặt",
+    ),
     (re.compile(r"(\d+) LP Held", re.I), r"Đang giữ \1 LP"),
 )
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
@@ -162,12 +165,37 @@ def _inside(text: str) -> str | None:
     return found if found.lower() != low else None
 
 
+# Mọi thẻ TextMesh Pro: <color=#FFF400>, <size=120%>, <style=notice1>, <b>...
+_TMP_TAG = re.compile(r"</?[a-zA-Z][^<>]*>")
+_TMP_RUN = re.compile(r"((?:<[a-zA-Z][^<>]*>)+)([^<>]+)((?:</[^<>]+>)+)")
+
+
+def _tagged_line(text: str) -> str | None:
+    """Câu có sẵn bản dịch nhưng một phần nằm trong thẻ, kể cả nhiều thẻ lồng nhau. Trả thẻ về chỗ
+    chữ đó trong bản dịch; không tìm thấy chỗ thì bỏ thẻ, thà mất màu còn hơn sai nghĩa."""
+    if not _TMP_TAG.search(text):
+        return None
+    vi = screen_line(_TMP_TAG.sub("", text))
+    runs = _TMP_RUN.findall(text)
+    if vi is None or len(runs) != 1:
+        return vi
+    opening, inner, closing = runs[0]
+    if _TMP_TAG.sub("", text).strip() == inner.strip():
+        return opening + vi + closing
+    part = screen_line(inner) or _inside(inner) or ""
+    at = vi.lower().find(part.lower()) if part else -1
+    if at < 0:
+        return vi
+    end = at + len(part)
+    return vi[:at] + opening + vi[at:end] + closing + vi[end:]
+
+
 def translate_prompt(text: str, translate: Callable[[str], str]) -> str:
     """Dịch cả câu nhắc một lượt, chữ trong thẻ màu được che rồi trả về đúng thẻ.
 
     Rỗng khi không có thẻ, thẻ lồng nhau, chữ trong thẻ chưa biết hay model làm rơi mã: nơi gọi
     dùng cách cũ."""
-    if _ANY_TAG.search(text) and (ready := screen_line(_ANY_TAG.sub("", text))) is not None:
+    if (ready := _tagged_line(text)) is not None:
         return ready
     spans: list[str] = []
     known = True

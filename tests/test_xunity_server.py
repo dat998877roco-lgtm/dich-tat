@@ -150,7 +150,16 @@ def test_duel_screen_wording_is_used(server):
     [
         ("01 Jan\xa008:00 - 01 Feb\xa005:59", "1/1 08:00 - 1/2 05:59"),
         ("~ 04 Jan\xa010:59", "~ 4/1 10:59"),
-        ("You are <c>Going Second</c>.", "Bạn đi sau."),
+        (
+            "You are <color=#FFF400><size=120%>Going Second</size></color>.",
+            "Bạn <color=#FFF400><size=120%>đi sau</size></color>.",
+        ),
+        ("<style=notice1>RANK UP!!</style>", "<style=notice1>LÊN HẠNG!!</style>"),
+        (
+            "Select <c>Xyz Material(s)</c> to be detached.",
+            "Chọn <c>nguyên liệu Xyz</c> để tách ra.",
+        ),
+        ('New Selection Pack "A B" is here!', 'Selection Pack mới "A B" đã có mặt!'),
         ("NEXT BRONZE Tier 5", "Tiếp theo: BRONZE Bậc 5"),
         ("RANK\xa0UP!!", "LÊN HẠNG!!"),
         ("Main1", "Main Phase 1"),

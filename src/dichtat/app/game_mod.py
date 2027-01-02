@@ -379,7 +379,7 @@ def config_text(port: int, key: str = MASTER_DUEL, lang: str = "en") -> str:
 # lỗi liên tục trong game IL2CPP.
 FONT = "Bahnschrift"
 # Đổi khi cách dịch hay phông đổi: câu game đã nhớ bằng bản cũ được hỏi lại.
-WORDING = 4
+WORDING = 5
 # Ngôn ngữ chữ trong game -> mã của XUnity: nó bỏ qua câu không có chữ của tiếng đó.
 _XUNITY_LANGS = {"en": "en", "ja": "ja", "ko": "ko", "zh": "zh-CN", "zh-tw": "zh-TW"}
 GAME_LANGS = tuple(_XUNITY_LANGS)
@@ -496,7 +496,7 @@ def _reword(path: Path) -> None:
     lines = []
     for line in path.read_text("utf-8").splitlines():
         if (pair := read_line(line)) is not None:
-            line = f"{escape_line(pair[0])}={escape_line(card_wording(*pair))}"
+            line = f"{escape_line(pair[0])}={escape_line(same_terms(pair[0], card_wording(*pair)))}"
         lines.append(line)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
