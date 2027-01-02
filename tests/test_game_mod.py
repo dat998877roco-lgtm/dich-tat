@@ -75,6 +75,7 @@ def test_install_then_uninstall_leaves_the_game_as_it_was(game, packages):
     ini = configparser.ConfigParser()
     ini.read(game / "BepInEx/config/AutoTranslatorConfig.ini", encoding="utf-8")
     assert ini["Service"]["Endpoint"] == "CustomTranslate"
+    assert ini["Custom"]["EnableShortDelay"] == "True"
     assert ini["Custom"]["Url"] == "http://127.0.0.1:17860/translate"
     with pytest.raises(ModError):
         game_mod.install(game, packages, 17860)

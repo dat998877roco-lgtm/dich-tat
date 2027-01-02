@@ -14,9 +14,11 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from dichtat.app.mod_text import is_effect, quoted_names, translate_pieces
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
 
@@ -37,8 +39,12 @@ class XUnityServer:
         make_service: Callable[[], TranslationService],
         context: Callable[[], TranslationContext],
         port: int = PORT,
+        make_fast: Callable[[], TranslationService | None] = lambda: None,
     ) -> None:
         self._make_service = make_service
+        self._make_fast = make_fast
+        self._fast: TranslationService | None = None
+        self._fast_tried = False
         self._context = context
         self._port = port
         self._service: TranslationService | None = None
@@ -53,7 +59,8 @@ class XUnityServer:
         """OSError nếu cổng đang có chương trình khác dùng."""
         if self._server is not None:
             return
-        self._service = None
+        self._service = self._fast = None
+        self._fast_tried = False
         self._server = _LocalServer(("127.0.0.1", self._port), _handler(self))
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -68,12 +75,30 @@ class XUnityServer:
         ).start()
 
     def translate(self, text: str) -> str:
+        ctx = self._context()
+        if not is_effect(text) and (fast := self._translate_fast(text, ctx)):
+            return fast
         if self._service is None:
             self._service = self._make_service()
-        found = self._service.translate(
-            [Segment(0, 1, text, ContentKind.DIALOGUE)], self._context()
-        )
+        ctx = replace(ctx, glossary={**quoted_names(text), **ctx.glossary})
+        found = self._service.translate([Segment(0, 1, text, ContentKind.DIALOGUE)], ctx)
         return found[0].text if found else ""
+
+    def _translate_fast(self, text: str, ctx: TranslationContext) -> str:
+        """Rỗng khi không có model nhanh hoặc nó không dịch được: dùng bộ dịch chính."""
+        if not self._fast_tried:
+            self._fast_tried = True
+            self._fast = self._make_fast()
+        fast = self._fast
+        if fast is None:
+            return ""
+        try:
+            return translate_pieces(
+                text, lambda segs: {t.region_id: t.text for t in fast.translate(segs, ctx)}
+            )
+        except Exception as e:  # noqa: BLE001 - chưa tải được model: còn bộ dịch chính
+            log.warning("Model nhanh không dịch được cho XUnity: %s", e)
+            return ""
 
 
 class _LocalServer(HTTPServer):

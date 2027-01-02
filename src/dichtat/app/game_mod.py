@@ -34,6 +34,13 @@ CARD_PROFILE = GameProfile(
     source_lang="en",
     # Chỉ thuật ngữ của trò bài; từ thông dụng (set, draw, control) để model dịch theo câu.
     glossary={
+        "Duel Pass": "Duel Pass",
+        "Monster Card": "Bài Quái Thú",
+        "Effect Monster": "Quái Thú Hiệu Ứng",
+        "Received Items": "Vật phẩm đã nhận",
+        "Gem": "Gem",
+        "Duelist": "Duelist",
+        "Duel": "Duel",
         "Graveyard": "Mộ",
         "GY": "Mộ",
         "banish": "loại khỏi trận",
@@ -248,7 +255,9 @@ def config_text(port: int) -> str:
         "[Service]\nEndpoint=CustomTranslate\nFallbackEndpoint=\n\n"
         "[General]\nLanguage=vi\nFromLanguage=en\n\n"
         "[Behaviour]\nMaxCharactersPerTranslation=2500\nFallbackFontTextMeshPro=Arial\n\n"
+        # Cổng ở ngay trên máy: bỏ quãng nghỉ 0,9 giây giữa hai câu và phanh chống gửi dồn.
         f"[Custom]\nUrl=http://127.0.0.1:{port}/translate\n"
+        "EnableShortDelay=True\nDisableSpamChecks=True\n"
     )
 
 

@@ -1348,6 +1348,14 @@ class SnipController(QObject):
             return game_mod.CARD_PROFILE.context("en")
         return self.profile_context(None)
 
+    def _fast_service(self) -> TranslationService | None:
+        """Model nhanh cho chữ giao diện mod gửi tới. Chỉ có ích khi game tiếng Anh."""
+        ctx = self._xunity_ctx
+        if self.settings.translator == "mock" or ctx is None or ctx.source_lang not in (None, "en"):
+            return None
+        draft = self._load_draft("en")
+        return None if draft is None else TranslationService(draft, self._db_factory())
+
     def _start_xunity(self) -> None:
         name = self.settings.translator
         self._xunity_ctx = self._mod_context()
@@ -1355,6 +1363,7 @@ class SnipController(QObject):
             lambda: TranslationService(self._tr_factory(name), self._db_factory(), batch_size=1),
             lambda: self._xunity_ctx,
             self.settings.xunity_port,
+            make_fast=self._fast_service,
         )
         try:
             server.start()
