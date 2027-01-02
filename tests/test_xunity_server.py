@@ -163,6 +163,10 @@ def test_duel_screen_wording_is_used(server):
         ("NEXT BRONZE Tier 5", "Tiếp theo: BRONZE Bậc 5"),
         ("RANK\xa0UP!!", "LÊN HẠNG!!"),
         ("Main1", "Main Phase 1"),
+        (
+            "Select Xyz Material(s) to be detached.\n\uff080/2\uff09",
+            "Chọn nguyên liệu Xyz để tách ra.\n\uff080/2\uff09",
+        ),
         ("Destroy", "Phá huỷ"),
     ],
 )

@@ -12,6 +12,7 @@ trang lạ tiêu lượt dịch hay đọc bộ nhớ dịch.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -31,6 +32,7 @@ log = logging.getLogger("dichtat.xunity")
 PORT = 17860
 MAX_CHARS = 2500  # trần MaxCharactersPerTranslation của XUnity
 _PROMPT_CHARS = 250  # câu nhắc trong trận ngắn; dài hơn là mô tả lá bài
+_PICKED = re.compile(r"(?<=\S)\s*\n\s*[(（]\d+\s*/\s*\d+[)）]\s*$")
 _BROWSER_HEADERS = ("Origin", "Referer", "Sec-Fetch-Site")
 _LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
@@ -89,6 +91,9 @@ class XUnityServer:
 
     def translate(self, text: str) -> str:
         """Chữ của Master Duel: nhãn có sẵn, câu nhắc có thẻ màu, rồi mới tới model."""
+        if m := _PICKED.search(text):  # số lá đã chọn ở dòng dưới câu nhắc
+            found = self.translate(text[: m.start()])
+            return found + m[0] if found else ""
         if (ready := screen_line(text)) is not None:
             return ready
         text = screen_dates(text)
