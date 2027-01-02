@@ -29,6 +29,7 @@ SCREEN_LINES = {
     "going first": "Đi trước",
     "going second": "Đi sau",
     "please choose to go first or second": "Hãy chọn đi trước hoặc đi sau",
+    "equip a card": "Trang bị 1 lá bài",
     "finisher rank": "Hạng Finisher",
     "quick-play spell or trap": "Phép Nhanh hoặc Bẫy",
     "effect resolution": "Xử lý hiệu ứng",
@@ -123,7 +124,6 @@ SCREEN_LINES = {
     "followers": "Người theo dõi",
     "follow me": "Theo dõi tôi",
     "duel links player": "Người chơi Duel Links",
-    "equip a card": "Trang bị 1 lá bài",
     "duel in a rating duel. (counted once per season)": (
         "Tham gia Duel tính điểm. (Mỗi mùa tính một lần)"
     ),

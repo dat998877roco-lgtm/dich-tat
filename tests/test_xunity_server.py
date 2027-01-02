@@ -163,6 +163,7 @@ def test_duel_screen_wording_is_used(server):
         ("NEXT BRONZE Tier 5", "Tiếp theo: BRONZE Bậc 5"),
         ("RANK\xa0UP!!", "LÊN HẠNG!!"),
         ("Main1", "Main 1"),
+        ("Secret/Equip a card (2/100)", "Bí mật: Trang bị 1 lá bài (2/100)"),
         ("Activate a Spell Card (2/3)", "Kích hoạt 1 Bài Phép (2/3)"),
         (
             "Select Xyz Material(s) to be detached.\n\uff080/2\uff09",

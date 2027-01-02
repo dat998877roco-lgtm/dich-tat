@@ -100,6 +100,9 @@ class XUnityServer:
         if m := _PICKED.search(text):  # bộ đếm sau câu nhắc hay nhiệm vụ
             found = self.translate(text[: m.start()])
             return found + m[0] if found else ""
+        if text.startswith("Secret/"):  # nhiệm vụ ẩn: "Secret/Equip a card"
+            found = self.translate(text[7:])
+            return f"Bí mật: {found}" if found else ""
         if (ready := screen_line(text)) is not None:
             return ready
         text = screen_dates(text)
