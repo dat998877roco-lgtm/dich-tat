@@ -55,3 +55,8 @@ def test_install_then_uninstall_leaves_the_game_as_it_was(game: Path) -> None:
     renpy_mod.uninstall(found.key)
     assert sorted(p.relative_to(game) for p in game.rglob("*")) == before
     assert found.key not in game_mod.installed_mods()
+
+
+def test_hook_runs_on_renpy_7_text_without_tokenized() -> None:
+    script = renpy_mod.script_text(1, "renpy-x")
+    assert "self.tokenized" not in script

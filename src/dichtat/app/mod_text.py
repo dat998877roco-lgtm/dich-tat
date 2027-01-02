@@ -53,6 +53,61 @@ def plain_dates(text: str) -> str:
     return text
 
 
+# Câu có thẻ định dạng ở giữa ("a <b>brave</b> new world"): cắt ở từng thẻ thì mỗi khúc dịch riêng,
+# trật tự từ sai. Che cả cụm trong thẻ bằng một mã, dịch cả câu, dịch riêng chữ trong thẻ.
+_LINE = re.compile(r"(\r?\n|<br ?/?>)")
+_PAIRED = re.compile(
+    r"(<([a-zA-Z]+)(?:=[^<>]*)?>|\{([a-zA-Z]+)(?:=[^{}]*)?\})([^<>{}]*)(</\2>|\{/\3\})"
+)
+_LONE = re.compile(r"<[a-zA-Z#/][^<>]*>|\{[^{}]*\}")
+_CODE = re.compile(r"X(\d+)Z")
+_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _tagged(
+    line: str,
+    translate: Callable[[list[Segment]], dict[int, str]],
+    ready: Callable[[str], str | None],
+) -> str | None:
+    """Dịch cả câu có thẻ ở giữa. None: không phải loại này, hay model làm rơi mã."""
+    if _CODE.search(line):
+        return None
+    spans: list[tuple[str, str, str]] = []  # thẻ mở (hay thẻ đơn), chữ trong, thẻ đóng
+
+    def hide(m: re.Match[str]) -> str:
+        pair = (m[1], m[4], m[5]) if m.re is _PAIRED else (m[0], "", "")
+        spans.append(pair)
+        return f"X{len(spans)}Z"
+
+    masked = _LONE.sub(hide, _PAIRED.sub(hide, line)).strip()
+    outer = _CODE.sub("", masked)
+    # Thẻ chỉ ở đầu hay cuối câu thì cắt ra như cũ là đủ; thẻ lồng nhau thì không ghép lại được.
+    middle = re.sub(r"^(?:X\d+Z\s*)+|(?:\s*X\d+Z)+[.!?:]*$", "", masked)
+    if not _LETTER.search(outer) or not _CODE.search(middle):
+        return None
+    if any(_CODE.search(inner) for _, inner, _ in spans):
+        return None
+    todo = [Segment(0, 1, masked, ContentKind.DIALOGUE)]
+    inners: list[str | None] = []
+    for i, (_, inner, _) in enumerate(spans, 1):
+        body = inner.strip()
+        known = ready(body) if _LETTER.search(body) else body
+        inners.append(known)
+        if known is None:
+            todo.append(Segment(i, 1, body, ContentKind.DIALOGUE))
+    found = translate(todo)
+    out = found.get(0, "")
+    if sorted(int(n) for n in _CODE.findall(out)) != list(range(1, len(spans) + 1)):
+        return None
+    for i, (opening, inner, closing) in enumerate(spans, 1):
+        body = inners[i - 1] if inners[i - 1] is not None else found.get(i, "")
+        if inner.strip() and not body:
+            return None
+        whole = opening + (inner.replace(inner.strip(), body) if inner.strip() else inner) + closing
+        out = out.replace(f"X{i}Z", whole)
+    return line.replace(line.strip(), out)
+
+
 # Bộ đếm nhiệm vụ "(0/15)": tách ra để câu tra được bảng, và một câu chỉ dịch một lần.
 _COUNTER = re.compile(r"\s*\(\d+/\d+\)$")
 
@@ -64,6 +119,20 @@ def translate_pieces(
 ) -> str:
     """Dịch phần chữ giữa các thẻ. Rỗng khi có phần nào không dịch được. `ready`: câu có sẵn bản
     dịch, mặc định là bảng của Master Duel."""
+    lines = _LINE.split(text)
+    whole = {}
+    for i in range(0, len(lines), 2):
+        body = plain_dates(lines[i])
+        if (done := _tagged(body, translate, ready)) is not None:
+            whole[i] = done
+    if whole:
+        for i in range(0, len(lines), 2):
+            if i not in whole:
+                whole[i] = translate_pieces(lines[i], translate, ready)
+                if lines[i] and not whole[i]:
+                    return ""
+            lines[i] = whole[i]
+        return "".join(lines)
     pieces = _MARKUP.split(text)
     todo = []
     for i in range(0, len(pieces), 2):  # vị trí lẻ là thẻ

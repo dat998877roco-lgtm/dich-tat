@@ -162,6 +162,9 @@ init 999 python in _zz_dichtat:
                     known[text] = found
                     state["fresh"] = True
 
+    INLINE = frozenset("b i u s color size font a k alpha outlinecolor".split())
+    TAGS = re.compile(u"\\{([^{}]*)\\}")
+
     def lookup(text):
         body = text.strip()
         if len(body) > 2000 or not LETTERS.search(body) or VIETNAMESE.search(body):
@@ -194,21 +197,59 @@ init 999 python in _zz_dichtat:
 
         static = isinstance(Text.__dict__.get("apply_custom_tags"), staticmethod)
 
-        def apply_custom_tags(*args):
+        def name(tag):
+            return tag.lstrip("/").split("=", 1)[0]
+
+        def in_sentence(kind, value):
+            if kind == TEXT:
+                return "{" not in value and "}" not in value
+            return kind == TAG and name(value) in INLINE
+
+        def shown(tokens):
+            if FONT is None:
+                return tokens
+            return [(TAG, u"font=" + FACE)] + tokens + [(TAG, u"/font")]
+
+        def whole(run):
+            # Ca cau con the {b}, {color} gui mot lan de dich dung trat tu tu.
+            if not any(kind == TEXT and LETTERS.search(value) for kind, value in run):
+                return run
+            source = u"".join(v if k == TEXT else u"{" + v + u"}" for k, v in run)
+            found = lookup(source)
+            if found is None:
+                return run
+            parts = TAGS.split(found)
+            if sorted(parts[1::2]) != sorted(v for k, v in run if k == TAG):
+                return run  # the bi mat hay lac: giu chu goc
+            out = [(TAG if i % 2 else TEXT, p) for i, p in enumerate(parts) if p]
+            return shown(out)
+
+        def translated(tokens):
             out = []
-            for kind, value in old_tags(*args):
-                found = lookup(value) if kind == TEXT else None
-                if found is None:
+            run = []
+            for kind, value in tokens + [(None, None)]:
+                if kind is not None and in_sentence(kind, value):
+                    run.append((kind, value))
+                    continue
+                if run:
+                    out += whole(run)
+                    run = []
+                if kind is not None:
                     out.append((kind, value))
-                elif FONT is None:
-                    out.append((TEXT, found))
-                else:
-                    out += [(TAG, u"font=" + FACE), (TEXT, found), (TAG, u"/font")]
             return out
+
+        def apply_custom_tags(*args):
+            tokens = list(old_tags(*args))
+            try:
+                return translated(tokens)
+            except Exception as e:  # loi cua mod khong duoc lam game dung
+                renpy.exports.write_log("Dich Tat: %r" % e)
+                return tokens
 
         def update(self):
             # update() noi them dau cho bam vao self.text: giu ban goc de dung lai khong bi lap.
-            saved = None if self.tokenized else list(self.text)
+            # Ren'Py 7 khong co thuoc tinh tokenized.
+            saved = None if getattr(self, "tokenized", False) else list(self.text)
             self._zz_gen = state["gen"]
             old_update(self)
             if saved is not None:
@@ -216,7 +257,8 @@ init 999 python in _zz_dichtat:
 
         def per_interact(self):
             old_interact(self)
-            if getattr(self, "_zz_gen", state["gen"]) != state["gen"] and not self.tokenized:
+            old = getattr(self, "_zz_gen", state["gen"]) != state["gen"]
+            if old and not getattr(self, "tokenized", False):
                 self.dirty = True
                 self.kill_layout()
                 renpy.display.render.redraw(self, 0)
