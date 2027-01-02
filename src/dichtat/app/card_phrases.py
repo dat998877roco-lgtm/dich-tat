@@ -1,0 +1,285 @@
+"""Hiệu ứng lá bài dịch bằng model nhanh (không cần GPU) mà vẫn đúng trật tự và thuật ngữ.
+
+Model nhanh đảo sai cụm danh từ ("1 face-up "Gusto" monster" thành "1 ngửa "Gusto" quái thú").
+Cả cụm được che bằng một mã, model chỉ dịch phần câu còn lại, rồi thay mã bằng cụm tiếng Việt
+ghép theo luật. Model làm rơi mã thì dịch lại chỉ che tên trong ngoặc kép.
+
+Dùng cùng card_rules: translate_card(text, lambda chunk: translate_phrases(chunk, fast)).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+
+_NAME = r'(?:"[^"\n]+"|“[^”\n]+”)'
+_RACE = (
+    "Aqua|Beast-Warrior|Beast|Creator God|Cyberse|Dinosaur|Divine-Beast|Dragon|Fairy|Fiend|Fish|"
+    "Illusion|Insect|Machine|Plant|Psychic|Pyro|Reptile|Rock|Sea Serpent|Spellcaster|Thunder|"
+    "Warrior|Winged Beast|Wyrm|Zombie"
+)
+_KIND = (
+    "non-Tuner|Tuner|Normal|Effect|Fusion|Synchro|Xyz|Link|Ritual|Pendulum|Gemini|Flip|Toon|Union|"
+    "Spirit|Continuous|Field|Equip|Quick-Play|Counter"
+)
+_ATTR = "LIGHT|DARK|EARTH|WATER|FIRE|WIND|DIVINE"
+_HEADS = (
+    ("Spell & Trap Cards?|Spell and Trap Cards?|Spells?/Traps?(?: Cards?)?", "Phép/Bẫy"),
+    ("Spells? and Traps?", "Phép và Bẫy"),
+    ("Spell Cards?", "Bài Phép"),
+    ("Trap Cards?", "Bài Bẫy"),
+    ("Spells?", "Phép"),
+    ("Traps?", "Bẫy"),
+    ("monsters?(?: cards?)?", "quái thú"),
+    ("Monsters?(?: Cards?)?", "quái thú"),
+    ("Tokens?", "Token"),
+    ("cards?", "lá bài"),
+)
+_HEAD = "|".join(p for p, _ in _HEADS)
+_TAILS = (
+    ("your opponent controls", "đối thủ điều khiển"),
+    ("you control", "bạn điều khiển"),
+    ("they control", "họ điều khiển"),
+    ("in your opponent's (?:GY|Graveyard)", "trong Mộ đối thủ"),
+    ("in your (?:GY|Graveyard)", "trong Mộ của bạn"),
+    ("in either (?:GY|Graveyard)", "trong Mộ của một trong hai bên"),
+    ("in the (?:GY|Graveyard)", "trong Mộ"),
+    ("from your (?:GY|Graveyard)", "từ Mộ của bạn"),
+    ("in your hand", "trên tay bạn"),
+    ("from your hand or Deck", "từ tay hoặc Deck của bạn"),
+    ("from your hand", "từ tay bạn"),
+    ("from your Deck", "từ Deck của bạn"),
+    ("in your Deck", "trong Deck của bạn"),
+    ("from your Extra Deck", "từ Extra Deck của bạn"),
+    ("on the field", "trên sân"),
+    ("on your side of the field", "bên sân của bạn"),
+)
+_QTY = (
+    r"up to \d+|\d+ or more|\d+|[Aa]ll(?: of)?(?: the)?|[Aa]n?\b|[Tt]hat|[Tt]his|[Tt]hose|"
+    r"[Tt]hese|[Ee]ach|[Aa]nother|[Tt]he"
+)
+_STATE = "face-up|face-down|banished|destroyed|equipped|other"
+
+_BOUNDED = r"\d+(?: or (?:lower|higher))?"
+_ONE_MOD = "|".join(
+    (
+        _STATE,
+        f"Level {_BOUNDED}",
+        f"Rank {_BOUNDED}",
+        _ATTR,
+        f"(?:{_RACE})(?:-Type)?",
+        _KIND,
+        "Attack Position|Defense Position",
+        rf"{_NAME}(?: and| or)?",  # '"A" and "B" monsters'
+    )
+)
+_PHRASE = re.compile(
+    rf"(?<![\w-])(?:(?P<qty>{_QTY}) )?"
+    rf"(?P<mods>(?:(?:{_ONE_MOD}),? )*)"
+    rf"(?P<head>(?:{_HEAD})(?:\(s\))?(?![\w-])|{_NAME})"
+    rf"(?: (?P<tail>{'|'.join(p for p, _ in _TAILS)})(?![\w-]))?"
+)
+_MOD = re.compile(
+    rf"(?P<state>{_STATE})|Level (?P<level>\d+)(?P<lv> or (?:lower|higher))?|"
+    rf"Rank (?P<rank>\d+)(?P<rk> or (?:lower|higher))?|(?P<attr>{_ATTR})|"
+    rf"(?P<race>{_RACE})(?:-Type)?|(?P<kind>{_KIND})|(?P<pos>Attack Position|Defense Position)|"
+    rf"(?P<name>{_NAME})(?P<join> and| or)?"
+)
+_STATES = {
+    "face-up": "ngửa",
+    "face-down": "úp",
+    "banished": "bị loại",
+    "destroyed": "bị phá huỷ",
+    "equipped": "được trang bị",
+    "other": "khác",
+}
+_BOUND = {" or lower": " trở xuống", " or higher": " trở lên", None: ""}
+# Cụm cố định model dịch sai ("cầu thủ", "lĩnh vực", "Vùng con lắc"): che như cụm danh từ.
+_FIXED = (
+    *(
+        (rf"(?:is |was |are )?{en} Summoned", f"được Triệu hồi {vi}")
+        for en, vi in (
+            ("Normal or Special", "thường hoặc đặc biệt"),
+            ("Normal", "thường"),
+            ("Special", "đặc biệt"),
+            ("Fusion", "Fusion"),
+            ("Synchro", "Synchro"),
+            ("Xyz", "Xyz"),
+            ("Link", "Link"),
+            ("Ritual", "Ritual"),
+            ("Tribute", "hiến tế"),
+            ("Flip", "lật"),
+            ("Pendulum", "Pendulum"),
+        )
+    ),
+    (r"Normal or Special Summons?", "Triệu hồi thường hoặc đặc biệt"),
+    ("[Bb]oth players", "cả hai người chơi"),
+    ("[Ee]ach player", "mỗi người chơi"),
+    ("Field Zone", "Ô Môi Trường"),
+    ("Pendulum Zones?", "Ô Pendulum"),
+    ("(?:Main )?Monster Zones?", "Ô Quái Thú"),
+    ("Spell & Trap Zones?", "Ô Phép & Bẫy"),
+    ("Extra Monster Zones?", "Ô Quái Thú Extra"),
+    ("the field", "sân"),
+    ("your (?:GY|Graveyard)", "Mộ của bạn"),
+    ("the (?:GY|Graveyard)", "Mộ"),
+    ("your Extra Deck", "Extra Deck của bạn"),
+    ("your Deck", "Deck của bạn"),
+    ("your hand", "tay bạn"),
+)
+_FIXED_RE = re.compile(r"(?<![\w-])(?:" + "|".join(f"({p})" for p, _ in _FIXED) + r")(?![\w-])")
+# Xuống dòng, ●, thẻ định dạng và ranh giới câu: giữ nguyên, dịch từng mẩu ở giữa.
+_BREAK = re.compile(r"(\s*\r?\n\s*|\s*●\s*|</?[a-zA-Z#][^<>]*>|(?<=[.;:])[ \t]+(?=[A-Z(\"“]))")
+_CODE = re.compile(r"X(\d+)Z", re.IGNORECASE)
+# (có trong câu gốc, model viết, cách viết đúng)
+_WORDING = (
+    (r"\bdraws?\b", "vẽ", "rút"),
+    (r"\bbanish", "trục xuất", "loại khỏi trận"),
+    (r"\bnegat", "phủ nhận", "vô hiệu"),
+    (r"\bSet\b", "Set|Đặt ra|Thiết lập|thiết lập", "úp"),
+    (r"\bTribut", "Tribut(?:e|ed|ing)?|cống nạp|cống hiến", "hiến tế"),
+    (r"\bLevel", "Level", "Cấp"),
+    (r"\bcontrol", "kiểm soát", "điều khiển"),
+    (r"\bopponent", "đối phương", "đối thủ"),
+    (r"\bdestr", "tiêu diệt|phá hủy", "phá huỷ"),
+    (r"\bfield\b", "lĩnh vực(?: này)?|sân trường|chiến trường", "sân"),
+    (r"\bfield\b", "(?<=rời khỏi )trường|(?<=trên )trường(?! hợp)", "sân"),
+    (r"\bplayers?\b", "cầu thủ", "người chơi"),
+    (r"\byou", "cậu", "bạn"),
+    (r"\bSpecial Summon", "Triệu hồi Đặc biệt|triệu hồi đặc biệt", "Triệu hồi đặc biệt"),
+)
+
+
+def _name_phrase(m: re.Match[str]) -> str | None:
+    """Cụm tiếng Việt của một cụm danh từ lá bài. None: để model tự dịch."""
+    qty, mods, head, tail = m["qty"], m["mods"], m["head"], m["tail"]
+    if not (qty or mods or tail or head[0] in '"“'):
+        return None
+    state, detail, kinds, names = [], [], [], []
+    for x in _MOD.finditer(mods):
+        if x["state"]:
+            state.append(_STATES[x["state"]])
+        elif x["level"]:
+            detail.append(f"Cấp {x['level']}{_BOUND[x['lv']]}")
+        elif x["rank"]:
+            detail.append(f"Rank {x['rank']}{_BOUND[x['rk']]}")
+        elif x["attr"]:
+            detail.insert(0, f"hệ {x['attr']}")
+        elif x["race"] or x["kind"]:
+            kinds.append(x["race"] or x["kind"])
+        elif x["pos"]:
+            state.append("ở thế công" if x["pos"].startswith("Attack") else "ở thế thủ")
+        else:
+            names.append(x["name"] + {" and": " và", " or": " hoặc", None: ""}[x["join"]])
+    if head[0] in '"“':
+        noun = ""
+        names.append(head)
+    else:
+        word = head.removesuffix("(s)")
+        noun = next(vi for p, vi in _HEADS if re.fullmatch(p, word))
+    count, after = "", ""
+    if qty:
+        low = qty.lower()
+        if low[0].isdigit():
+            count = qty
+        elif low.startswith("up to"):
+            count = "tối đa " + qty.split()[-1]
+        elif low.startswith("all"):
+            count = "tất cả"
+        elif low in ("a", "an"):
+            count = "1"
+        elif low == "each":
+            count = "mỗi"
+        elif low == "another":
+            count, after = "1", "khác"
+        elif low == "this":
+            after = "này"
+        elif low in ("that", "those"):
+            after = "đó"
+        elif low == "these":
+            after = "này"
+    if "or more" in (qty or ""):
+        count = f"{qty.split()[0]} trở lên"
+    rest = " ".join(x for x in (noun, *kinds, *names, *detail, *state) if x)
+    end = next((vi for p, vi in _TAILS if tail and re.fullmatch(p, tail)), "")
+    out = " ".join(x for x in (count, rest, after, end) if x)
+    return out[:1].upper() + out[1:] if m[0][0].isupper() and noun else out
+
+
+def _mask(text: str) -> tuple[str, list[str]]:
+    found: list[str] = []
+
+    def code(value: str) -> str:
+        found.append(value)
+        return f"X{len(found)}Z"
+
+    def phrase(m: re.Match[str]) -> str:
+        vi = _name_phrase(m)
+        return m[0] if vi is None else code(vi)
+
+    text = _PHRASE.sub(phrase, text)
+    text = _FIXED_RE.sub(lambda m: code(_FIXED[m.lastindex - 1][1]), text)
+    return text, found
+
+
+def _restore(out: str, found: list[str]) -> str | None:
+    """Thay mã bằng cụm. Mã mất, lặp hay lạ thì None."""
+    seen = sorted(int(n) for n in _CODE.findall(out))
+    if seen != list(range(1, len(found) + 1)):
+        return None
+    return _CODE.sub(lambda m: found[int(m[1]) - 1], out)
+
+
+def _wording(source: str, vi: str) -> str:
+    for word, said, right in _WORDING:
+        if re.search(word, source, 0 if word == r"\bSet\b" else re.I):
+
+            def keep_case(m: re.Match[str], right: str = right) -> str:
+                return right[:1].upper() + right[1:] if m[0][:1].isupper() else right
+
+            flags = 0 if word == r"\bSet\b" else re.I
+            vi = re.sub(rf"(?<![\w])(?:{said})(?![\w])", keep_case, vi, flags=flags)
+    return vi
+
+
+def _sentence(source: str, translate: Callable[[str], str]) -> str:
+    masked, found = _mask(source)
+    if found:
+        if not _CODE.sub("", masked).strip(" .,;:()+-"):  # cả câu là cụm: khỏi gọi model
+            done = _restore(masked, found)
+        else:
+            done = _restore(_wording(source, translate(masked)), found)
+        if done is not None:
+            return done[:1].upper() + done[1:]
+    # Model làm rơi mã (hoặc không có cụm nào): chỉ che tên trong ngoặc kép, vẫn không được thì
+    # dịch nguyên văn.
+    names: list[str] = []
+
+    def hide(m: re.Match[str]) -> str:
+        names.append(m[0])
+        return f"X{len(names)}Z"
+
+    plain = re.sub(_NAME, hide, source)
+    done = _restore(_wording(source, translate(plain)), names) if names else None
+    return done if done is not None else _wording(source, translate(source))
+
+
+def translate_phrases(text: str, translate: Callable[[str], str]) -> str:
+    """Bản dịch hiệu ứng. Giữ xuống dòng, ● và thẻ; `translate` trả rỗng ở đâu thì cả kết quả
+    rỗng."""
+    hidden = re.sub(_NAME, lambda m: "x" * len(m[0]), text)  # "Dr. X": chấm trong tên
+    out: list[str] = []
+    start = 0
+    spans = [(m.start(), m.end()) for m in _BREAK.finditer(hidden)]
+    for begin, end in [*spans, (len(text), len(text))]:
+        piece = text[start:begin]
+        if re.search(r"[^\W\d_]", piece):
+            done = _sentence(piece, translate)
+            if not done:
+                return ""
+            out.append(done)
+        else:
+            out.append(piece)
+        out.append(text[begin:end])
+        start = end
+    return "".join(out)
