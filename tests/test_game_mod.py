@@ -5,6 +5,7 @@ from __future__ import annotations
 import configparser
 import hashlib
 import re
+import socket
 import time
 import zipfile
 
@@ -186,3 +187,21 @@ def test_tray_asks_first_and_follows_the_result(qapp, game, packages, monkeypatc
         assert "Cài" in tray.mod_action.text() and not (game / "BepInEx").exists()
     finally:
         c.stop()
+
+
+def test_busy_port_is_reported_after_install(qapp, game, packages):
+    from tests.test_settings_dialog import _controller
+
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        c = _controller(qapp, [])
+        c.settings.xunity_port = taken.getsockname()[1]
+        notes = []
+        c.mod_changed.connect(lambda _on, note: notes.append(note))
+        try:
+            game_mod.install(game, packages, c.settings.xunity_port)
+            c._on_mod_done("Đã cài mod", "")
+            assert "đang bận" in notes[0] and not c.xunity_mode
+        finally:
+            c.stop()

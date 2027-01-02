@@ -1411,6 +1411,8 @@ class SnipController(QObject):
         if done:
             self.set_xunity(installed)  # mod cần cổng dịch; gỡ rồi thì cổng thừa
             self._xunity_ctx = self._mod_context()  # cổng có thể đã bật từ trước
+            if installed and not self.xunity_mode:
+                done += f". Cổng {self.settings.xunity_port} đang bận nên chưa dịch được"
         self.status.emit(error or done)
         self.mod_changed.emit(installed, error or done)
 
