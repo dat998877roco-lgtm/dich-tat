@@ -6,7 +6,8 @@ manga thật): 400 ô thoại đúng cả ô 95,5%, cách đọc RapidOCR của 
 92,5% so với 8,3%. Chữ nhỏ còn khoảng 15 điểm ảnh vẫn đúng 93,0%. Bản small (44 MB) nhanh gấp ba
 (20 thay vì 60 ms mỗi ô, 2 luồng) nhưng kém hơn: 92,8% và 78,3%, chữ vẽ tay 81,6% so với 92,0%.
 
-- Model: muscgab/manga-ocr-charspot, thư mục base, giấy phép Apache-2.0, 177 MB. Tác giả ghi rõ nhãn
+- Model: muscgab/manga-ocr-charspot-base, giấy phép Apache-2.0, 177 MB. Kho cũ manga-ocr-charspot
+  đã đóng (02/01/2027), tệp ở kho này trùng mã SHA256. Tác giả ghi rõ nhãn
   chữ dùng để học lấy từ bộ animetext-ocr (CC BY-NC-SA 4.0); trọng số thì phát hành Apache-2.0.
 - Tiền xử lý, lọc khung trùng và nối thứ tự đọc viết lại theo manga_ocr_charspot/core.py và
   backends/onnx.py của cùng kho (Apache-2.0).
@@ -36,8 +37,8 @@ log = logging.getLogger(__name__)
 
 MODEL_NAME = "manga-ocr-charspot-base"
 BASE_URL = (
-    "https://huggingface.co/muscgab/manga-ocr-charspot/resolve/"
-    "2727722459d7878ea17440ca8e47612179ba47cc/base/"
+    "https://huggingface.co/muscgab/manga-ocr-charspot-base/resolve/"
+    "4eb50896a9ccef231b57706bd703dbb6db3164cb/"
 )
 # Mã SHA256 trùng với tệp SHA256SUMS của kho. Khác là tệp hỏng hoặc bị thay: xoá, không chạy.
 FILES = {
