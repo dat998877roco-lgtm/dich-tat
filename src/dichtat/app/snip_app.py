@@ -1384,7 +1384,13 @@ class SnipController(QObject):
             game = game_mod.find_game(game_mod.steam_dir())
             if game is None:
                 raise game_mod.ModError("Không tìm thấy Master Duel trong Steam")
-            game_mod.install(game, game_mod.fetch_packages(data_dir() / "mods"), port)
+            packages = game_mod.fetch_packages(data_dir() / "mods")
+            try:
+                [cards] = game_mod.fetch_packages(data_dir() / "mods", [game_mod.CARD_LIST])
+            except game_mod.ModError as e:  # thiếu danh sách thì tên bài bị dịch, mod vẫn chạy
+                log.warning("Không có danh sách tên bài: %s", e)
+                cards = None
+            game_mod.install(game, packages, port, cards)
             return "Đã cài mod. Mở Master Duel để dùng, lần đầu game mở lâu hơn"
 
         self._run_mod("Đang tải và cài mod cho Master Duel...", work)

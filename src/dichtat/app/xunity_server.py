@@ -18,6 +18,7 @@ from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from dichtat.app.card_names import translate_keeping_names
 from dichtat.app.mod_text import is_effect, quoted_names, translate_pieces
 from dichtat.core.models import ContentKind, Segment, TranslationContext
 from dichtat.core.service import TranslationService
@@ -76,13 +77,18 @@ class XUnityServer:
 
     def translate(self, text: str) -> str:
         ctx = self._context()
+        ctx = replace(ctx, glossary={**quoted_names(text), **ctx.glossary})
         if not is_effect(text) and (fast := self._translate_fast(text, ctx)):
             return fast
         if self._service is None:
             self._service = self._make_service()
-        ctx = replace(ctx, glossary={**quoted_names(text), **ctx.glossary})
-        found = self._service.translate([Segment(0, 1, text, ContentKind.DIALOGUE)], ctx)
-        return found[0].text if found else ""
+        service = self._service
+
+        def main(line: str) -> str:
+            found = service.translate([Segment(0, 1, line, ContentKind.DIALOGUE)], ctx)
+            return found[0].text if found else ""
+
+        return translate_keeping_names(text, main)
 
     def _translate_fast(self, text: str, ctx: TranslationContext) -> str:
         """Rỗng khi không có model nhanh hoặc nó không dịch được: dùng bộ dịch chính."""

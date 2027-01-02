@@ -52,7 +52,7 @@ def _tree(folder):
 
 
 def test_shipped_packages_are_pinned():
-    for pack in game_mod.PACKAGES:
+    for pack in (*game_mod.PACKAGES, game_mod.CARD_LIST):
         assert re.fullmatch(r"[0-9a-f]{64}", pack.sha256), pack.name
         assert pack.url.startswith("https://")
 
@@ -77,6 +77,8 @@ def test_install_then_uninstall_leaves_the_game_as_it_was(game, packages):
     assert ini["Service"]["Endpoint"] == "CustomTranslate"
     assert ini["Custom"]["EnableShortDelay"] == "True"
     assert ini["Custom"]["Url"] == "http://127.0.0.1:17860/translate"
+    ready = (game / "BepInEx/Translation/vi/Text/dich-tat.txt").read_text("utf-8").splitlines()
+    assert "CLOSE=ĐÓNG" in ready and "Close=Đóng" in ready
     with pytest.raises(ModError):
         game_mod.install(game, packages, 17860)
     # game chạy rồi, BepInEx sinh thêm tệp
@@ -155,7 +157,9 @@ def test_tray_asks_first_and_follows_the_result(qapp, game, packages, monkeypatc
     from tests.test_settings_dialog import _controller
 
     monkeypatch.setattr(game_mod, "find_game", lambda _steam: game)
-    monkeypatch.setattr(game_mod, "fetch_packages", lambda _folder: packages)
+    monkeypatch.setattr(
+        game_mod, "fetch_packages", lambda _folder, packs=None: [None] if packs else packages
+    )
     c = _controller(qapp, [])
     c.settings.xunity_port = 0
     tray = TrayIcon(c, lambda: None, lambda: None, lambda: None)

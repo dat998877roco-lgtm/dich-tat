@@ -19,8 +19,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from dichtat.app.card_names import load_names, xunity_preload
 from dichtat.config import data_dir
 from dichtat.context.profiles import GameProfile
+from dichtat.context.ui_words import UI_WORDS
 
 log = logging.getLogger("dichtat.mod")
 
@@ -120,6 +122,15 @@ PACKAGES = (
         764_228,
         "0f3419c7c68bb0aa664bb594efeae15ad7c557e912f9d079f59d184282e7af6d",
     ),
+)
+
+# Danh sách tên lá bài tiếng Anh. Tên thuộc Konami nên chỉ tải về máy, không kèm trong mã nguồn.
+CARD_LIST = Package(
+    "cards-6565fca.cdb",
+    "https://raw.githubusercontent.com/ProjectIgnis/BabelCDB/"
+    "6565fca41653bded45e51f24ac900719e17d0d21/cards.cdb",
+    8_073_216,
+    "a3c625adb269f67411393b44fcf74151bdfa35d78ef23b8b01fc3e4d41fffe99",
 )
 
 
@@ -261,7 +272,18 @@ def config_text(port: int) -> str:
     )
 
 
-def install(game: Path, packages: list[Path], port: int) -> None:
+def ready_lines(cards: Path | None) -> str:
+    """Tệp dịch sẵn: nút hay gặp và tên bài (giữ tiếng Anh) hiện ngay, không chờ cổng dịch."""
+    names = load_names(cards) if cards else frozenset()
+    words = {}
+    for en, vi in UI_WORDS.items():
+        if en.isascii():  # bảng còn có chữ Nhật, Hàn, Trung
+            vi = vi[:1].upper() + vi[1:]
+            words.update({en.capitalize(): vi, en.title(): vi, en.upper(): vi.upper()})
+    return xunity_preload([*names, *(n.upper() for n in names)], words)
+
+
+def install(game: Path, packages: list[Path], port: int, cards: Path | None = None) -> None:
     if is_installed():
         raise ModError("Mod đã được cài rồi")
     _check_closed(game)
@@ -281,6 +303,9 @@ def install(game: Path, packages: list[Path], port: int) -> None:
         config = game / "BepInEx" / "config" / "AutoTranslatorConfig.ini"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text(config_text(port), encoding="utf-8")
+        ready = game / "BepInEx" / "Translation" / "vi" / "Text" / "dich-tat.txt"
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.write_text(ready_lines(cards), encoding="utf-8")
     except (OSError, zipfile.BadZipFile) as e:
         log.warning("Cài mod dở dang, đang gỡ: %s", e)
         uninstall()

@@ -67,7 +67,7 @@ def test_fast_model_for_interface_main_model_for_effects():
     server = _server(main, fast)
     assert server.translate("New pack") == "fast:New pack"
     assert server.translate(EFFECT) == f"main:{EFFECT}"
-    assert fast.asked == ["New pack"] and main.asked == [EFFECT]
+    assert fast.asked == ["New pack"] and main.asked == [EFFECT.replace("Dark Magician", "ZX1")]
     assert quoted_names(EFFECT) == {"Dark Magician": "Dark Magician"}
     assert main.ctx.glossary == {"Dark Magician": "Dark Magician", "GY": "Mộ"}
 

@@ -139,7 +139,8 @@ class TrayIcon(QObject):
             ):
                 self._controller.remove_mod()
         elif self._confirm(
-            "Tải BepInEx (34 MB) và XUnity (0,8 MB) rồi thêm vào thư mục Master Duel?\n\n"
+            "Tải BepInEx (34 MB), XUnity (0,8 MB), tên bài (8 MB) rồi thêm vào thư mục "
+            "Master Duel?\n\n"
             "Konami cấm mod. Tài khoản có thể bị khoá và mất đồ đã mua."
         ):
             self._controller.install_mod()
