@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from dichtat.app.md_screen import same_terms, screen_dates, screen_line, translate_prompt
+from dichtat.app.md_screen import (
+    safe_letters,
+    same_terms,
+    screen_dates,
+    screen_line,
+    translate_prompt,
+)
 
 
 @pytest.mark.parametrize(
@@ -102,3 +108,10 @@ def test_guaranteed_urs_inside_a_longer_line():
     en = 'Happy New Year! "Mikanko" Bundle (2+1 URs guaranteed)'
     vi = 'Chúc mừng năm mới! Gói "Mikanko" (2+1 URs đảm bảo)'
     assert same_terms(en, vi) == 'Chúc mừng năm mới! Gói "Mikanko" (Chắc chắn có 2+1 UR)'
+
+
+def test_tone_marks_are_placed_one_way():
+    vi = "Tuỳ ý hoá giải, Xoá, HUỶ, Huỷ, quý giá, Quỷ, khuỷu, thoại, hoàn toàn, khoẻ, thuý, kỷ niệm"
+    assert safe_letters(vi) == (
+        "Tùy ý hóa giải, Xóa, HỦY, Hủy, quý giá, Quỉ, khuỉu, thoại, hoàn toàn, khỏe, thúy, kỉ niệm"
+    )

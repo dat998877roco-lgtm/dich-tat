@@ -379,7 +379,7 @@ def config_text(port: int, key: str = MASTER_DUEL, lang: str = "en") -> str:
 # lỗi liên tục trong game IL2CPP.
 FONT = "Bahnschrift"
 # Đổi khi cách dịch hay phông đổi: câu game đã nhớ bằng bản cũ được hỏi lại.
-WORDING = 12
+WORDING = 13
 # Ngôn ngữ chữ trong game -> mã của XUnity: nó bỏ qua câu không có chữ của tiếng đó.
 _XUNITY_LANGS = {"en": "en", "ja": "ja", "ko": "ko", "zh": "zh-CN", "zh-tw": "zh-TW"}
 GAME_LANGS = tuple(_XUNITY_LANGS)

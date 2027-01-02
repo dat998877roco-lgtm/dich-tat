@@ -327,10 +327,29 @@ _RANK_VI = {
 }
 
 
+# Dấu thanh đặt ở chữ sau ("tuỳ", "hoá") hay chữ trước ("tùy", "hóa") đều gặp trong bản dịch:
+# trong game chỉ dùng kiểu đặt trước. "quý" giữ nguyên vì "qu" là phụ âm.
+_EARLY_TONE = {
+    late: early
+    for lates, earlys in (
+        ("oà oá oả oã oạ", "òa óa ỏa õa ọa"),
+        ("oè oé oẻ oẽ oẹ", "òe óe ỏe õe ọe"),
+        ("uỳ uý uỷ uỹ uỵ", "ùy úy ủy ũy ụy"),
+    )
+    for late, early in zip(lates.split(), earlys.split(), strict=True)
+}
+_LATE_TONE = re.compile(rf"(?<!q)(?:{'|'.join(_EARLY_TONE)})\b", re.I)
+
+
+def _early_tone(m: re.Match[str]) -> str:
+    early = _EARLY_TONE[m[0].lower()]
+    return "".join(e.upper() if c.isupper() else e for c, e in zip(m[0], early, strict=True))
+
+
 def safe_letters(vi: str) -> str:
     """Bahnschrift thiếu đúng một chữ tiếng Việt là "ỷ" thường, trong game hiện thành ô vuông. Viết
     theo kiểu khác cũng đúng chính tả: phá hủy, quỉ, kỉ niệm, tỉ lệ."""
-    return vi.replace("quỷ", "quỉ").replace("Quỷ", "Quỉ").replace("uỷ", "ủy").replace("ỷ", "ỉ")
+    return _LATE_TONE.sub(_early_tone, vi).replace("ỷ", "ỉ")
 
 
 def same_terms(source: str, vi: str) -> str:
