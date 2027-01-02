@@ -45,6 +45,7 @@ _TAILS = (
     ("this monster points to", "mà quái thú này chỉ tới"),
     ("that target points to", "mà mục tiêu đó chỉ tới"),
     ("it points to", "mà nó chỉ tới"),
+    ("your opponent currently controls", "đối thủ hiện điều khiển"),
     ("your opponent controls", "đối thủ điều khiển"),
     ("you control", "bạn điều khiển"),
     ("of your opponent's", "của đối thủ"),
@@ -107,7 +108,7 @@ _ONE_MOD = "|".join(
         _KIND,
         r"Link-\d+(?: or (?:lower|higher))?",
         "Attack Position|Defense Position",
-        rf"{_NAME}(?: and| or)?",  # '"A" and "B" monsters'
+        rf"{_NAME}(?: and/or| and| or)?",  # '"A" and "B" monsters'
     )
 )
 _ZONE_TAIL = re.compile(
@@ -249,7 +250,7 @@ _MOD = re.compile(
     rf"Rank (?P<rank>\d+)(?P<rk> or (?:lower|higher))?|(?P<attr>{_ATTR})|"
     rf"(?P<race>{_RACE})(?:-Type)?|(?P<link>Link-\d+)(?P<lk> or (?:lower|higher))?|"
     rf"(?P<kind>{_KIND})|(?P<pos>Attack Position|Defense Position)|"
-    rf"(?P<name>{_NAME})(?P<join> and| or)?"
+    rf"(?P<name>{_NAME})(?P<join> and/or| and| or)?"
 )
 _STATES = {
     "face-up": "ngửa",
@@ -312,6 +313,8 @@ _FIXED = (
     ("to your field", "lên sân của bạn"),
     ("to your opponent's field", "lên sân của đối thủ"),
     ("[Yy]ou cannot conduct your Battle Phase", "bạn không thể tiến hành Battle Phase"),
+    ("(?:is |are )?co-linked", "Link hai chiều"),
+    ("other cards' effects", "hiệu ứng của lá bài khác"),
     ("during damage calculation only", "chỉ trong lúc tính sát thương"),
     ("during damage calculation", "trong lúc tính sát thương"),
     ("(?:during )?the turn you activate this effect", "trong lượt bạn kích hoạt hiệu ứng này"),
@@ -415,7 +418,11 @@ _WORDING = (
     (r"\bLink Material", "nguyên liệu liên kết", "nguyên liệu Link"),
     (r"\bhalved", "(?:trở nên |đã )?giảm một nửa", "giảm một nửa"),
     (r"\bhand\b", "toàn bộ bàn tay(?: của (?:họ|bạn))?", "toàn bộ bài trên tay"),
-    (r"\bup to (?:the|a) .*number", "lên đến số(?: lượng)?|tối đa số(?: lượng)?", "tối đa bằng số"),
+    (
+        r"\bup to (?:the|a) .*number",
+        "(?:lên|cho) đến số(?: lượng)?|tối đa số(?: lượng)?",
+        "tối đa bằng số",
+    ),
     (r"\bhand\b", "bàn tay", "tay"),
     (r"\bcounters?\b", "quầy|bộ đếm", "Counter"),
     (r"\bdraw", "rút ra", "rút"),
@@ -425,7 +432,7 @@ _WORDING = (
     (r"\bgains? .{0,20}(?:ATK|DEF|LP)", "đạt được|nhận được|kiếm được", "tăng"),
     (r"\bChain", "chuỗi|dây chuyền", "Chain"),
     (r"\bdestr", "tiêu diệt|phá hủy", "phá huỷ"),
-    (r"\bfield\b", "lĩnh vực(?: này)?|sân trường|chiến trường", "sân"),
+    (r"\bfield\b", "lĩnh vực(?: này)?|cánh đồng|sân trường|chiến trường", "sân"),
     (r"\bfield\b", "(?<=rời khỏi )trường|(?<=trên )trường(?! hợp)", "sân"),
     (r"\bplayers?\b", "cầu thủ", "người chơi"),
     (r"\byou", "cậu|anh(?! (?:ta|ấy|hùng|em))", "bạn"),
@@ -453,10 +460,16 @@ def _name_phrase(m: re.Match[str]) -> str | None:
         state.append("úp")
     found = list(_MOD.finditer(mods))
     for x, after in zip_longest(found, found[1:]):
-        gap = mods[x.end() : after.start()] if after else " "
+        gap = mods[x.end() : after.start() if after else len(mods)]
         join = {"or": " hoặc", "and": " và", "and/or": " và/hoặc"}.get(
             gap.strip(" ,"), "," if "," in gap else ""
         )
+        if join and after and {bool(x["attr"]), bool(after["attr"])} == {True, False}:
+            if not (x["race"] or after["race"]) or len(found) != 2:
+                return None
+            one, two = (f"hệ {y['attr']}" if y["attr"] else y["race"] for y in (x, after))
+            kinds = [f"{one}{join}", two]  # "3 Warrior and/or DARK monsters"
+            break
         if join and not x["name"] and (after is None or _sort(x) != _sort(after)):
             return None  # "Fusion or DARK monster": ghép tách ra thì sai nghĩa
         if x["state"]:
@@ -477,7 +490,10 @@ def _name_phrase(m: re.Match[str]) -> str | None:
         elif x["pos"]:
             state.append(("ở thế công" if x["pos"].startswith("Attack") else "ở thế thủ") + join)
         else:
-            names.append(x["name"] + {" and": " và", " or": " hoặc", None: join}[x["join"]])
+            names.append(
+                x["name"]
+                + {" and": " và", " or": " hoặc", " and/or": " và/hoặc", None: join}[x["join"]]
+            )
     if attrs:
         detail.insert(0, "hệ " + " ".join(attrs))
     if any(x.startswith("Link-") for x in detail) and "Link" in kinds:

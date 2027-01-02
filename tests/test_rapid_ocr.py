@@ -581,3 +581,10 @@ def test_word_spaces_ignore_ink_of_the_line_above():
     tall = [np.asarray(b) - [[0, 8], [0, 8], [0, 0], [0, 0]] for b in boxes]
     chars = list(zip("코모나!", tall, strict=True))
     assert add_word_spaces("코모나!", chars, img) == "코모 나!"
+
+
+def test_korean_sentences_get_a_space_after_the_full_stop():
+    from dichtat.engines.ocr.rapid_ocr import space_after_stop
+
+    assert space_after_stop("알았어.하지만 왜?몰라!") == "알았어. 하지만 왜? 몰라!"
+    assert space_after_stop("3.5배 v1.2 네...") == "3.5배 v1.2 네..."

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import shutil
 import threading
 import urllib.request
@@ -435,6 +436,14 @@ def _own_row(ink: np.ndarray) -> np.ndarray:
     return own
 
 
+_KO_STOP = re.compile(r"(?<=[가-힣][.!?])(?=[가-힣])")
+
+
+def space_after_stop(text: str) -> str:
+    """ "알았어.하지만" -> "알았어. 하지만": khe sau dấu chấm hẹp nên model hay bỏ dấu cách."""
+    return _KO_STOP.sub(" ", text)
+
+
 def add_word_spaces(text: str, chars: list[tuple[str, Any]], gray: np.ndarray) -> str:
     """Thêm dấu cách vào chỗ khe giữa hai chữ rộng như khe giữa hai từ.
 
@@ -696,6 +705,8 @@ class RapidOcr:
             text = clean_cjk_spaces(text).strip()
             if code == "ja":
                 text = fix_look_alikes(text)
+            elif code == "ko":
+                text = space_after_stop(text)
             if not text or float(score) < self._min_score:
                 continue
             if engine in WIDEN_LANGS and text[0] == "一":
