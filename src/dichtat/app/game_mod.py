@@ -46,7 +46,7 @@ PACKAGES = (
         "https://builds.bepinex.dev/projects/bepinex_be/788/"
         "BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.788%2B5b766a3.zip",
         34_336_405,
-        "@BEPINEX_SHA@",
+        "f4cc496bd098a0df4164b81e3737297707f13a47c2478dba2f60eefab784817a",
     ),
     Package(
         "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.1.zip",
@@ -181,7 +181,11 @@ def _top_names(packages: Iterable[Path]) -> list[str]:
 
 
 def config_text(port: int) -> str:
-    """XUnity tự thêm các mục còn lại với giá trị mặc định khi game chạy lần đầu."""
+    """XUnity tự thêm các mục còn lại với giá trị mặc định khi game chạy lần đầu.
+
+    Phải có trước lần chạy đầu: mặc định của XUnity là gửi chữ tới Google. Tác giả xin đừng phát
+    hành mod với MaxCharactersPerTranslation trên 400 (đỡ tải cho dịch vụ công cộng); ở đây chữ chỉ
+    tới cổng trên chính máy này, và mô tả lá bài dài hơn 400 ký tự."""
     return (
         "[Service]\nEndpoint=CustomTranslate\nFallbackEndpoint=\n\n"
         "[General]\nLanguage=vi\nFromLanguage=en\n\n"
