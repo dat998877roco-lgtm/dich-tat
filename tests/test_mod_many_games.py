@@ -6,6 +6,7 @@ import configparser
 import struct
 import threading
 import zipfile
+from urllib.parse import quote
 
 import pytest
 
@@ -147,6 +148,10 @@ def test_port_translates_each_game_in_its_language(tmp_path, packages, fail, has
     try:
         text = "%3Cb%3E%E9%96%8B%E5%A7%8B%3C/b%3E"
         assert _get(s, f"/translate/{game.key}?text={text}") == answer
+        item = quote("龍の剣を手に入れた！")
+        if not fail:
+            assert _get(s, f"/translate/{game.key}?text={item}")[1] == "Nhận được nhanh:龍の剣!"
+            assert fast.langs.pop() == "ja"
         assert asked == ["ja"] and fast.langs == ["ja"]
         assert _get(s, f"/translate/la?text={text}") == (404, "")
         assert _get(s, f"/translate/?text={text}") == (404, "")

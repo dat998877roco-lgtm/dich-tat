@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import replace
 
 from dichtat.app import game_mod
+from dichtat.app.game_lines import system_line
 from dichtat.app.mod_text import translate_pieces
 from dichtat.context.profiles import GameProfile
 from dichtat.core.models import ContentKind, Segment, Translation
@@ -14,6 +16,11 @@ from dichtat.core.service import TranslationService
 from dichtat.engines.translate.base import Translator
 
 log = logging.getLogger("dichtat.xunity")
+
+# Tên vật phẩm còn chữ Nhật, Hàn, Trung: phông đang dùng không có các chữ này, sẽ thành ô vuông.
+_CJK = re.compile(
+    r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af][\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af ]*"
+)
 
 
 class ModGames:
@@ -47,7 +54,15 @@ class ModGames:
                 found: list[Translation] = service.translate(segs, ctx)
                 return {t.region_id: t.text for t in found}
 
-            return translate_pieces(text, pieces, ready=lambda _line: None)
+            def name(m: re.Match[str]) -> str:
+                seg = Segment(0, 1, m[0].strip(), ContentKind.DIALOGUE)
+                return pieces([seg]).get(0) or m[0]
+
+            def ready(line: str) -> str | None:
+                vi = system_line(line, game.lang)
+                return None if vi is None else _CJK.sub(name, vi)
+
+            return translate_pieces(text, pieces, ready=ready)
 
         try:
             if game.lang not in self._fast:
