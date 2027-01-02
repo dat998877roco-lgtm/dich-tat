@@ -13,8 +13,12 @@ Chỉ dùng thư viện chuẩn (urllib), không thêm phụ thuộc.
 
 from __future__ import annotations
 
+import contextlib
+import http.client
+import io
 import json
 import logging
+import socket
 import threading
 import time
 import urllib.error
@@ -41,6 +45,7 @@ from dichtat.engines.translate.phrases import radio_calls
 
 log = logging.getLogger(__name__)
 
+CANCEL_CHECK_S = 0.5
 DEFAULT_URL = "http://127.0.0.1:11434"
 # Đo trên laptop RTX 3050 4 GB (23/12/2026): gemma4:e2b chạy 100% GPU, 0,9-1,7 s mỗi lượt,
 # không sai nghĩa; qwen3.5:4b không vừa card, 2-4 s, dịch sai 1 câu.
@@ -113,10 +118,52 @@ class OllamaTranslator:
         self._timeout = timeout_s
         self._keep_alive = keep_alive
         self.last_ms = 0.0
+        # Hỏi nửa giây một lần khi đang chờ trả lời: True thì cắt kết nối, Ollama ngừng tính ngay.
+        self.cancelled: Callable[[], bool] | None = None
 
     @property
     def model_id(self) -> str:
         return f"ollama:{self._model}"
+
+    def _open(self, req: urllib.request.Request) -> bytes:
+        if self.cancelled is None:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:  # noqa: S310
+                return resp.read()
+        if self.cancelled():
+            raise TranslationError("Đã dừng lượt dịch.")
+        conn = http.client.HTTPConnection(req.host, timeout=self._timeout)
+        done, cut = threading.Event(), threading.Event()
+        try:
+            conn.request("POST", req.selector, req.data, dict(req.header_items()))
+            sock = conn.sock
+
+            def watch() -> None:
+                while not done.wait(CANCEL_CHECK_S):
+                    if self.cancelled():
+                        cut.set()
+                        with contextlib.suppress(OSError):
+                            sock.shutdown(socket.SHUT_RDWR)
+                        return
+
+            threading.Thread(target=watch, daemon=True).start()
+            resp = conn.getresponse()
+            raw = resp.read()
+            if cut.is_set():
+                raise TranslationError("Đã dừng lượt dịch.")
+            if resp.status >= 400:
+                raise urllib.error.HTTPError(
+                    req.full_url, resp.status, resp.reason, resp.headers, io.BytesIO(raw)
+                )
+            return raw
+        except (TimeoutError, urllib.error.HTTPError):
+            raise
+        except (OSError, http.client.HTTPException) as e:
+            if cut.is_set():
+                raise TranslationError("Đã dừng lượt dịch.") from e
+            raise urllib.error.URLError(e) from e
+        finally:
+            done.set()
+            conn.close()
 
     def _post(self, path: str, body: dict) -> dict:
         req = urllib.request.Request(
@@ -126,8 +173,7 @@ class OllamaTranslator:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:  # noqa: S310
-                return json.loads(resp.read().decode("utf-8"))
+            return json.loads(self._open(req).decode("utf-8"))
         except urllib.error.HTTPError as e:
             detail = _error_text(e)
             if e.code == 404 or "not found" in detail.lower():

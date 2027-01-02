@@ -84,7 +84,8 @@ def polish(text: str, model: Callable[[str], str]) -> str:
 
 class CardPolisher:
     """`texts` là thư mục Translation/vi/Text của game (None khi chưa cài mod). `may_run` hỏi lại
-    trước mỗi lá. `make_model`, `unload` chạy trong luồng này."""
+    trước mỗi lá; `gpu_free` hỏi một lần trước khi nạp model, để không chạy cạnh game khác.
+    `make_model`, `unload` chạy trong luồng này."""
 
     def __init__(
         self,
@@ -93,10 +94,11 @@ class CardPolisher:
         may_run: Callable[[], bool],
         make_model: Callable[[], Callable[[str], str]],
         unload: Callable[[], None],
+        gpu_free: Callable[[], bool] = lambda: True,
         tick_s: float = TICK_S,
     ) -> None:
         self._texts, self._game_open, self._may_run = texts, game_open, may_run
-        self._make_model, self._unload = make_model, unload
+        self._make_model, self._unload, self._gpu_free = make_model, unload, gpu_free
         self._tick_s = tick_s
         self._stop = threading.Event()
         self._skip: set[str] = set()
@@ -130,6 +132,9 @@ class CardPolisher:
         self._was_open = is_open
         if is_open or not self._may_run() or not (todo := self._todo(folder)):
             return True
+        self._unload()  # model còn nạp từ trước thì card trông như đang bận
+        if not self._gpu_free():
+            return True
         log.info("Dịch lại %d lá bài đã xem trong game", len(todo))
         model, fails, done = self._make_model(), 0, 0
         try:
@@ -140,6 +145,8 @@ class CardPolisher:
                     vi = polish(text, model)
                     fails = 0
                 except Exception as e:  # noqa: BLE001
+                    if self._game_open() or not self._may_run():
+                        break  # bị cắt giữa chừng
                     fails += 1
                     log.warning("Dịch lại một lá bài lỗi: %s", e)
                     if fails >= MAX_FAILS:

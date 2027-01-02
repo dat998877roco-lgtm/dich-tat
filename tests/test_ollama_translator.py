@@ -468,3 +468,58 @@ def test_the_long_reply_shape_is_still_read(ollama):
     ollama.reply = (200, {"model": "m", "message": message, "done": True}, 0)
     tr = OllamaTranslator(model="m", base_url=ollama.url)
     assert tr.translate([Segment(9, 1, "One.")], CTX) == {9: "Một"}
+
+
+def test_a_running_request_is_cut_when_the_game_opens():
+    import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from dichtat.core.models import Segment, TranslationContext
+    from dichtat.engines.translate.base import TranslationError
+    from dichtat.engines.translate.ollama import OllamaTranslator
+
+    asked = []
+
+    class Slow(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            asked.append(self.path)
+            if b"Boom" in body:
+                self.send_error(500)
+                return
+            if b"Wait" in body:
+                time.sleep(2.5)
+            reply = json.dumps({"translations": [{"id": 0, "text": "Ok"}]})
+            data = json.dumps({"message": {"content": reply}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    import threading
+
+    server = HTTPServer(("127.0.0.1", 0), Slow)
+    server.handle_error = lambda *a: None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        tr = OllamaTranslator(base_url=f"http://127.0.0.1:{server.server_address[1]}")
+        game = []
+        tr.cancelled = lambda: bool(game)
+        ctx = TranslationContext(source_lang="en")
+        assert tr.translate([Segment(0, 1, "Hello there")], ctx) == {0: "Ok"}
+        with pytest.raises(TranslationError, match="500"):
+            tr.translate([Segment(0, 1, "Boom")], ctx)
+        threading.Timer(0.3, game.append, [1]).start()
+        t0 = time.monotonic()
+        with pytest.raises(TranslationError, match="Đã dừng"):
+            tr.translate([Segment(0, 1, "Wait for me")], ctx)
+        assert time.monotonic() - t0 < 1.8
+        count = len(asked)
+        with pytest.raises(TranslationError, match="Đã dừng"):
+            tr.translate([Segment(0, 1, "Hello there")], ctx)
+        assert len(asked) == count  # đang mở game thì không gửi gì
+    finally:
+        server.shutdown()

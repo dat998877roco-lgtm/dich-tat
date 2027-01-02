@@ -23,10 +23,15 @@ class _World:
     """Game mở hay đóng, máy rảnh hay bận, model trả gì."""
 
     def __init__(self, folder):
-        self.open, self.idle, self.unloads, self.asked = False, True, 0, []
+        self.open, self.idle, self.gpu, self.unloads, self.asked = False, True, True, 0, []
         self.reply = lambda s: "vi " + s
         self.polisher = CardPolisher(
-            lambda: folder, lambda: self.open, lambda: self.idle, lambda: self.model, self.unload
+            lambda: folder,
+            lambda: self.open,
+            lambda: self.idle,
+            lambda: self.model,
+            self.unload,
+            lambda: self.gpu,
         )
 
     def model(self, line):
@@ -57,6 +62,9 @@ def test_seen_cards_are_translated_once_after_the_game(folder):
     w.open, w.idle = False, False
     assert w.polisher.step() and not w.asked
     w.idle = True
+    w.gpu = False  # game khác đang dùng card đồ hoạ
+    assert w.polisher.step() and not w.asked
+    w.gpu, w.unloads = True, 0
     assert w.polisher.step() and w.unloads == 2
     [(text, vi)] = _saved(folder)
     assert text == EFFECT and '"Gusto"' in vi and vi.count("\n") == 1 and vi != "nhanh"
@@ -76,7 +84,7 @@ def test_it_stops_when_the_game_opens(folder):
 
     w.reply = reply
     assert w.polisher.step()
-    assert len(_saved(folder)) == 1 and w.unloads == 1
+    assert len(_saved(folder)) == 1 and w.unloads == 2
 
 
 def test_wrong_numbers_keep_the_fast_translation(folder):
@@ -100,3 +108,38 @@ def test_a_dead_model_gives_up_and_writes_nothing(folder):
 def test_bullets_and_type_lines_stay():
     text = "[Dragon/Tuner/Effect]\n● Draw 2 cards, then discard 1 card."
     assert polish(text, lambda s: "Rút 2, bỏ 1.") == "[Dragon/Tuner/Effect]\n● Rút 2, bỏ 1."
+
+
+def test_a_cut_request_is_not_a_failure(folder):
+    w = _World(folder)
+
+    def cut(line):
+        w.idle = False
+        raise RuntimeError("Đã dừng lượt dịch.")
+
+    w.reply = cut
+    assert w.polisher.step() and len(w.asked) == 1 and not _saved(folder)
+
+
+def test_gpu_usage_is_read_from_nvidia_smi(monkeypatch):
+    import subprocess
+
+    from dichtat.platform import gpu
+
+    assert gpu.read_usage("3, 410\n") == (3, 410)
+    assert gpu.read_usage("[N/A], 3\n") is None and gpu.read_usage("") is None
+
+    def answer(out, code=0):
+        monkeypatch.setattr(
+            subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, code, out, "")
+        )
+        return gpu.is_free(0)
+
+    assert answer("3, 410") and not answer("80, 410") and not answer("3, 2900")
+    assert not answer("3, 410", code=9)
+
+    def missing(*a, **kw):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert not gpu.is_free(0)

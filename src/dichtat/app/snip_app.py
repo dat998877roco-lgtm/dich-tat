@@ -1390,16 +1390,17 @@ class SnipController(QObject):
     # ----- mod dịch chữ trong Master Duel -----
     def _make_polisher(self) -> CardPolisher:
         """Dịch lại lá bài đã xem bằng Ollama khi game đóng và máy rảnh."""
-        from dichtat.platform import win32
+        from dichtat.platform import gpu, win32
 
         def may_run() -> bool:
             busy = self._window_on or self._region_on or self._voice_on or self._clip_on
             return not busy and win32.idle_seconds() >= POLISH_IDLE_S and not win32.fullscreen_app()
 
         def make_model() -> Callable[[str], str]:
-            service = TranslationService(
-                self._tr_factory("ollama"), self._db_factory(), batch_size=1
-            )
+            translator = self._tr_factory("ollama")
+            # Người dùng chạm máy hay mở game giữa một lá: cắt ngay, không đợi dịch xong.
+            translator.cancelled = lambda: game_mod.is_open() or not may_run()
+            service = TranslationService(translator, self._db_factory(), batch_size=1)
             ctx = self._mod_context()
 
             def model(line: str) -> str:
@@ -1417,7 +1418,9 @@ class SnipController(QObject):
             except TranslationError as e:
                 log.info("Không trả được bộ nhớ của Ollama: %s", e)
 
-        return CardPolisher(game_mod.text_dir, game_mod.is_open, may_run, make_model, unload)
+        return CardPolisher(
+            game_mod.text_dir, game_mod.is_open, may_run, make_model, unload, gpu.is_free
+        )
 
     def install_mod(self) -> None:
         """Gọi sau khi người dùng đã đồng ý rủi ro về tài khoản (tray hỏi)."""
