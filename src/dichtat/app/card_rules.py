@@ -145,6 +145,9 @@ MD_WORDS = {
     "Room Match": "Đấu theo phòng",
     "Go first": "Đi trước",
     "Go second": "Đi sau",
+    "Rookie and Returner Mutual Follower CP": (
+        "Sự kiện theo dõi nhau cho người mới và người quay lại"
+    ),
     "Continuous": "Duy trì",
     "Quick-Play": "Nhanh",
     "Normal Monster": "Quái Thú Thường",
@@ -175,10 +178,20 @@ _LINES = {en.lower(): vi for en, vi in MD_WORDS.items()}
 _DAYS_LEFT = re.compile(r"(\d+) day\(s\) left", re.IGNORECASE)
 
 
+# Dòng có phần tên thay đổi mà model nhanh đảo sai thứ tự hay để nguyên chữ Anh.
+_PATTERNS = (
+    (re.compile(r'("[^"]+") Structure Deck Giveaway!', re.I), r"Tặng Structure Deck \1!"),
+    (re.compile(r'("[^"]+") Pack Ticket', re.I), r"Vé mở gói \1"),
+)
+
+
 def md_line(text: str) -> str | None:
     """Chữ màn hình có sẵn bản dịch, không kể hoa thường. None khi chưa có."""
     if m := _DAYS_LEFT.fullmatch(text):
         return f"Còn {m[1]} ngày"
+    for pattern, out in _PATTERNS:
+        if m := pattern.fullmatch(text):
+            return m.expand(out)
     vi = _LINES.get(text.lower())
     return vi.upper() if vi and len(text) > 1 and text.isupper() else vi
 

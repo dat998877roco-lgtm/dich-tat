@@ -59,13 +59,17 @@ def plain_dates(text: str) -> str:
     return text
 
 
+# Bộ đếm nhiệm vụ "(0/15)": tách ra để câu tra được bảng, và một câu chỉ dịch một lần.
+_COUNTER = re.compile(r"\s*\(\d+/\d+\)$")
+
+
 def translate_pieces(text: str, translate: Callable[[list[Segment]], dict[int, str]]) -> str:
     """Dịch phần chữ giữa các thẻ. Rỗng khi có phần nào không dịch được."""
     pieces = _MARKUP.split(text)
     todo = []
     for i in range(0, len(pieces), 2):  # vị trí lẻ là thẻ
         pieces[i] = plain_dates(pieces[i])
-        body = pieces[i].strip()
+        body = _COUNTER.sub("", pieces[i].strip())
         if not re.search(r"[^\W\d_]", body):
             continue
         ready = md_line(body)

@@ -80,7 +80,9 @@ class XUnityServer:
         ctx = self._context()
         ctx = replace(ctx, glossary={**quoted_names(text), **ctx.glossary})
         card = is_effect(text) or rule_sentence(text) is not None
-        if not card and (fast := self._translate_fast(text, ctx)):
+        if not card and (
+            fast := translate_keeping_names(text, lambda line: self._translate_fast(line, ctx))
+        ):
             return fast
 
         def main(line: str) -> str:

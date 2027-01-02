@@ -72,3 +72,12 @@ def test_monster_type_line_stays_in_english():
         "<size=110%>[Dragon/Tuner/Effect]</size>\nDRAW 1 CARD."
     )
     assert translate_card("[Dragon/Effect]\nDraw.", lambda t: "") == ""
+
+
+def test_mission_counter_and_named_lines():
+    from dichtat.app.card_rules import md_line
+    from dichtat.app.mod_text import translate_pieces
+
+    assert md_line('"Spright" Structure Deck Giveaway!') == 'Tặng Structure Deck "Spright"!'
+    done = translate_pieces("Compete in a Duel (3/15)", lambda segs: {})
+    assert done.endswith(" (3/15)") and "Compete" not in done
