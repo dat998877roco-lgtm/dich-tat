@@ -114,3 +114,17 @@ def test_verbs_and_set_phrases(english: str, vietnamese: str) -> None:
 )
 def test_real_card_lines(english: str, vietnamese: str) -> None:
     assert translate_phrases(english, _echo) == vietnamese
+
+
+@pytest.mark.parametrize(
+    ("english", "vietnamese"),
+    [
+        ("Shuffle that monster(s) into", "Xáo quái thú đó into"),
+        ("your Main Phase 2", "Main Phase 2 của bạn"),
+        ("Set that target", "Úp mục tiêu đó"),
+        ("an Equip Card", "1 Bài Trang bị"),
+        ("banish 1 card from their hand face-up.", "Loại ngửa 1 lá bài khỏi tay của họ."),
+    ],
+)
+def test_more_real_card_lines(english: str, vietnamese: str) -> None:
+    assert translate_phrases(english, _echo) == vietnamese

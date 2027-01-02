@@ -24,6 +24,7 @@ _KIND = (
 )
 _ATTR = "LIGHT|DARK|EARTH|WATER|FIRE|WIND|DIVINE"
 _HEADS = (
+    ("Equip Cards?", "Bài Trang bị"),
     ("Spell & Trap Cards?|Spell and Trap Cards?|Spells?/Traps?(?: Cards?)?", "Phép/Bẫy"),
     ("Spells? and Traps?", "Phép và Bẫy"),
     ("Spell Cards?", "Bài Phép"),
@@ -39,6 +40,7 @@ _HEAD = "|".join(p for p, _ in _HEADS)
 _TAILS = (
     ("your opponent controls", "đối thủ điều khiển"),
     ("you control", "bạn điều khiển"),
+    ("of your opponent's", "của đối thủ"),
     ("they control", "họ điều khiển"),
     ("in your opponent's (?:GY|Graveyard)", "trong Mộ đối thủ"),
     ("in your (?:GY|Graveyard)", "trong Mộ của bạn"),
@@ -96,7 +98,7 @@ _VERB = re.compile(
     r"(?: from (?P<who>their|your) (?P<zone>field|hand|Deck|GY)"
     r"(?: (?P<join>and/or|or|and)(?P<up> face-up)?(?: from)?(?: (?P<who2>their|your))?"
     r" (?P<zone2>field|hand|Deck|GY))?)?"
-    r"(?P<down>,? face-down(?! (?:Defense|Attack)))?"
+    r"(?P<down>,? face-(?:down|up)(?! (?:Defense|Attack)))?"
 )
 _NONE = re.compile(
     r"(?<![\w-])(?P<owner>[Yy]ou|[Yy]our opponent|[Tt]hey) controls? no " + _PHRASE.pattern
@@ -109,6 +111,7 @@ _LP = re.compile(
     r"(?<![\w-])(?:([Yy]our) )?(?:Life Points|LP) (?:are|is) (\d+) or (less|lower|more|higher)\b"
 )
 _DRAW = re.compile(r"\b([Dd])raw (\d+) cards?\b")
+_PHASE = re.compile(r"\b(?:([Yy]our|[Tt]heir) )?Main Phase(?: (\d))?(?![\w-])")
 _ZONES = {"field": "sân", "hand": "tay", "Deck": "Deck", "GY": "Mộ"}
 _OWNERS = {"you": "bạn", "your opponent": "đối thủ", "they": "họ"}
 _MOD = re.compile(
@@ -170,7 +173,14 @@ _FIXED = (
     ("Spell & Trap Zones?", "Ô Phép & Bẫy"),
     ("Extra Monster Zones?", "Ô Quái Thú Extra"),
     ("(?:is |was |are )?banished from the field", "bị loại khỏi sân"),
+    ("(?:during )?that turn", "trong lượt đó"),
     ("(?:during )?the turn", "trong lượt"),
+    ("[Ss]huffle", "xáo"),
+    (r"Set(?= (?:that|this|those|it|them|the|\d))", "úp"),
+    ("your hand or field", "tay hoặc sân của bạn"),
+    ("hand or field", "tay hoặc sân"),
+    ("total Levels", "tổng Cấp"),
+    ("your field", "sân của bạn"),
     ("the field", "sân"),
     ("your (?:GY|Graveyard)", "Mộ của bạn"),
     ("the (?:GY|Graveyard)", "Mộ"),
@@ -198,6 +208,7 @@ _WORDING = (
     (r"\bTribut", "Tribut(?:e|ed|ing)?|cống nạp|cống hiến", "hiến tế"),
     (r"\bLevel", "Level", "Cấp"),
     (r"\bexcavat", "khai quật", "lật xem"),
+    (r"\bRitual", "[Nn]ghi [Ll]ễ", "Ritual"),
     (r"\bmaterial", "vật liệu|tài liệu", "nguyên liệu"),
     (r"\bcontrol", "kiểm soát", "điều khiển"),
     (r"\bopponent", "đối phương", "đối thủ"),
@@ -294,14 +305,14 @@ def _verb_phrase(m: re.Match[str]) -> str:
             zone += f" {join} {_ZONES[m['zone2']]}{up}"
         zone += f" của {owner}"
     if m["verb"].lower().startswith("banish"):
-        down = "úp " if m["down"] else ""
+        down = "" if not m["down"] else "úp " if "down" in m["down"] else "ngửa "
         out = f"loại {down}{obj.replace(' từ ', ' khỏi ')}{zone}"
     else:
         # "Chọn 1 quái thú làm mục tiêu"; còn vế bổ nghĩa phía sau thì "chọn mục tiêu là ...".
         more = re.match(r" (?:with|that|whose|except|of|in|on|or|and)\b", m.string[m.end() :])
         out = f"chọn mục tiêu là {obj}{zone}" if more else f"chọn {obj}{zone} làm mục tiêu"
         if m["down"]:
-            out += " úp"
+            out += " úp" if "down" in m["down"] else " ngửa"
     if m["actor"]:
         out = f"đối thủ {'phải ' if m['must'] else ''}{out}"
     return out[:1].upper() + out[1:] if m[0][0].isupper() else out
@@ -327,6 +338,24 @@ def _mask(text: str) -> tuple[str, list[str]]:
         lambda m: code(
             f"LP{' của bạn' if m[1] else ''} từ {m[2]} trở "
             f"{'xuống' if m[3] in ('less', 'lower') else 'lên'}"
+        ),
+        text,
+    )
+    text = _PHASE.sub(
+        lambda m: (
+            code(
+                " ".join(
+                    x
+                    for x in (
+                        "Main Phase",
+                        m[2],
+                        m[1] and f"của {'bạn' if m[1][0] in 'Yy' else 'họ'}",
+                    )
+                    if x
+                )
+            )
+            if m[1] or m[2]
+            else m[0]
         ),
         text,
     )
