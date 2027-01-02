@@ -579,7 +579,7 @@ class SnipController(QObject):
         if self._clip_on:
             self.clip.set_context(self.profile_context(None))
         if self._xunity is not None:
-            self._xunity_ctx = self.profile_context(None)
+            self._xunity_ctx = self._mod_context()
 
     def _restart_window(self) -> None:
         if self._region_on and self._region is not None:
@@ -1342,9 +1342,15 @@ class SnipController(QObject):
         self._persist()
         self.xunity_toggled.emit(self.xunity_mode)
 
+    def _mod_context(self) -> TranslationContext:
+        """Hồ sơ người dùng chọn; chưa chọn mà mod nằm trong Master Duel thì dùng từ điển bài."""
+        if self.current_profile(None).builtin and game_mod.is_installed():
+            return game_mod.CARD_PROFILE.context("en")
+        return self.profile_context(None)
+
     def _start_xunity(self) -> None:
         name = self.settings.translator
-        self._xunity_ctx = self.profile_context(None)
+        self._xunity_ctx = self._mod_context()
         server = XUnityServer(
             lambda: TranslationService(self._tr_factory(name), self._db_factory(), batch_size=1),
             lambda: self._xunity_ctx,
@@ -1404,6 +1410,7 @@ class SnipController(QObject):
         installed = game_mod.is_installed()
         if done:
             self.set_xunity(installed)  # mod cần cổng dịch; gỡ rồi thì cổng thừa
+            self._xunity_ctx = self._mod_context()  # cổng có thể đã bật từ trước
         self.status.emit(error or done)
         self.mod_changed.emit(installed, error or done)
 

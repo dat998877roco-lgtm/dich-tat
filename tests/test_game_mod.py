@@ -174,6 +174,7 @@ def test_tray_asks_first_and_follows_the_result(qapp, game, packages, monkeypatc
         tray.mod_action.trigger()
         wait(1)
         assert "Đã cài" in notes[0] and c.xunity_mode
+        assert c._xunity_ctx.glossary["face-up"] == "ngửa" and c._xunity_ctx.source_lang == "en"
         assert "Gỡ" in tray.mod_action.text()
         tray._confirm = lambda text: False
         tray.mod_action.trigger()

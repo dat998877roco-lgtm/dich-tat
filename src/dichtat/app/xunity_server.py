@@ -105,6 +105,8 @@ def _handler(owner: XUnityServer) -> type[BaseHTTPRequestHandler]:
                 log.warning("Dịch cho XUnity lỗi: %s", e)
                 self._reply(500, "")
                 return
+            if not found:  # XUnity ngừng dịch sau năm lần liền như vậy
+                log.warning("Không dịch được một câu %d ký tự cho XUnity", len(text))
             self._reply(200 if found else 500, found)
 
         def _reply(self, status: int, body: str) -> None:

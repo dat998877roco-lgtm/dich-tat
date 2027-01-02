@@ -20,11 +20,41 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from dichtat.config import data_dir
+from dichtat.context.profiles import GameProfile
 
 log = logging.getLogger("dichtat.mod")
 
 GAME = "Yu-Gi-Oh! Master Duel"
 _GAME_DLL = "GameAssembly.dll"
+
+# Dùng khi người dùng chưa chọn hồ sơ riêng. Model nhỏ dịch "face-up" thành "úp mặt", ngược nghĩa.
+CARD_PROFILE = GameProfile(
+    name=GAME,
+    content_hint="trò chơi thẻ bài Yu-Gi-Oh! Master Duel: luật và hiệu ứng lá bài",
+    source_lang="en",
+    glossary={
+        "face-up": "ngửa",
+        "face-down": "úp",
+        "Attack Position": "Thế Tấn công",
+        "Defense Position": "Thế Phòng thủ",
+        "Normal Summon": "Triệu hồi Thường",
+        "Special Summon": "Triệu hồi Đặc biệt",
+        "Tribute Summon": "Triệu hồi Hiến tế",
+        "Quick Effect": "Hiệu ứng Nhanh",
+        "Main Phase": "Giai đoạn Chính",
+        "Battle Phase": "Giai đoạn Chiến đấu",
+        "End Phase": "Giai đoạn Kết thúc",
+        "once per turn": "một lần mỗi lượt",
+        "Graveyard": "Mộ",
+        "GY": "Mộ",
+        "Main Deck": "Main Deck",
+        "Extra Deck": "Extra Deck",
+        "Spell": "Phép",
+        "Trap": "Bẫy",
+        "banish": "trục xuất",
+        "negate": "vô hiệu hoá",
+    },
+)
 _CHUNK = 1 << 20
 
 
@@ -40,6 +70,7 @@ class Package:
     sha256: str
 
 
+# XUnity phải từ 5.6.4: bản 5.6.1 không dựng được phông từ phông Windows, chữ Việt thành ô vuông.
 PACKAGES = (
     Package(
         "BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.788.zip",
@@ -49,11 +80,11 @@ PACKAGES = (
         "f4cc496bd098a0df4164b81e3737297707f13a47c2478dba2f60eefab784817a",
     ),
     Package(
-        "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.1.zip",
-        "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.1/"
-        "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.1.zip",
-        760_878,
-        "9d6b26e9d4957459bdb64b6d4852edb39cd5e8d31c28e0a157cefd6510ada811",
+        "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.4.zip",
+        "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.4/"
+        "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.4.zip",
+        764_228,
+        "0f3419c7c68bb0aa664bb594efeae15ad7c557e912f9d079f59d184282e7af6d",
     ),
 )
 
